@@ -51,7 +51,7 @@ AccountQuota parseDaemon(const Json& summary, const Json& status);
 std::string displayTier(const Json& acpSession);
 AccountQuota historySample(const Json&, int64_t now);
 std::wstring findProviderCli(ProviderKind);
-std::string agyCommand(bool tier, CancelToken);
+std::string agyCommand(const std::wstring& cli, bool tier, CancelToken);
 } // namespace provider
 
 // An empty status means the worker should refresh this account immediately.

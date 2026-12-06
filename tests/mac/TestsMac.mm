@@ -1,10 +1,9 @@
 #import <AppKit/AppKit.h>
 #import <QuartzCore/CALayer.h>
-#import "MacApp.h"
-#include "RendererMac.h"
-#include "core/Version.h"
+#import "mac/MacApp.h"
+#include "../Preview.h"
+#include "core/Core.h"
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <stdexcept>
 
@@ -45,6 +44,7 @@ struct WidgetFixture {
     }
     ~WidgetFixture() {
         app->closing = true;
+        [app applicationWillTerminate:[NSNotification notificationWithName:NSApplicationWillTerminateNotification object:NSApp]];
         [app->timer invalidate];
         [app->animation invalidate];
         [app hideQuickMenu];
@@ -92,13 +92,13 @@ void checkMenuRows(const Layout& popup, const MenuItems& items) {
         if (entry.label.empty()) continue;
         const bool header = entry.icon == Mark::Box;
         const auto& r = popup.regions.at(i).rect;
-        const auto label = std::find_if(popup.items.begin(), popup.items.end(), [&](const Item& item) {
+        const auto label = std::ranges::find_if(popup.items, [&](const Item& item) {
             return item.mark == Mark::Text && item.text == entry.label && item.rect.y == r.y;
         });
         if (label == popup.items.end() || label->rect.x != (header ? 13 : 30) ||
             label->size != (header ? 12 : 13.5f) || r.h != (header ? 21 : 28))
             throw std::runtime_error("menu label typography or row geometry");
-        const auto icon = std::find_if(popup.items.begin(), popup.items.end(), [&](const Item& item) {
+        const auto icon = std::ranges::find_if(popup.items, [&](const Item& item) {
             return item.rect.y == r.y && item.mark != Mark::Text && item.mark != Mark::Box;
         });
         if (header ? icon != popup.items.end() : icon == popup.items.end() || icon->mark != entry.icon)
@@ -115,7 +115,7 @@ void checkToolbarPointer(MacApp* app) {
     const auto compact = actionPoint(app->toolbar, Action::ToggleCompact);
     const auto gear = actionPoint(app->toolbar, Action::Settings);
     const auto pressed = [&] {
-        return std::any_of(app->toolbar.items.begin(), app->toolbar.items.end(), [&](const Item& item) {
+        return std::ranges::any_of(app->toolbar.items, [&](const Item& item) {
             return item.mark == Mark::Box && item.rect.contains(compact.x, compact.y) && item.opacity < 1;
         });
     };
@@ -389,6 +389,36 @@ void checkWidgetStartup() {
     }
 }
 
+void checkCardRecovery() {
+    for (bool alwaysOnTop : {false, true}) {
+        WidgetFixture fixture(true);
+        auto app = fixture.app;
+        app->model->config.alwaysOnTop = alwaysOnTop;
+        fixture.launch();
+        NSPanel* panel = app->cardPanel;
+        const auto expectedLevel = alwaysOnTop ? NSFloatingWindowLevel : NSNormalWindowLevel;
+        for (bool wake : {false, true}) {
+            NSNotificationCenter* center = wake ? NSWorkspace.sharedWorkspace.notificationCenter :
+                                                   NSNotificationCenter.defaultCenter;
+            NSNotificationName name = wake ? NSWorkspaceDidWakeNotification : NSApplicationDidChangeScreenParametersNotification;
+            [panel setFrameOrigin:NSMakePoint(wake ? -100000 : 100000, 100000)];
+            panel.level = NSNormalWindowLevel;
+            NSWindow* key = NSApp.keyWindow;
+            [center postNotificationName:name object:nil];
+            if (!panel.visible || !panel.screen || !NSContainsRect(panel.screen.visibleFrame, panel.frame) ||
+                panel.level != expectedLevel || NSApp.keyWindow != key)
+                throw std::runtime_error("screen and wake recovery must restore placement and level without taking focus");
+
+            [panel orderOut:nil];
+            panel.level = NSNormalWindowLevel;
+            [center postNotificationName:name object:nil];
+            if (panel.visible || panel.level != NSNormalWindowLevel)
+                throw std::runtime_error("screen and wake recovery must not raise a hidden card");
+            [app setCardVisible:YES];
+        }
+    }
+}
+
 void checkResetMenu() {
     WidgetFixture fixture(true);
     fixture.launch();
@@ -424,7 +454,7 @@ void checkResetMenu() {
         const auto checkDisabled = [&](std::wstring_view label) {
             auto menu = open();
             const auto& layout = app->menuLayout;
-            if (layout.hit(20, 20).index != -1 || std::none_of(layout.items.begin(), layout.items.end(), [&](const Item& i) {
+            if (layout.hit(20, 20).index != -1 || std::ranges::none_of(layout.items, [&](const Item& i) {
                     return i.text == label && i.ink == Ink::SecondaryText;
                 })) throw std::runtime_error("disabled reset must show its reason and have no hit target");
             click(menu, NSMakePoint(20, 20));
@@ -447,7 +477,7 @@ void checkResetMenu() {
             auto menu = open();
             const auto panel = app->menuPanel;
             checkMenuRows(app->menuLayout, buildWidgetContextMenu(compact, &target));
-            if (std::none_of(app->menuLayout.items.begin(), app->menuLayout.items.end(), [](const Item& i) {
+            if (std::ranges::none_of(app->menuLayout.items, [](const Item& i) {
                     return i.text == L"Use Reset (2)";
                 })) throw std::runtime_error("18% remaining must offer Use Reset (2)");
             click(menu, actionPoint(app->menuLayout, Action::UseReset));
@@ -455,7 +485,7 @@ void checkResetMenu() {
             checkMenuRows(app->menuLayout, buildResetConfirmation(target));
             if (app->menuPanel != panel || !panel.visible || panel.contentView.subviews.lastObject != menu ||
                 app->menuLayout.glass || !app->jobs.empty() ||
-                std::none_of(app->menuLayout.items.begin(), app->menuLayout.items.end(), [](const Item& i) {
+                std::ranges::none_of(app->menuLayout.items, [](const Item& i) {
                     return i.text == L"Codex · second@example.test";
                 })) throw std::runtime_error("Use Reset must confirm the selected account inside the same panel");
             dismiss(menu);
@@ -476,27 +506,12 @@ void checkResetMenu() {
     }
 }
 
-using Pixel = std::array<uint8_t, 4>;
-std::vector<Pixel> renderCard(const Layout& layout, Pixel backdrop) {
-    const int width = std::ceil(2 * layout.width), height = std::ceil(2 * layout.height);
-    std::vector<Pixel> pixels(width * height, backdrop);
-    auto space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-    auto context = CGBitmapContextCreate(pixels.data(), width, height, 8, width * sizeof(Pixel), space,
-        static_cast<CGBitmapInfo>(kCGImageAlphaPremultipliedLast) | kCGBitmapByteOrder32Big);
-    CGColorSpaceRelease(space);
-    if (!context) throw std::runtime_error("could not create card opacity test bitmap");
-    CGContextTranslateCTM(context, 0, height);
-    CGContextScaleCTM(context, 2, -2);
-    drawLayout(context, layout);
-    CGContextRelease(context);
-    return pixels;
-}
 void checkCardPixels() {
     AppConfig config;
     config.rows = {{{ProviderKind::Codex, {}}, {}}};
     config.rows.front().quota.windows = {{"Week", 0, 0}};
     View state;
-    constexpr Pixel backdrop{182, 19, 207, 255};
+    constexpr PreviewPixel backdrop{182, 19, 207, 255};
     for (bool light : {false, true}) {
         state.light = light;
         state.face = Face::Gadget;
@@ -551,10 +566,10 @@ void macPresentationTests() {
     checkCardPixels();
     const AppConfig config;
     const auto settings = makeSettingsLayout(config, {});
-    if (std::any_of(settings.items.begin(), settings.items.end(), [](const Item& i) { return i.text == L"Close"; }))
+    if (std::ranges::any_of(settings.items, [](const Item& i) { return i.text == L"Close"; }))
         throw std::runtime_error("redundant Close in macOS Settings");
     for (const auto* label : {L"Settings", L"Theme", L"Opacity", L"Always on top", L"Launch at login", L"Auto-update", appVersionWide.data(), L"Check", L"Quit"})
-        if (std::none_of(settings.items.begin(), settings.items.end(), [&](const Item& i){ return i.text == label; }))
+        if (std::ranges::none_of(settings.items, [&](const Item& i){ return i.text == label; }))
             throw std::runtime_error("macOS Settings labels");
     for (bool compact : {false, true}) {
         const auto menu = buildTrayContextMenu(true, compact);
@@ -562,7 +577,7 @@ void macPresentationTests() {
         checkMenuRows(popup, menu);
         const auto& hover = popup.items.front();
         if (hover.mark != Mark::Box || hover.radius <= 0 || !hover.rect.contains(40, 20) ||
-            std::any_of(popup.items.begin(), popup.items.end(), [](const Item& i) { return i.text == L"✓"; }))
+            std::ranges::any_of(popup.items, [](const Item& i) { return i.text == L"✓"; }))
             throw std::runtime_error("quick menu hover or trailing checkmark");
         const auto tip = makeMacTooltipLayout(L"Codex · Pro\nfixture@example.test\n5h · 90%", false, 800, 600);
         const CGRect owner = CGRectMake(-180, 540, 156, 40), screen = CGRectMake(-800, 0, 800, 600);
@@ -589,6 +604,7 @@ void macPresentationTests() {
     }
     checkWidgetControls();
     checkWidgetStartup();
+    checkCardRecovery();
     checkResetMenu();
 }
 }

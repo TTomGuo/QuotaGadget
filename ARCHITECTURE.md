@@ -38,15 +38,14 @@ applies their results on the main thread.
 ## Core
 
 - `Types` defines providers, account identities, quota windows and quota order.
-  Its path helpers use `std::filesystem::path`. `Utf8` validates Unicode and converts between UTF-8 and wide strings.
+  It includes quota percentages and countdowns; its path helpers use `std::filesystem::path`.
+- `Core` handles Unicode scalars, UTF-8/wide strings, ISO timestamps, app version comparison and update scheduling.
 - `Json` reads and writes the persistence and provider payload formats.
   Windows uses `std::from_chars` and `std::to_chars` for locale-independent numbers.
   macOS uses C-locale conversion functions. Both preserve binary64 round trips.
 - `Config` maps JSON to settings and cached quotas. It recognizes older
   preferences, retains unknown fields when rewriting settings, and matches
   cached rows to configured accounts. Legacy quota labels are normalized for display.
-- `Scheduler` defines SemVer comparison, app update intervals, remaining
-  percentages, and reset countdowns.
 
 Core translation units reject Win32 headers at compile time. The shared layers never include AppKit host headers.
 
@@ -59,7 +58,7 @@ Core translation units reject Win32 headers at compile time. The shared layers n
   use native filesystem APIs. On macOS, `PlatformMac` creates private directories.
 - `Process` launches hidden children with an explicit handle list and a kill-on-close
   job object. It bounds command runtime, reads stdout in chunks, and exchanges
-  JSON-RPC lines for provider handshakes. It also checks the PID supplied by the
+  JSON-RPC lines for provider handshakes. Both hosts share reply framing and request sequencing in `RpcHandshake`; native code owns pipes, cancellation and deadlines. `Process` also checks the PID supplied by the
   Antigravity daemon.
 - `Http` owns WinHTTP requests. `System` handles the tray icon, theme preference,
   and Windows startup registration.
@@ -90,7 +89,7 @@ With **Auto-update** enabled, the host checks for a QuotaGadget update after
 after a transient failure. The Settings footer's **Check** button also works
 when automatic checks are off. Isolated mode disables both entry points.
 
-`WorkerTask` runs fetch, sign-in, discovery, reset, and app update work on either host.
+`Workers` runs fetch, sign-in, discovery, reset, and app update work on either host.
 Windows uses `WorkerQueue` and posts `WM_APP + 1`. AppKit dispatches completion to the
 main queue. Each job owns a cancellation source. Both hosts wait for outstanding
 jobs at shutdown. A provider's exclusive `SrwLock` serializes refresh, sign-in,
@@ -98,7 +97,8 @@ import checks, and Codex reset operations.
 
 ## Rendering and interaction
 
-`GadgetLayout` and `SettingsLayout` build DIPs-based hit regions and draw commands.
+`GadgetLayout` and `SettingsLayout` use the shared `Builder` to build hit regions and draw commands in DIPs.
+On Windows, `GadgetWindow` dispatches native messages and jobs; `GadgetPresentation` handles arrangement, pointer input and settings actions.
 `OverlayLayout` builds the shared tooltip and hover bar. Native renderers supply text measurement, and the window shells place the overlays. Tray and status-item summaries come from `GadgetLayout`.
 
 `Renderer` draws Direct2D geometry and DirectWrite text. `Surface` presents a
@@ -107,8 +107,7 @@ window when composition is unavailable.
 
 A mode change resizes with `SWP_NOREDRAW`, paints synchronously, and commits
 composition before regular invalidation resumes. A rounded glass fill and
-transparent corners define the perimeter. `TooltipWindow` uses a frameless
-popup. It measures text with the same DirectWrite formats as the renderer,
+transparent corners define the perimeter. In `Overlays`, a common `PopupHost` binds each native handle to its popup, validates paints and detaches on destruction. `TooltipWindow` uses that host. It measures text with the same DirectWrite formats as the renderer,
 fits it to the monitor, and places the popup clear of the owner where space allows.
 The widget and tray share `PopupMenuWindow` for their context menus. It uses the
 same renderer and glass surface, fits the anchor monitor's work area, and posts
@@ -134,5 +133,4 @@ registers the test groups, `CoreTests.cpp` covers data and persistence contracts
 and `OverlayTests.cpp` covers tooltips, hover feedback, and tray summaries.
 With `-RenderPreviews`, the test executable also renders 22 PNGs. These cover the
 widget, Settings, menus, reset confirmations, and tooltips in both themes,
-plus the opacity showcase and tray icon sheet. Preview fixtures and PNG encoding stay with
-the test executable.
+plus the opacity showcase and tray icon sheet. `tests/PreviewScenes.h` supplies sample accounts and stress scenes to both renderers. The AppKit tests and Retina preview renderer live in `tests/mac/` and link only into the macOS test executable. Passing `-OutDir` to the Windows build also isolates intermediate objects and the test executable under that output directory.

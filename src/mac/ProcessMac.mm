@@ -5,7 +5,6 @@
 #include <climits>
 #include <csignal>
 #include <crt_externs.h>
-#include <exception>
 #include <fcntl.h>
 #include <map>
 #include <poll.h>
@@ -101,33 +100,6 @@ bool nonblocking(int fd) {
     return flags != -1 && fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0;
 }
 
-// Consume complete JSON-RPC lines only. Notifications and unrelated IDs can arrive before either reply.
-bool consumeReplies(std::string& bytes, int& expected, const RpcHandshake& rpc, const std::wstring& cwd,
-                    std::string& outgoing, std::optional<std::string>& result) {
-    size_t begin = 0;
-    while (true) {
-        const auto end = bytes.find('\n', begin);
-        if (end == bytes.npos) break;
-        Json reply;
-        try { reply = Json::parse(std::string_view(bytes).substr(begin, end - begin)); }
-        catch (const std::exception&) {}
-        begin = end + 1;
-        if (reply["method"].kind != Json::Null || reply["id"].number(-1) != expected) continue;
-        const auto& answer = reply["result"];
-        if (reply["error"].kind != Json::Null || answer.kind != Json::Object) return false;
-        if (expected == 2) {
-            result = answer.dump();
-            return true;
-        }
-        auto next = rpc.next(answer, cwd);
-        if (!next || next->size() >= 65536) return false;
-        outgoing = std::move(*next);
-        outgoing += '\n';
-        expected = 2;
-    }
-    bytes.erase(0, begin);
-    return true;
-}
 } // namespace
 
 std::optional<std::string> runHiddenProcess(const std::wstring& cli, ProcessMode mode, const std::wstring& cwd,
@@ -201,7 +173,12 @@ std::optional<std::string> runHiddenProcess(const std::wstring& cli, ProcessMode
                 }
                 if (rpc) {
                     std::optional<std::string> result;
-                    if (!consumeReplies(bytes, expected, *rpc, cwd, outgoing, result)) return {};
+                    const auto queue = [&](std::string line) {
+                        outgoing = std::move(line);
+                        outgoing += '\n';
+                        return true;
+                    };
+                    if (!rpc->consume(bytes, expected, cwd, queue, result)) return {};
                     if (result) return result;
                 }
                 continue; // Drain pending output, even if the child already exited.

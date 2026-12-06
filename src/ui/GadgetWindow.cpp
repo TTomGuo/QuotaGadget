@@ -1,14 +1,25 @@
 #include "GadgetWindow.h"
+#include "core/Types.h"
 #include <windowsx.h>
 #include <algorithm>
 #include <cmath>
 
 namespace qg {
 
+void GadgetWindow::ensureTopmost() {
+    if (!hwnd || closing || raisingTopmost || !model.config.alwaysOnTop || !IsWindowVisible(hwnd) ||
+        menu.visible() || hoverBar.visible()) return;
+    // SetWindowPos can synchronously send WM_WINDOWPOSCHANGED even without WM_WINDOWPOSCHANGING.
+    raisingTopmost = true;
+    SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOSENDCHANGING);
+    raisingTopmost = false;
+}
+
 void GadgetWindow::close() {
     if (closing) return;
     closing = true;
-    settings.stopReorder();
+    stopReorder();
     for (UINT_PTR id : {pollTimer, clockTimer, spinTimer, appUpdateTimer}) KillTimer(hwnd, id);
     jobs.cancelAll();
     menu.hide();
@@ -22,6 +33,7 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
     if (taskbar && msg == taskbar) {
         tray.reset();
         updateTray();
+        ensureTopmost();
         return 0;
     }
     switch (msg) {
@@ -55,7 +67,7 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
         else if (wp == appUpdateTimer)
             checkAppUpdate(false);
         else if (wp == reorderTimer && animating)
-            settings.animationFrame(steadyMillis());
+            animationFrame(steadyMillis());
         else if (wp == spinTimer) {
             model.view.spin = std::fmod(model.view.spin + 12.f, 360.0f);
             if (model.view.resetting || model.view.face == Face::Settings) arrange();
@@ -66,13 +78,29 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
                 if (!captured && !hoverWindow()) hideHoverBar();
             }
         } else if (wp == clockTimer) {
-            if (IsWindowVisible(hwnd))
+            if (IsWindowVisible(hwnd)) {
                 arrange();
-            else
+                ensureTopmost();
+            } else {
                 model.view.now = nowEpochSeconds();
+            }
             updateTray();
         }
         return 0;
+    case WM_WINDOWPOSCHANGED:
+        if (!(GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST)) ensureTopmost();
+        break;
+    case WM_POWERBROADCAST:
+        if (wp != PBT_APMRESUMEAUTOMATIC && wp != PBT_APMRESUMESUSPEND) break;
+        [[fallthrough]];
+    case WM_DISPLAYCHANGE:
+        if (!closing) {
+            if (captured) cancelDrag();
+            placedOrigin.reset();
+            arrange(true); // Force a composition commit even when the size is unchanged.
+            ensureTopmost();
+        }
+        return msg == WM_POWERBROADCAST ? TRUE : 0;
     case WM_SETTINGCHANGE:
     case WM_THEMECHANGED:
         theme();
@@ -117,7 +145,7 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
         ScreenToClient(hwnd, &p);
         const auto point = MAKELPARAM(p.x, p.y);
         if (model.view.reorder.dragging())
-            settings.moveRow(dips(p.y));
+            moveRow(dips(p.y));
         else if (!captured && Rect{0, 0, layout.width, layout.height}.contains(dips(p.x), dips(p.y)))
             mouseMove(point);
         else if (captured)
@@ -157,12 +185,10 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
         break;
     case WM_ACTIVATEAPP:
         if (!wp) {
-            if (captured && pressed.action == Action::SetOpacity) settings.cancelDrag();
+            if (captured && pressed.action == Action::SetOpacity) cancelDrag();
             clearTip();
         }
         break;
-    case WM_RBUTTONUP:
-        return DefWindowProcW(hwnd, msg, wp, lp);
     case WM_MOUSEMOVE:
         mouseMove(lp);
         return 0;
@@ -182,22 +208,16 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
         if (layout.togglesOnDoubleClick(dips(GET_X_LPARAM(lp)), dips(GET_Y_LPARAM(lp)), model.view.face))
             activate({Action::ToggleCompact, -1, {}});
         return 0;
+    case WM_KEYDOWN:
+        if (wp != VK_ESCAPE) return 0;
+        if (!captured && model.view.face == Face::Settings) activate({Action::Done, -1, {}});
+        [[fallthrough]];
     case WM_CANCELMODE:
     case WM_CAPTURECHANGED:
         if (captured) {
-            settings.cancelDrag();
+            cancelDrag();
             arrange();
             hoverBarLeave();
-        }
-        return 0;
-    case WM_KEYDOWN:
-        if (wp == VK_ESCAPE) {
-            if (captured) {
-                settings.cancelDrag();
-                arrange();
-                hoverBarLeave();
-            } else if (model.view.face == Face::Settings)
-                activate({Action::Done, -1, {}});
         }
         return 0;
     case trayEvent:
@@ -273,6 +293,7 @@ bool GadgetWindow::open(HINSTANCE module, const wchar_t* windowClass) {
     updateTray();
     if (!(model.options.startup && model.config.launchAtStartup && model.config.hidden && tray)) {
         ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        ensureTopmost();
         if (model.config.hidden && !model.options.startup) {
             model.config.hidden = false;
             model.saveConfigChecked();
@@ -284,6 +305,70 @@ bool GadgetWindow::open(HINSTANCE module, const wchar_t* windowClass) {
     scheduleAppUpdate();
     PostMessageW(hwnd, initialRefresh, 0, 0);
     return true;
+}
+
+void GadgetWindow::fetch(const AccountSpec& a, bool manual) {
+    if (model.options.isolated || closing || model.view.resetting == a) return;
+    if (jobs.mergeRefresh(a, manual)) return;
+    jobs.start(hwnd, FetchResult{a, model.home, manual, false, {}});
+    SetTimer(hwnd, spinTimer, 33, nullptr);
+}
+void GadgetWindow::refresh(bool manual) {
+    for (auto& row : model.config.rows) fetch(row.account, manual);
+    arrange();
+}
+void GadgetWindow::scheduleAppUpdate() {
+    KillTimer(hwnd, appUpdateTimer);
+    if (!model.options.isolated && model.config.autoUpdateApp && !model.view.updatingApp) {
+        const auto seconds = std::clamp<int64_t>(model.appDue - nowEpochSeconds(), 1, appUpdate::interval);
+        SetTimer(hwnd, appUpdateTimer, static_cast<UINT>(seconds * 1000), nullptr);
+    }
+}
+void GadgetWindow::checkAppUpdate(bool manual) {
+    if (closing) return;
+    const auto now = nowEpochSeconds();
+    if (auto task = model.prepareAppUpdate(manual, now)) {
+        try {
+            jobs.start(hwnd, std::move(*task));
+            SetTimer(hwnd, spinTimer, 33, nullptr);
+        } catch (...) {
+            WorkerResult failed = std::move(*task);
+            model.acceptWorkerResult(failed, now);
+        }
+    }
+    scheduleAppUpdate();
+    if (model.view.face == Face::Settings) arrange();
+}
+
+void GadgetWindow::done(LPARAM message) {
+    auto result = jobs.finish(message);
+    if (!result) return;
+    if (closing) {
+        if (jobs.empty()) DestroyWindow(hwnd);
+        return;
+    }
+    const bool reorder = model.view.reorder.lifted() >= 0 || (captured && pressed.action == Action::ReorderAccount);
+    const auto effects = model.acceptWorkerResult(*result, nowEpochSeconds());
+    if (effects.relaunch) {
+        if (model.view.face == Face::Settings && model.view.manualUpdateFeedback) arrange(true);
+        relaunchOnExit = true;
+        close();
+        return;
+    }
+    if (reorder && effects.cancelReorder) stopReorder();
+    for (const auto& account : effects.fetch) fetch(account, effects.manual);
+    if (std::holds_alternative<AppUpdateTaskResult>(*result)) scheduleAppUpdate();
+    if (!jobs.fetching() && !model.view.resetting && !model.view.signingIn && !model.view.updatingApp) {
+        KillTimer(hwnd, spinTimer);
+        model.view.spin = 0;
+    }
+    arrange();
+    if (std::holds_alternative<ConsumeResetTask>(*result) && !model.view.status.empty() && IsWindowVisible(hwnd)) {
+        POINT anchor{};
+        GetCursorPos(&anchor);
+        tooltip.show(hwnd, anchor, dpi, model.view.light, model.view.status, TooltipPlacement::SideWing);
+    }
+    updateTray();
 }
 
 } // namespace qg

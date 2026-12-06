@@ -2,15 +2,9 @@
 #include <algorithm>
 #include <cmath>
 #include <exception>
+#include <ranges>
 
 namespace qg {
-
-namespace {
-Json parseFileBytes(std::string_view bytes) {
-    if (bytes.starts_with("\xef\xbb\xbf")) bytes.remove_prefix(3);
-    return Json::parse(bytes);
-}
-} // namespace
 
 bool sameAccountEmail(const std::string& a, const std::string& b) {
 #ifdef __APPLE__
@@ -30,10 +24,10 @@ AccountQuota provider::failed(const char* reason) {
 namespace provider {
 bool visibleAscii(std::string_view s) {
     return !s.empty() && s.size() <= 65536 &&
-           std::all_of(s.begin(), s.end(), [](unsigned char c) { return c >= '!' && c <= '~'; });
+           std::ranges::all_of(s, [](unsigned char c) { return c >= '!' && c <= '~'; });
 }
 bool plainText(std::string_view s) {
-    return s.size() <= 320 && std::none_of(s.begin(), s.end(), [](unsigned char c) { return c < 32 || c == 127; });
+    return s.size() <= 320 && std::ranges::none_of(s, [](unsigned char c) { return c < 32 || c == 127; });
 }
 std::string address(const Json& j) {
     auto s = j.stringView();
@@ -65,7 +59,7 @@ std::string_view normalizePlan(std::string_view plan) {
     return {};
 }
 Json readJsonFile(const std::wstring& path) {
-    return parseFileBytes(readFileBytes(path));
+    return Json::parseFileBytes(readFileBytes(path));
 }
 std::wstring under(const wchar_t* key, std::wstring_view relative) {
     const auto root = environment(key);
@@ -73,39 +67,42 @@ std::wstring under(const wchar_t* key, std::wstring_view relative) {
 }
 } // namespace provider
 
-#ifdef _WIN32
-namespace {
-std::wstring findExecutableOnPath(std::wstring_view name) {
-    const auto paths = environment(L"PATH");
-    std::wstring_view remaining(paths);
-    while (!remaining.empty()) {
-        const auto end = remaining.find(L';');
-        auto dir = remaining.substr(0, end);
-        if (dir.size() > 1 && dir.front() == L'"' && dir.back() == L'"')
-            dir = dir.substr(1, dir.size() - 2);
-        if (!pathRoot(dir).empty())
-            for (auto ext : {L".exe", L".cmd"}) {
-                auto path = joinPath(dir, name) + ext;
-                if (fileExists(path)) return path;
-            }
-        if (end == remaining.npos) break;
-        remaining.remove_prefix(end + 1);
-    }
-    return {};
-}
-} // namespace
-#endif
-
 SrwLock& providerGate(ProviderKind provider) {
     static constinit SrwLock gates[3];
     return gates[static_cast<size_t>(provider)];
 }
 
+namespace {
+std::wstring findExecutableOnPath(std::wstring_view path, std::wstring_view name) {
 #ifdef _WIN32
+    constexpr auto separator = L';';
+#else
+    constexpr auto separator = L':';
+#endif
+    for (const auto part : path | std::views::split(separator)) {
+        std::wstring_view dir(part.begin(), part.end());
+#ifdef _WIN32
+        if (dir.size() > 1 && dir.front() == L'"' && dir.back() == L'"') dir = dir.substr(1, dir.size() - 2);
+        if (pathRoot(dir).empty()) continue;
+        for (auto ext : {L".exe", L".cmd"}) {
+            auto candidate = joinPath(dir, name) + ext;
+            if (fileExists(candidate)) return candidate;
+        }
+#else
+        if (!dir.starts_with(L'/')) continue;
+        auto candidate = joinPath(dir, name);
+        if (isExecutable(candidate)) return candidate;
+#endif
+    }
+    return {};
+}
+} // namespace
+
 std::wstring provider::findProviderCli(ProviderKind p) {
     if (p == ProviderKind::Claude) return {};
-    const wchar_t* name = p == ProviderKind::Codex ? L"codex" : L"agy";
-    if (auto found = findExecutableOnPath(name); !found.empty()) return found;
+    const auto name = p == ProviderKind::Codex ? L"codex" : L"agy";
+#ifdef _WIN32
+    if (auto found = findExecutableOnPath(environment(L"PATH"), name); !found.empty()) return found;
     static constexpr struct {
         ProviderKind provider;
         RelativeToEnvironment location;
@@ -118,8 +115,22 @@ std::wstring provider::findProviderCli(ProviderKind p) {
         if (fileExists(path)) return path;
     }
     return {};
-}
+#else
+    const auto home = environment(L"HOME");
+    const bool useSystemPaths = p != ProviderKind::Antigravity ||
+                                (home.starts_with(L"/Users/") && isSafeIsolatedPath(home));
+    const auto cli = findExecutableOnPath(useSystemPaths ? cliSearchPath() : environment(L"PATH"), name);
+    if (!cli.empty()) return cli;
+    if (p == ProviderKind::Antigravity) {
+        auto local = under(L"HOME", L".antigravity/bin/agy");
+        if (isExecutable(local)) return local;
+        if (!useSystemPaths) return {};
+    }
+    const std::wstring bundled = p == ProviderKind::Codex ? L"/Applications/Codex.app/Contents/Resources/codex"
+                                       : L"/Applications/Antigravity.app/Contents/Resources/app/bin/agy";
+    return isExecutable(bundled) ? bundled : std::wstring{};
 #endif
+}
 AccountQuota provider::parseUsage(ProviderKind p, const Json& j) {
     AccountQuota q;
     if (p == ProviderKind::Codex)
@@ -163,7 +174,7 @@ AccountQuota provider::fetchOAuth(const AccountSpec& a, const std::wstring& home
     if (path.empty()) return failed("Invalid profile");
     if (!fileExists(path)) return failed("Sign in to load quota");
     const auto original = readFileBytes(path);
-    auto auth = parseFileBytes(original);
+    auto auth = Json::parseFileBytes(original);
     auto response = codexUsageRequest(auth, stop, send, false);
     if (response.status == 401 && owned && !stop.stop_requested()) {
         if (!exchange(auth, stop, send)) return failed("Login expired — re-login");
@@ -172,7 +183,7 @@ AccountQuota provider::fetchOAuth(const AccountSpec& a, const std::wstring& home
         if (current == original)
             writeFileAtomic(path, auth.dump());
         else
-            auth = parseFileBytes(current);
+            auth = Json::parseFileBytes(current);
         response = codexUsageRequest(auth, stop, send, false);
     }
     if (response.status == 401) return failed("Login expired — re-login");
@@ -227,8 +238,9 @@ bool canImport(const AccountSpec& a, CancelToken stop) {
         if (a.provider == ProviderKind::Claude) return provider::hasClaudeDesktop();
         if (a.provider == ProviderKind::Codex) return fileExists(joinPath(a.profileDir, L"auth.json"));
         if (provider::hasAntigravityDesktop()) return true;
-        if (provider::findProviderCli(a.provider).empty()) return false;
-        const auto usage = Json::parse(provider::agyCommand(false, stop));
+        const auto cli = provider::findProviderCli(a.provider);
+        if (cli.empty()) return false;
+        const auto usage = Json::parse(provider::agyCommand(cli, false, stop));
         return usage["status"].stringView() == "SUCCESS" && usage["command"]["name"].stringView() == "usage";
     } catch (const std::exception&) {
         return false;

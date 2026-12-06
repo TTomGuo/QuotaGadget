@@ -1,7 +1,6 @@
-#import "ViewsMac.h"
 #import "MacApp.h"
 #include "RendererMac.h"
-#include "core/Utf8.h"
+#include "core/Core.h"
 #include <cmath>
 
 using namespace qg;

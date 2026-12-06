@@ -1,10 +1,28 @@
 #pragma once
+#ifdef _WIN32
 #include "ui/Renderer.h"
+#include <wincodec.h>
+#include <wrl/client.h>
+#else
+#include "mac/RendererMac.h"
+#include <array>
+#endif
 
 namespace qg {
-
-Layout makeIconSheetLayout();
+#ifdef _WIN32
+struct PreviewBitmap {
+    Microsoft::WRL::ComPtr<IWICImagingFactory> wic;
+    Microsoft::WRL::ComPtr<IWICBitmap> bitmap;
+    Microsoft::WRL::ComPtr<ID2D1RenderTarget> target;
+    PreviewBitmap(float width, float height, float dpi);
+    void save(const std::wstring& path, float dpi);
+};
 int checkExplorerIcon(const wchar_t* executable, const wchar_t* output);
 int renderAllPreviews(const std::wstring& directory);
-
+#else
+using PreviewPixel = std::array<uint8_t, 4>;
+std::vector<PreviewPixel> renderCard(const Layout&, PreviewPixel backdrop = {});
+int renderMacPreviews(const char* directory);
+void testMacRenderer();
+#endif
 } // namespace qg

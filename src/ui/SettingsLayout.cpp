@@ -1,5 +1,5 @@
-#include "LayoutBuilder.h"
-#include "core/Version.h"
+#include "Layout.h"
+#include "core/Core.h"
 #include <algorithm>
 #include <cmath>
 

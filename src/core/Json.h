@@ -17,6 +17,7 @@ struct Json {
     Json& operator=(Json&&) noexcept;
     ~Json();
     static Json parse(std::string_view);
+    static Json parseFileBytes(std::string_view); // Only file-backed JSON accepts a UTF-8 BOM.
     static Json str(std::string);
     static Json num(double);
     static Json boolean(bool);

@@ -1,5 +1,5 @@
 #pragma once
-#include "core/Error.h"
+#include "core/Core.h"
 
 #ifdef _WIN32
 #include <windows.h>

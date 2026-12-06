@@ -1,11 +1,6 @@
+#include "Test.h"
 #include "ui/Layout.h"
-#ifdef _WIN32
 #include "Preview.h"
-#include <wincodec.h>
-#include <wrl/client.h>
-#elif defined(__APPLE__)
-#include "mac/RendererMac.h"
-#endif
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -15,11 +10,8 @@
 namespace qg::test {
 
 namespace {
-void require(bool condition, const char* message) {
-    if (!condition) throw std::runtime_error(message);
-}
 const Item& textItem(const Layout& layout, std::wstring_view value) {
-    auto it = std::find_if(layout.items.begin(), layout.items.end(),
+    auto it = std::ranges::find_if(layout.items,
                            [&](const Item& e) { return e.mark == Mark::Text && e.text == value; });
     if (it == layout.items.end()) throw std::runtime_error("missing Radial text");
     return *it;
@@ -108,27 +100,14 @@ double contrast(uint32_t first, uint32_t second) {
 }
 
 void renderedInkContrast(bool light) {
-    using Microsoft::WRL::ComPtr;
     const auto result = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     require(SUCCEEDED(result), "initialize COM for Radial contrast");
     struct Uninitialize {
         ~Uninitialize() { CoUninitialize(); }
     } uninitialize;
-    ComPtr<IWICImagingFactory> wic;
-    ComPtr<IWICBitmap> bitmap;
-    ComPtr<ID2D1Factory> d2d;
-    ComPtr<ID2D1RenderTarget> target;
-    require(
-        SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic))) &&
-            SUCCEEDED(wic->CreateBitmap(572, 800, GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad, &bitmap)) &&
-            SUCCEEDED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, d2d.GetAddressOf())) &&
-            SUCCEEDED(d2d->CreateWicBitmapRenderTarget(
-                bitmap.Get(),
-                D2D1::RenderTargetProperties(
-                    D2D1_RENDER_TARGET_TYPE_SOFTWARE,
-                    D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 192, 192),
-                &target)),
-        "create offscreen 192-DPI contrast target");
+    PreviewBitmap image(286, 400, 192);
+    auto& target = image.target;
+    auto& bitmap = image.bitmap;
     AppConfig config;
     View view;
     view.light = light;
@@ -269,17 +248,8 @@ void renderedInkContrast(bool light) {
 #elif defined(__APPLE__)
 void renderedMacArcs(bool light) {
     const auto scene = arcScene(light);
-    const auto width = static_cast<size_t>(scene.width * 2), height = static_cast<size_t>(scene.height * 2);
-    std::vector<Rgba> pixels(width * height);
-    auto space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-    auto context = CGBitmapContextCreate(pixels.data(), width, height, 8, width * 4, space,
-        static_cast<CGBitmapInfo>(kCGImageAlphaPremultipliedLast) | kCGBitmapByteOrder32Big);
-    CGColorSpaceRelease(space);
-    require(context != nullptr, "create CoreGraphics gauge bitmap");
-    CGContextTranslateCTM(context, 0, height);
-    CGContextScaleCTM(context, 2, -2);
-    drawLayout(context, scene);
-    CGContextRelease(context);
+    const auto width = static_cast<size_t>(scene.width * 2);
+    const auto pixels = renderCard(scene);
     checkArcPixels(scene, [&](int x, int y) { return pixels.at(y * width + x); });
 }
 #endif
@@ -329,9 +299,9 @@ void requireLayoutTextFit(Measure measure) {
     view.hoveredRow = 0;
     const auto compact = checkedLayout();
     const auto& value = textItem(compact, L"100%");
-    const auto pill = std::find_if(compact.items.begin(), compact.items.end(),
+    const auto pill = std::ranges::find_if(compact.items,
                                    [](const Item& i) { return i.mark == Mark::Box && i.ink == Ink::Tonal; });
-    const auto nextRing = std::find_if(compact.items.begin(), compact.items.end(), [&](const Item& i) {
+    const auto nextRing = std::ranges::find_if(compact.items, [&](const Item& i) {
         return i.mark == Mark::Arc && i.rect.x > value.rect.x;
     });
     const auto& r = value.rect;
@@ -355,7 +325,7 @@ void requireLayoutTextFit(Measure measure) {
     textItem(settings, L"Signing in to Codex…");
     textItem(settings, L"alex@example.com");
     textItem(settings, L"alex@work.dev");
-    require(std::count_if(settings.items.begin(), settings.items.end(),
+    require(std::ranges::count_if(settings.items,
                           [](const Item& item) { return item.text == L"first.middle.last"; }) == 2,
             "both providers display the shared local part");
     view.signingIn = false;
@@ -436,7 +406,7 @@ void radialLayoutTests() {
                 std::abs(arcs[2].fraction - .74f) < .0001f && arcs[3].fraction == 1 && arcs[4].fraction == 0,
             "both dual gauges show 5h remaining on top and weekly remaining below");
     require(dividers.size() == 3 &&
-                std::all_of(dividers.begin(), dividers.end(),
+                std::ranges::all_of(dividers,
                             [](const Item& i) { return i.mark == Mark::Box && i.rect.h == 1; }),
             "one hairline between adjacent accounts");
     require(arcs.front().rect.y == 12 && layout.height - arcs.back().rect.y - 38 == 12,
@@ -457,8 +427,7 @@ void radialLayoutTests() {
     const auto& lastPercent = textItem(layout, L"0%");
     require(longReset.mono && longReset.align == Align::Right && longReset.rect.w >= 35 && week.bold &&
                 week.mono && week.rect.y == longReset.rect.y && week.rect.x + week.rect.w < longReset.rect.x &&
-                std::any_of(
-                    layout.items.begin(), layout.items.end(),
+                std::ranges::any_of(layout.items,
                     [&](const Item& item) {
                         return item.text == L"<1m" && item.rect.y == lastPercent.rect.y &&
                                item.rect.x == longReset.rect.x;
@@ -469,7 +438,7 @@ void radialLayoutTests() {
                 textItem(layout, L"1%").rect.x == textItem(layout, L"100%").rect.x &&
                 textItem(layout, L"88%").rect.y > textItem(layout, L"1%").rect.y,
             "provider error and both secondary pool windows");
-    require(std::none_of(layout.items.begin(), layout.items.end(),
+    require(std::ranges::none_of(layout.items,
                          [](const Item& item) { return item.text == L"Max" || item.text == L"second"; }),
             "tier and account labels stay in tooltips");
     auto lastTip = layout.hit(27, icons.back().rect.y + 8);
@@ -493,13 +462,7 @@ void radialLayoutTests() {
     require(hovered.width == layout.width && hovered.height == layout.height &&
                 hovered.items.size() == layout.items.size() && hovered.regions.size() == layout.regions.size(),
             "hover leaves the normal card dimensions and content unchanged");
-    for (size_t i = 0; i < layout.regions.size(); ++i) {
-        const auto& a = layout.regions[i];
-        const auto& b = hovered.regions[i];
-        require(a.hit.action == b.hit.action && a.hit.index == b.hit.index && a.clipped == b.clipped &&
-                    a.rect.x == b.rect.x && a.rect.y == b.rect.y && a.rect.w == b.rect.w && a.rect.h == b.rect.h,
-                "every account hit region is identical during hover");
-    }
+    require(layout.regions == hovered.regions, "every account hit region is identical during hover");
     require(hovered.hit(96, 8).action == Action::Surface &&
                 hovered.togglesOnDoubleClick(27, icons.back().rect.y + 8, view.face) &&
                 layout.togglesOnDoubleClick(135, 15, view.face) &&
@@ -551,14 +514,14 @@ void radialLayoutTests() {
     require(gemini.rect.x == microArcs[2].rect.x + 29 && gemini.rect.y == 5 && gemini.rect.w == 36 &&
                 gemini.rect.h == 30 && gemini.size == 12 && gemini.bold && gemini.mono && gemini.align == Align::Left &&
                 gemini.rgb == quotaGradient(view.light, 1) &&
-                std::count_if(compact.items.begin(), compact.items.end(), [&](const Item& item) {
+                std::ranges::count_if(compact.items, [&](const Item& item) {
                     return item.mark == Mark::Text && item.rect.x == gemini.rect.x;
                 }) == 1,
             "Compact Antigravity shows one centered 12-point bold mono Gemini weekly percentage");
     require(compactWeek.rect.x == microArcs.front().rect.x + 29 && compactWeek.bold && compactWeek.mono &&
                 compactWeek.rgb == week.rgb && textItem(compact, L"0%").rgb == lastPercent.rgb &&
                 textItem(compact, L"—").ink == Ink::SecondaryText &&
-                std::none_of(compact.items.begin(), compact.items.end(),
+                std::ranges::none_of(compact.items,
                              [](const Item& item) {
                                  return item.text == L"86%" || item.text == L"74%" || item.text == L"1%" ||
                                         item.text == L"88%" || item.mark == Mark::Refresh || item.mark == Mark::Gear;
@@ -608,7 +571,7 @@ void radialLayoutTests() {
     for (bool compactMode : {false, true}) {
         cfg.compact = compactMode;
         const auto surface = makeLayout(cfg, view);
-        require(std::none_of(surface.items.begin(), surface.items.end(),
+        require(std::ranges::none_of(surface.items,
                              [](const Item& item) { return item.mark == Mark::Arc; }),
                 "Claude-only Antigravity has no quota arc in either mode");
         if (compactMode) textItem(surface, L"—");

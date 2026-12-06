@@ -1,5 +1,4 @@
 #include "OverlayLayout.h"
-#include "LayoutBuilder.h"
 #include <cmath>
 
 namespace qg {

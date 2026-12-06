@@ -1,0 +1,212 @@
+#include "Core.h"
+#include <algorithm>
+#include <charconv>
+#include <chrono>
+#include <cstdio>
+#include <stdexcept>
+
+#ifdef _WINDOWS_
+#error "core must not include Win32 headers"
+#endif
+
+namespace qg {
+
+namespace {
+[[noreturn]] void invalidEncoding() {
+    fail("Invalid Unicode text");
+}
+} // namespace
+
+void fail(const char* message) {
+    throw std::runtime_error(message);
+}
+
+unsigned readUtf8Scalar(std::string_view text, size_t& offset) {
+    const unsigned first = static_cast<unsigned char>(text[offset++]);
+    if (first < 0x80) return first;
+    if (first < 0xc2 || first > 0xf4) invalidEncoding();
+    const unsigned tails = first < 0xe0 ? 1 : first < 0xf0 ? 2 : 3;
+    if (text.size() - offset < tails) invalidEncoding();
+    unsigned code = first & (0x7f >> (tails + 1));
+    for (unsigned i = 0; i < tails; ++i) {
+        const unsigned byte = static_cast<unsigned char>(text[offset++]);
+        if ((byte & 0xc0) != 0x80) invalidEncoding();
+        code = (code << 6) | (byte & 0x3f);
+    }
+    if ((tails == 2 && code < 0x800) || (tails == 3 && code < 0x10000) ||
+        (code >= 0xd800 && code <= 0xdfff) || code > 0x10ffff) invalidEncoding();
+    return code;
+}
+
+std::wstring utf8ToWide(std::string_view text) {
+    std::wstring result;
+    result.reserve(text.size());
+    size_t index = 0;
+    while (index < text.size()) {
+        auto code = readUtf8Scalar(text, index);
+        if constexpr (sizeof(wchar_t) == 2) {
+            if (code > 0xffff) {
+                code -= 0x10000;
+                result.push_back(static_cast<wchar_t>(0xd800 + (code >> 10)));
+                code = 0xdc00 + (code & 0x3ff);
+            }
+        }
+        result.push_back(static_cast<wchar_t>(code));
+    }
+    return result;
+}
+
+void appendUtf8Scalar(std::string& out, unsigned code) {
+    if ((code >= 0xd800 && code <= 0xdfff) || code > 0x10ffff) invalidEncoding();
+    if (code < 0x80) {
+        out.push_back(static_cast<char>(code));
+        return;
+    }
+    unsigned tails = code < 0x800 ? 1 : code < 0x10000 ? 2 : 3;
+    const unsigned lead = tails == 1 ? 0xc0 : tails == 2 ? 0xe0 : 0xf0;
+    out.push_back(static_cast<char>(lead | (code >> (6 * tails))));
+    while (tails) out.push_back(static_cast<char>(0x80 | ((code >> (6 * --tails)) & 0x3f)));
+}
+
+std::string wideToUtf8(std::wstring_view text) {
+    std::string result;
+    result.reserve(text.size());
+    for (size_t index = 0; index < text.size(); ++index) {
+        unsigned code = static_cast<unsigned>(text[index]);
+        if constexpr (sizeof(wchar_t) == 2) {
+            if (code >= 0xd800 && code <= 0xdbff) {
+                if (++index == text.size()) invalidEncoding();
+                const auto low = static_cast<unsigned>(text[index]);
+                if (low < 0xdc00 || low > 0xdfff) invalidEncoding();
+                code = 0x10000 + ((code - 0xd800) << 10) + low - 0xdc00;
+            }
+        }
+        appendUtf8Scalar(result, code);
+    }
+    return result;
+}
+
+int64_t parseIsoTimestamp(std::string_view text) {
+    using namespace std::chrono;
+    if (text.size() < 19 || text[4] != '-' || text[7] != '-' || text[10] != 'T' || text[13] != ':' ||
+        text[16] != ':')
+        return 0;
+    const auto decimal = [&](size_t start, size_t count) {
+        const char* end = text.data() + start + count;
+        unsigned value{};
+        const auto parsed = std::from_chars(text.data() + start, end, value);
+        return parsed.ec == std::errc{} && parsed.ptr == end ? static_cast<int>(value) : -1;
+    };
+    const int yearValue = decimal(0, 4);
+    const year_month_day date{year(yearValue), month(static_cast<unsigned>(decimal(5, 2))),
+                              day(static_cast<unsigned>(decimal(8, 2)))};
+    const auto hour = decimal(11, 2);
+    const auto minute = decimal(14, 2);
+    const auto second = decimal(17, 2);
+    if (yearValue < 1601 || !date.ok() || hour < 0 || hour > 23 || minute < 0 || minute > 59 || second < 0 ||
+        second > 59)
+        return 0;
+    size_t pos = 19;
+    if (pos < text.size() && text[pos] == '.') {
+        const auto first = ++pos;
+        while (pos < text.size() && text[pos] >= '0' && text[pos] <= '9') ++pos;
+        if (pos == first) return 0;
+    }
+    int offset = 0;
+    const auto zone = text.substr(pos);
+    if (!zone.empty() && zone != "Z") {
+        if (zone.size() != 6 || (zone[0] != '+' && zone[0] != '-') || zone[3] != ':') return 0;
+        const auto hours = decimal(pos + 1, 2);
+        const auto minutes = decimal(pos + 4, 2);
+        if (hours < 0 || hours > 23 || minutes < 0 || minutes > 59) return 0;
+        offset = (hours * 3600 + minutes * 60) * (zone[0] == '+' ? 1 : -1);
+    }
+    return duration_cast<seconds>(sys_days(date).time_since_epoch()).count() + hour * 3600 + minute * 60 + second -
+           offset;
+}
+
+std::string formatIsoTimestamp(int64_t epoch) {
+    using namespace std::chrono;
+    if (epoch < -11644473600LL || epoch > 253402300799LL) return {};
+    const sys_seconds instant{seconds(epoch)};
+    const auto midnight = floor<days>(instant);
+    const year_month_day date{midnight};
+    const hh_mm_ss time{instant - midnight};
+    char result[sizeof("0000-00-00T00:00:00Z")];
+    std::snprintf(result, sizeof(result), "%04d-%02u-%02uT%02d:%02d:%02dZ",
+                  static_cast<int>(date.year()), static_cast<unsigned>(date.month()),
+                  static_cast<unsigned>(date.day()), static_cast<int>(time.hours().count()),
+                  static_cast<int>(time.minutes().count()), static_cast<int>(time.seconds().count()));
+    return result;
+}
+
+namespace {
+bool digit(char c) {
+    return c >= '0' && c <= '9';
+}
+bool numeric(std::string_view id) {
+    return !id.empty() && std::ranges::all_of(id, digit);
+}
+bool validNumber(std::string_view id) {
+    return numeric(id) && (id.size() == 1 || id.front() != '0');
+}
+std::string_view take(std::string_view& rest, char separator) {
+    const auto end = rest.find(separator);
+    const auto head = rest.substr(0, end);
+    rest = end == rest.npos ? std::string_view{} : rest.substr(end + 1);
+    return head;
+}
+bool validList(std::string_view ids, bool prerelease) {
+    if (ids.empty() || ids.back() == '.') return false;
+    while (!ids.empty()) {
+        const auto id = take(ids, '.');
+        if (id.empty() || !std::ranges::all_of(id, [](char c) {
+                return digit(c) || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '-';
+            }))
+            return false;
+        if (prerelease && numeric(id) && !validNumber(id)) return false;
+    }
+    return true;
+}
+int numberOrder(std::string_view a, std::string_view b) {
+    if (a.size() != b.size()) return a.size() < b.size() ? -1 : 1;
+    return a.compare(b);
+}
+} // namespace
+
+namespace appUpdate {
+bool validSemVer(std::string_view version) {
+    const bool hasMetadata = version.find('+') != version.npos;
+    const auto coreAndPre = take(version, '+');
+    if (hasMetadata && !validList(version, false)) return false;
+    auto prerelease = coreAndPre;
+    auto core = take(prerelease, '-');
+    if (core.size() != coreAndPre.size() && !validList(prerelease, true)) return false;
+    return validNumber(take(core, '.')) && validNumber(take(core, '.')) && validNumber(core);
+}
+
+int compareSemVer(std::string_view a, std::string_view b) {
+    a = take(a, '+');
+    b = take(b, '+');
+    auto aCore = take(a, '-');
+    auto bCore = take(b, '-');
+    while (!aCore.empty()) {
+        if (const int order = numberOrder(take(aCore, '.'), take(bCore, '.'))) return order;
+    }
+    if (a.empty() || b.empty()) return static_cast<int>(a.empty()) - static_cast<int>(b.empty());
+    while (!a.empty() && !b.empty()) {
+        const auto left = take(a, '.'), right = take(b, '.');
+        const bool leftNumeric = numeric(left), rightNumeric = numeric(right);
+        if (leftNumeric != rightNumeric) return leftNumeric ? -1 : 1;
+        if (const int order = leftNumeric ? numberOrder(left, right) : left.compare(right)) return order;
+    }
+    return static_cast<int>(b.empty()) - static_cast<int>(a.empty());
+}
+int64_t initialDue(int64_t now, int64_t lastCheck, int64_t retry) {
+    if (retry) return std::clamp(retry, now + startupDelay, now + retryInterval);
+    if (!lastCheck || lastCheck > now || now - lastCheck >= interval) return now + startupDelay;
+    return lastCheck + interval;
+}
+} // namespace appUpdate
+
+} // namespace qg

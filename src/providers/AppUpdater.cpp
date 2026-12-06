@@ -1,6 +1,5 @@
 #include "AppUpdater.h"
-#include "core/Scheduler.h"
-#include "core/Version.h"
+#include "core/Core.h"
 
 namespace qg::appUpdate {
 namespace {

@@ -33,6 +33,10 @@ class Surface {
 
 public:
     ~Surface();
+    void detachWindow() {
+        releaseDevice();
+        layered = false;
+    }
     DWRITE_TEXT_METRICS measureText(const Item& item, float maxWidth) {
         return renderer.measureText(item, maxWidth);
     }
@@ -41,6 +45,6 @@ public:
 
 void applyFramelessChrome(HWND hwnd, bool light);
 HWND createFramelessPopup(HWND owner, const wchar_t* name, WNDPROC proc, DWORD style, RECT bounds,
-                          void* state = nullptr);
+                          void* state);
 
 } // namespace qg

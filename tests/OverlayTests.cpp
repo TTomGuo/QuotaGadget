@@ -1,20 +1,16 @@
+#include "Test.h"
 #include "ui/OverlayLayout.h"
 #ifdef _WIN32
-#include "ui/TooltipWindow.h"
+#include "ui/Overlays.h"
 #else
 #include "mac/RendererMac.h"
 #endif
 #include <algorithm>
 #include <ctime>
 #include <iterator>
-#include <stdexcept>
 
 namespace qg::test {
 namespace {
-
-void require(bool condition, const char* message) {
-    if (!condition) throw std::runtime_error(message);
-}
 
 void tooltipPlacement() {
     constexpr ScreenEdges<int> work{-1000, -50, 0, 750};
@@ -56,14 +52,14 @@ void hoveredAccountRows() {
         config.compact = compact;
         View view;
         const auto idle = makeLayout(config, view);
-        require(std::none_of(idle.items.begin(), idle.items.end(), isHighlight), "idle rows have no hover highlight");
+        require(std::ranges::none_of(idle.items, isHighlight), "idle rows have no hover highlight");
         for (int row = 0; row < 3; ++row) {
             view.hoveredRow = row;
             const auto hovered = makeLayout(config, view);
             require(hovered.width == idle.width && hovered.height == idle.height &&
                         hovered.items.size() == idle.items.size() + 1,
                     "hover adds a single item without resizing the gadget");
-            const auto box = std::find_if(hovered.items.begin(), hovered.items.end(), isHighlight);
+            const auto box = std::ranges::find_if(hovered.items, isHighlight);
             require(box != hovered.items.end() && box->clipped, "hovered row draws a clipped tonal box");
             const auto& r = box->rect;
             const auto& viewport = hovered.viewport;

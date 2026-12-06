@@ -1,5 +1,4 @@
 #import "MacApp.h"
-#import "ViewsMac.h"
 #include "RendererMac.h"
 #import <QuartzCore/CALayer.h>
 #include <algorithm>

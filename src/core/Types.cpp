@@ -1,17 +1,16 @@
 #include "Types.h"
-#include "Error.h"
-
 #include <algorithm>
 #include <charconv>
+#include <cmath>
 #include <filesystem>
 #include <iterator>
-#include <stdexcept>
 
 #ifdef _WINDOWS_
 #error "core must not include Win32 headers"
 #endif
 
 namespace qg {
+
 namespace {
 
 namespace fs = std::filesystem;
@@ -65,10 +64,6 @@ fs::path leafPath(std::wstring_view text) {
 bool equalAsciiFolded(std::wstring_view left, std::wstring_view right) {
     const auto fold = [](wchar_t ch) { return ch >= L'A' && ch <= L'Z' ? ch + (L'a' - L'A') : ch; };
     return std::ranges::equal(left, right, {}, fold, fold);
-}
-
-void fail(const char* message) {
-    throw std::runtime_error(message);
 }
 
 void appendNumber(std::wstring& text, uint64_t value, unsigned minDigits) {
@@ -179,6 +174,34 @@ void orderQuotaWindows(AccountQuota& quota) {
     std::ranges::stable_sort(quota.windows, {}, [](const QuotaWindow& window) {
         return quotaWindowOrder(window.name);
     });
+}
+
+std::wstring formatCountdown(int64_t end, int64_t now) {
+    if (end <= 0) return {};
+    if (end <= now) return L"due";
+    const auto minutes = (end - now) / 60;
+    if (!minutes) return L"<1m";
+    std::wstring result;
+    if (minutes >= 1440) {
+        appendNumber(result, minutes / 1440);
+        result += L'd';
+        appendNumber(result, minutes / 60 % 24, 2);
+        result += L'h';
+    } else {
+        if (minutes >= 60) {
+            appendNumber(result, minutes / 60);
+            result += L'h';
+        }
+        appendNumber(result, minutes % 60, minutes >= 60 ? 2 : 1);
+        result += L'm';
+    }
+    return result;
+}
+
+int remainingPercent(const QuotaWindow& w) {
+    return std::isfinite(w.usedPercent)
+               ? static_cast<int>(std::lround(std::clamp(100.0 - w.usedPercent, 0.0, 100.0)))
+               : 0;
 }
 
 } // namespace qg

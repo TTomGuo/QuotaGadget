@@ -75,15 +75,15 @@ void GadgetWindow::visibility(bool show) {
         return;
     }
     if (!show) {
-        settings.stopReorder();
+        stopReorder();
         model.view.hovered = false;
         clearTip();
         hideHoverBar();
     }
-    ShowWindow(hwnd, show ? SW_SHOW : SW_HIDE);
+    ShowWindow(hwnd, show ? SW_SHOWNOACTIVATE : SW_HIDE);
+    if (show) ensureTopmost();
     model.config.hidden = !show;
     model.saveConfigChecked();
-    if (show) SetForegroundWindow(hwnd);
 }
 void GadgetWindow::trayMenu() {
     if (closing) return;
@@ -107,6 +107,285 @@ void GadgetWindow::widgetMenu(POINT point) {
     std::optional<RECT> compactCard;
     if (model.config.compact && !GetWindowRect(hwnd, &compactCard.emplace())) return;
     menu.show(hwnd, point, false, model.view.light, buildWidgetContextMenu(model.config.compact, row, busy), compactCard);
+}
+
+void GadgetWindow::releasePointer() {
+    if (pressed.action == Action::SetOpacity) model.finishOpacity(false);
+    captured = false;
+    pressed = {};
+    model.view.setPointer({});
+    moved = false;
+    if (GetCapture() == hwnd) ReleaseCapture();
+    if (model.view.hovered) {
+        TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, hwnd, HOVER_DEFAULT};
+        TrackMouseEvent(&track);
+    }
+}
+void GadgetWindow::clearTip() {
+    tooltip.hide();
+    updatePointer({});
+}
+
+void GadgetWindow::updatePointer(Hit target) {
+    if (model.view.setPointer(target, captured ? pressed : Hit{})) arrange();
+}
+
+void GadgetWindow::hover(LPARAM point, const Hit& target) {
+    if (captured) return;
+    POINT anchor{GET_X_LPARAM(point) + pixels(12), GET_Y_LPARAM(point) + pixels(18)};
+    ClientToScreen(hwnd, &anchor);
+    if (model.view.face == Face::Gadget && target.action == Action::Detail && target.index >= 0) {
+        const auto& row = model.config.rows.at(static_cast<size_t>(target.index));
+        const auto placement = model.config.compact ? TooltipPlacement::HorizontalBar : TooltipPlacement::SideWing;
+        tooltip.show(hwnd, anchor, dpi, model.view.light, formatAccountTooltip(row, model.view.now), placement);
+    } else {
+        tooltip.show(hwnd, anchor, dpi, model.view.light, model.view.tooltip(target));
+    }
+}
+
+bool GadgetWindow::showsHoverControls() const {
+    return model.view.face == Face::Gadget && !model.config.compact;
+}
+void GadgetWindow::updateHoverBar() {
+    hoverBar.show(hwnd, dpi, model.view.light, model.view.spin, model.config.alwaysOnTop);
+}
+void GadgetWindow::hideHoverBar() {
+    cancelHoverCheck();
+    hoverBar.hide();
+}
+void GadgetWindow::cancelHoverCheck() {
+    if (!hoverCheckPending) return;
+    KillTimer(hwnd, hoverTimer);
+    hoverCheckPending = false;
+}
+HWND GadgetWindow::hoverWindow() const {
+    POINT cursor{};
+    if (!GetCursorPos(&cursor)) return nullptr;
+    const auto target = WindowFromPoint(cursor);
+    return target == hwnd || hoverBar.ownsPointWindow(target) ? target : nullptr;
+}
+void GadgetWindow::hoverBarLeave() {
+    if (captured || !hoverBar.visible()) return;
+    if (const auto sibling = hoverWindow()) {
+        cancelHoverCheck();
+        TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE | TME_HOVER, sibling, HOVER_DEFAULT};
+        TrackMouseEvent(&track);
+    } else if (!hoverCheckPending) {
+        hoverCheckPending = SetTimer(hwnd, hoverTimer, 75, nullptr) != 0;
+        if (!hoverCheckPending) hideHoverBar();
+    }
+}
+bool GadgetWindow::movable(Action action) const {
+    return action != Action::SetOpacity && (model.view.face == Face::Gadget || action == Action::Surface);
+}
+void GadgetWindow::mouseMove(LPARAM lp) {
+    if (!captured) {
+        if (menu.visible()) return;
+        model.view.hovered = true;
+        cancelHoverCheck();
+        if (showsHoverControls()) updateHoverBar();
+        const auto target = hit(lp);
+        updatePointer(target);
+        if (tooltip.visible()) hover(lp, target);
+        TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, hwnd, HOVER_DEFAULT};
+        if (!tooltip.visible()) track.dwFlags |= TME_HOVER;
+        TrackMouseEvent(&track);
+        return;
+    }
+    if (pressed.action == Action::SetOpacity) {
+        if (model.dragOpacity(dips(GET_X_LPARAM(lp)))) arrange();
+        return;
+    }
+    updatePointer(hit(lp));
+    if (!movable(pressed.action) && pressed.action != Action::ReorderAccount) return;
+    POINT p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+    ClientToScreen(hwnd, &p);
+    if (!moved && (std::abs(dips(p.x - start.x)) > 4 || std::abs(dips(p.y - start.y)) > 4)) {
+        moved = true;
+        hideHoverBar();
+    }
+    if (!moved) return;
+    if (pressed.action == Action::ReorderAccount && model.view.face == Face::Settings) {
+        if (!model.view.reorder.dragging()) model.view.reorder.begin(model.config.rows.size(), pressed.index);
+        moveRow(dips(GET_Y_LPARAM(lp)));
+    } else if (movable(pressed.action)) {
+        SetWindowPos(hwnd, nullptr, atPress.left + p.x - start.x, atPress.top + p.y - start.y, 0, 0,
+                     SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+}
+void GadgetWindow::mouseUp(LPARAM lp) {
+    if (!captured) return;
+    Hit released = hit(lp);
+    if (!Rect{0, 0, layout.width, layout.height}.contains(dips(GET_X_LPARAM(lp)), dips(GET_Y_LPARAM(lp))))
+        model.view.hovered = false;
+    const bool savePosition = moved && movable(pressed.action);
+    const bool slider = pressed.action == Action::SetOpacity;
+    if (slider) {
+        model.dragOpacity(dips(GET_X_LPARAM(lp)));
+        model.finishOpacity(true);
+    } else if (model.view.reorder.dragging()) {
+        model.view.reorder.move(dips(GET_Y_LPARAM(lp)) - layout.cards.front().y, grabOffset, steadyMillis());
+        const auto now = steadyMillis();
+        model.commitAccountReorder(now);
+        animationFrame(now);
+    }
+    bool click = !slider && !moved && released.action == pressed.action && released.index == pressed.index;
+    releasePointer();
+    hoverBarLeave();
+    if (click) activate(released);
+    model.view.setPointer(hit(lp));
+    if (savePosition) placedOrigin.reset();
+    arrange();
+    if (savePosition) {
+        RECT r{};
+        GetWindowRect(hwnd, &r);
+        double scale = GetDpiForSystem() / 96.0;
+        model.config.left = r.left / scale;
+        model.config.top = r.top / scale;
+        model.saveConfigChecked();
+    }
+}
+
+void GadgetWindow::activate(const Hit& button) {
+    auto& config = model.config;
+    auto& view = model.view;
+    clearTip();
+    const auto previousFace = view.face;
+    const bool previousCompact = config.compact;
+    switch (button.action) {
+    case Action::UseReset: {
+        const auto* row = model.selectedResetRow();
+        if (row && canUseSavedReset(*row) && !model.view.resetting && !jobs.mergeRefresh(row->account, false))
+            menu.replace(buildResetConfirmation(*row));
+        else menu.hide();
+        return;
+    }
+    case Action::ConfirmReset: {
+        const auto* row = model.selectedResetRow();
+        if (auto task = model.prepareReset(row && jobs.mergeRefresh(row->account, false))) {
+            try {
+                jobs.start(hwnd, std::move(*task));
+                SetTimer(hwnd, spinTimer, 33, nullptr);
+            } catch (...) {
+                model.view.resetting.reset();
+                throw;
+            }
+        }
+        return;
+    }
+    case Action::Refresh:
+        refresh(true);
+        return;
+    case Action::ToggleCompact:
+        if (!IsWindowVisible(hwnd)) visibility(true);
+        if (model.toggleSetting(config.compact)) {
+            if (view.face == Face::Settings) stopReorder();
+            view.setFace(Face::Gadget);
+        }
+        break;
+    case Action::Settings:
+        if (!IsWindowVisible(hwnd)) visibility(true);
+        view.setFace(Face::Settings);
+        break;
+    case Action::Done:
+        stopReorder();
+        view.setFace(Face::Gadget);
+        break;
+    case Action::Hide:
+        visibility(false);
+        return;
+    case Action::Show:
+        visibility(true);
+        return;
+    case Action::Quit:
+        close();
+        return;
+    case Action::Remove:
+        stopReorder();
+        model.removeAccountRow(button.index);
+        break;
+    case Action::AddCodex:
+        add(ProviderKind::Codex);
+        return;
+    case Action::AddClaude:
+        add(ProviderKind::Claude);
+        return;
+    case Action::AddAntigravity:
+        add(ProviderKind::Antigravity);
+        return;
+    case Action::Cancel:
+        jobs.cancelSignIn();
+        view.status = L"Cancelling sign-in…";
+        break;
+    case Action::AlwaysOnTop:
+        model.toggleSetting(config.alwaysOnTop);
+        SetWindowPos(hwnd, config.alwaysOnTop ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        break;
+    case Action::ToggleStartup:
+        model.toggleStartup(setLaunchAtStartup, L"Could not change Windows startup.");
+        break;
+    case Action::ThemeAuto:
+    case Action::ThemeDark:
+    case Action::ThemeLight:
+        model.setTheme(button.action, false);
+        theme();
+        break;
+    case Action::AutoUpdateApp:
+        if (model.toggleSetting(config.autoUpdateApp)) scheduleAppUpdate();
+        break;
+    case Action::UpdateApp:
+        checkAppUpdate(true);
+        return;
+    default:
+        return;
+    }
+    arrange(view.face != previousFace || config.compact != previousCompact);
+    updateTray();
+}
+
+void GadgetWindow::add(ProviderKind provider) {
+    if (auto task = model.prepareAddAccount(provider)) {
+        try {
+            jobs.start(hwnd, std::move(*task));
+            SetTimer(hwnd, spinTimer, 33, nullptr);
+        } catch (...) {
+            model.view.signingIn = false;
+            throw;
+        }
+    }
+    arrange();
+}
+
+void GadgetWindow::stopReorder() {
+    if (animating) KillTimer(hwnd, reorderTimer);
+    animating = false;
+    model.view.reorder.clear();
+    releasePointer();
+}
+void GadgetWindow::animationFrame(uint64_t now) {
+    bool active = model.view.reorder.advance(now);
+    if (active && !animating)
+        animating = SetTimer(hwnd, reorderTimer, 16, nullptr) != 0;
+    if (!active && animating) {
+        KillTimer(hwnd, reorderTimer);
+        animating = false;
+    }
+    if (active && !animating) model.view.reorder.clear();
+    layout = makeLayout(model.config, model.view);
+    InvalidateRect(hwnd, nullptr, FALSE);
+}
+void GadgetWindow::cancelDrag() {
+    auto now = steadyMillis();
+    model.view.reorder.finish(false, now);
+    releasePointer();
+    animationFrame(now);
+}
+void GadgetWindow::moveRow(float clientY) {
+    if (layout.cards.empty()) return;
+    auto now = steadyMillis();
+    model.view.reorder.move(clientY - layout.cards.front().y, grabOffset, now);
+    animationFrame(now);
 }
 
 } // namespace qg

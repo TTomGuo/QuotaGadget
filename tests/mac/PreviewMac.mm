@@ -1,10 +1,8 @@
-#include "RendererMac.h"
-#include "../../tests/PreviewSamples.h"
-#include "../../tests/StressPreviews.h"
-#include "ui/LayoutBuilder.h"
+#include "../Preview.h"
+#include "../PreviewScenes.h"
+#include "ui/Layout.h"
 #import <Foundation/Foundation.h>
 #import <ImageIO/ImageIO.h>
-#include <array>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -76,6 +74,21 @@ void save(const std::filesystem::path& file, const Layout& base, const Layout* o
 
 } // namespace
 
+std::vector<PreviewPixel> renderCard(const Layout& layout, PreviewPixel backdrop) {
+    const int width = std::ceil(2 * layout.width), height = std::ceil(2 * layout.height);
+    std::vector<PreviewPixel> pixels(width * height, backdrop);
+    auto space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    auto context = CGBitmapContextCreate(pixels.data(), width, height, 8, width * sizeof(PreviewPixel), space,
+        static_cast<CGBitmapInfo>(kCGImageAlphaPremultipliedLast) | kCGBitmapByteOrder32Big);
+    CGColorSpaceRelease(space);
+    if (!context) throw std::runtime_error("could not create card opacity test bitmap");
+    CGContextTranslateCTM(context, 0, height);
+    CGContextScaleCTM(context, 2, -2);
+    drawLayout(context, layout);
+    CGContextRelease(context);
+    return pixels;
+}
+
 void testMacRenderer() {
     for (bool light : {false, true}) {
         Builder scene(light);
@@ -85,20 +98,11 @@ void testMacRenderer() {
         scene.clipped = true;
         scene.add(Mark::Codex, {0, 0, 32, 32});
         constexpr size_t width = 64;
-        std::array<uint8_t, width * width * 4> pixels{};
-        auto space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-        auto context = CGBitmapContextCreate(pixels.data(), width, width, 8, width * 4, space,
-            static_cast<CGBitmapInfo>(kCGImageAlphaPremultipliedLast) | kCGBitmapByteOrder32Big);
-        CGColorSpaceRelease(space);
-        if (!context) throw std::runtime_error("Could not allocate test bitmap");
-        CGContextTranslateCTM(context, 0, width);
-        CGContextScaleCTM(context, 2, -2);
-        drawLayout(context, scene.out);
-        CGContextRelease(context);
+        const auto pixels = renderCard(scene.out);
         size_t colored = 0;
         for (size_t y = 0; y < width; ++y) {
             for (size_t x = 0; x < width; ++x) {
-                const auto* pixel = &pixels[(y * width + x) * 4];
+                const auto& pixel = pixels[y * width + x];
                 if (x >= width / 2 && pixel[3]) throw std::runtime_error("Provider image escaped its viewport");
                 if (pixel[3] > 200 && (light ? pixel[0] < 70 : pixel[0] > 170)) ++colored;
             }

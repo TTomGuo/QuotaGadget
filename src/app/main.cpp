@@ -1,4 +1,3 @@
-#include "Relaunch.h"
 #include "platform/AppInstall.h"
 #include "platform/FileSystem.h"
 #include "platform/System.h"

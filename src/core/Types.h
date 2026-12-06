@@ -1,10 +1,8 @@
 #pragma once
 
-#include "Utf8.h"
+#include "Core.h"
 #include <cstdint>
 #include <initializer_list>
-#include <string>
-#include <string_view>
 #include <vector>
 
 namespace qg {
@@ -64,5 +62,8 @@ std::wstring fileName(std::wstring_view path);
 std::wstring fileExtension(std::wstring_view path);
 std::wstring pathRoot(std::wstring_view path);
 std::string_view providerName(ProviderKind);
+
+int remainingPercent(const QuotaWindow& window);
+std::wstring formatCountdown(int64_t end, int64_t now);
 
 } // namespace qg

@@ -1,5 +1,5 @@
-#include "core/Scheduler.h"
-#include "core/Version.h"
+#include "core/Types.h"
+#include "core/Core.h"
 #include "platform/FileSystem.h"
 #include "platform/Handles.h"
 #ifdef __APPLE__
@@ -8,54 +8,19 @@
 #include "providers/AppUpdater.h"
 #include "ui/AppModel.h"
 #include <algorithm>
-#include <filesystem>
+#include "FileFixture.h"
 #include <iterator>
-#include <stdexcept>
 
 namespace qg::test {
 
-namespace fs = std::filesystem;
-
-namespace {
-void require(bool condition, const char* message) {
-    if (!condition) throw std::runtime_error(message);
-}
-struct Fixture {
-    fs::path root;
-    Fixture() {
-        root = fs::canonical(fs::temp_directory_path()) / wideToUtf8(randomPathId());
-        fs::create_directory(root);
-    }
-    ~Fixture() {
-        std::error_code error;
-        fs::remove_all(root, error);
-    }
-    void write(const fs::path& relative, std::string_view data) const {
-        auto file = root / relative;
-        fs::create_directories(file.parent_path());
-        writeFileAtomic(file.wstring(), data);
-    }
-};
-#ifdef _WIN32
-struct Env {
-    const wchar_t* key;
-    std::wstring saved;
-    Env(const wchar_t* variable, const fs::path& path) : key(variable), saved(environment(variable)) {
-        require(SetEnvironmentVariableW(key, path.c_str()) != FALSE, "set fixture environment");
-    }
-    ~Env() { SetEnvironmentVariableW(key, saved.empty() ? nullptr : saved.c_str()); }
-};
-#endif
-} // namespace
-
 #ifdef _WIN32
 void installPathTests() {
-    Fixture f;
-    Env local(L"LOCALAPPDATA", f.root), defaultInstall(L"QUOTAGADGET_INSTALL_DIR", {});
+    FileFixture f;
+    Variable local(L"LOCALAPPDATA", f.root), defaultInstall(L"QUOTAGADGET_INSTALL_DIR", {});
     require(equalPath(canonicalAppPath(), (f.root / L"Programs/QuotaGadget/QuotaGadget.exe").lexically_normal().wstring()) &&
             installScopeSuffix().empty(), "default installation uses LocalAppData and the unscoped instance");
     const auto dir = f.root / L"test install";
-    Env scoped(L"QUOTAGADGET_INSTALL_DIR", dir);
+    Variable scoped(L"QUOTAGADGET_INSTALL_DIR", dir);
     const auto target = canonicalAppPath();
     const auto alias = (dir / L"alias.exe").wstring();
     require(equalPath(target, (dir / L"QuotaGadget.exe").wstring()) &&
@@ -64,7 +29,7 @@ void installPathTests() {
     fs::create_hard_link(target, alias);
     require(sameAppFile(target, alias), "recognize file identity across distinct path names");
     const auto suffix = installScopeSuffix();
-    Env alternate(L"QUOTAGADGET_INSTALL_DIR", f.root / L"TEST INSTALL" / L".");
+    Variable alternate(L"QUOTAGADGET_INSTALL_DIR", f.root / L"TEST INSTALL" / L".");
     require(suffix.size() == 9 && suffix.front() == L'.' && suffix == installScopeSuffix(),
             "equivalent directory spellings use one instance scope");
 }
@@ -135,13 +100,13 @@ RawHttpReply releaseFixture(std::wstring_view url, const std::wstring& headers, 
 }
 
 #ifdef __APPLE__
-std::optional<std::string> macFixtureTool(const Fixture& fixture, const wchar_t* tool, const wchar_t* args) {
+std::optional<std::string> macFixtureTool(const FileFixture& fixture, const wchar_t* tool, const wchar_t* args) {
     return runHiddenProcess(tool, ProcessMode::Usage, fixture.root.wstring(), {}, args, {}, steadyMillis() + 30000);
 }
 
 constexpr auto bundleMarker = "Contents/Resources/fixture.txt";
 
-void macUpdateImages(const Fixture& fixture, const fs::path& target) {
+void macUpdateImages(const FileFixture& fixture, const fs::path& target) {
     using appUpdate::Result;
     constexpr auto app = "image/QuotaGadget.app/";
     const auto executable = fs::path(app) / "Contents/MacOS/Fixture";
@@ -199,7 +164,7 @@ void macUpdateImages(const Fixture& fixture, const fs::path& target) {
 
     fs::create_directory(fixture.root / "readonly");
     struct Detach {
-        const Fixture& fixture;
+        const FileFixture& fixture;
         bool attached = true;
         ~Detach() { if (attached) macFixtureTool(fixture, L"/usr/bin/hdiutil", L"detach -force readonly"); }
     } detach{fixture};
@@ -223,7 +188,7 @@ void macUpdateImages(const Fixture& fixture, const fs::path& target) {
 }
 void appUpdateTests() {
     using appUpdate::Result;
-    Fixture fixture;
+    FileFixture fixture;
 #ifdef _WIN32
     auto target = fixture.root / "fixture.exe";
     fixture.write(target, "old");
@@ -325,7 +290,7 @@ void appUpdateTests() {
 #endif
 }
 void appUpdateSettingsTests() {
-    Fixture fixture;
+    FileFixture fixture;
     const auto file = (fixture.root / L"accounts.json").wstring();
     require(parseConfigJson(R"({"autoUpdateClis":false})").autoUpdateApp,
             "legacy CLI preference is independent of the app updater default");

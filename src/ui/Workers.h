@@ -1,7 +1,13 @@
 #pragma once
 #include "core/Types.h"
+#include "platform/Handles.h"
 #include "providers/AppUpdater.h"
 #include <variant>
+
+#ifdef _WIN32
+#include <list>
+#include <optional>
+#endif
 
 namespace qg {
 
@@ -42,5 +48,29 @@ using WorkerResult = std::variant<FetchResult, AddAccountResult, DiscoverResult,
 
 void executeWorkerTask(WorkerResult&, CancelToken);
 bool mergeRefresh(WorkerResult&, const AccountSpec&, bool manual);
+
+#ifdef _WIN32
+class WorkerQueue {
+public:
+    static constexpr UINT finishedMessage = WM_APP + 1;
+    WorkerQueue();
+    ~WorkerQueue();
+    WorkerQueue(const WorkerQueue&) = delete;
+    WorkerQueue& operator=(const WorkerQueue&) = delete;
+
+    void start(HWND window, WorkerResult task);
+    bool mergeRefresh(const AccountSpec& account, bool manual);
+    bool fetching() const;
+    bool empty() const noexcept { return jobs.empty(); }
+    void cancelSignIn() noexcept;
+    void cancelAll() noexcept;
+    std::optional<WorkerResult> finish(LPARAM message);
+
+private:
+    struct Job;
+    static DWORD WINAPI execute(LPVOID data) noexcept;
+    std::list<Job> jobs;
+};
+#endif
 
 } // namespace qg

@@ -174,9 +174,6 @@ std::wstring defaultProfileDir(ProviderKind provider) {
     if (provider == ProviderKind::Antigravity) return {};
     return joinPath(userHome(), provider == ProviderKind::Claude ? L".claude" : L".codex");
 }
-bool isDefaultProfile(const AccountSpec& account) {
-    return equalPath(account.profileDir, defaultProfileDir(account.provider));
-}
 std::wstring gadgetHomeDir() { return joinPath(userHome(), L"Library/Application Support/QuotaGadget"); }
 
 void visitDirectory(const std::wstring& path, const void* context, void (*visit)(const void*, const DirectoryEntry&)) {

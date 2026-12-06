@@ -6,6 +6,7 @@
 namespace qg {
 std::wstring installedAppPath();
 #ifdef _WIN32
+KernelHandle launchReplacement(const std::wstring& path, bool atStartup = false, bool noTray = false);
 std::wstring canonicalAppPath();
 std::wstring installScopeSuffix();
 bool sameAppFile(const std::wstring& left, const std::wstring& right);

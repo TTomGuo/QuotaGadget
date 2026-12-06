@@ -1,9 +1,33 @@
 #pragma once
 #include "core/Config.h"
 #include "Reorder.h"
-#include "Theme.h"
 
 namespace qg {
+
+enum class Ink {
+    Glass,
+    MenuGlass,
+    Primary,
+    Secondary,
+    SecondaryText,
+    Track,
+    Divider,
+    Elevated,
+    Accent,
+    Tonal,
+    White,
+    DarkTaskbar,
+    LightTaskbar,
+    DarkInk,
+    LightInk
+};
+uint32_t quotaGradient(bool light, float fraction, bool arcStroke = false);
+struct ColorF {
+    float r, g, b, a;
+    constexpr ColorF(uint32_t rgb, float alpha = 1) :
+        r(((rgb >> 16) & 255) / 255.f), g(((rgb >> 8) & 255) / 255.f), b((rgb & 255) / 255.f), a(alpha) {}
+};
+ColorF paletteColor(Ink ink, bool light);
 
 enum class Face { Gadget, Settings };
 enum class Action {
@@ -39,6 +63,7 @@ struct Hit {
     Action action = Action::Surface;
     int index = -1;
     std::wstring_view tip;
+    bool operator==(const Hit&) const = default;
 };
 
 struct View {
@@ -62,6 +87,7 @@ struct View {
 struct Rect {
     float x{}, y{}, w{}, h{};
     bool contains(float px, float py) const;
+    bool operator==(const Rect&) const = default;
 };
 enum class Mark {
     Box,
@@ -103,6 +129,7 @@ struct Region {
     Rect rect;
     Hit hit;
     bool clipped{};
+    bool operator==(const Region&) const = default;
 };
 struct Layout {
     Layout() = default;
@@ -127,6 +154,7 @@ struct MenuItem {
     std::wstring label;
     Mark icon = Mark::Box;
     bool destructive = false;
+    bool operator==(const MenuItem&) const = default;
 };
 using MenuItems = std::vector<MenuItem>;
 bool canUseSavedReset(const AccountRow&);
@@ -139,5 +167,21 @@ std::wstring formatTraySummary(const std::vector<AccountRow>&, size_t maxChars =
 std::wstring quotaWindowLabel(std::string_view name);
 Layout makeSettingsLayout(const AppConfig&, const View&);
 int opacityFromSliderDip(float dipX);
+
+Mark providerMark(ProviderKind provider);
+
+struct Builder {
+    Layout out;
+    bool clipped = false;
+
+    explicit Builder(bool light);
+    Item& add(Mark mark, Rect rect, Ink ink = Ink::Primary, float radius = 0);
+    void box(Rect rect, Ink ink, float radius = 0);
+    Item& text(Rect rect, std::wstring_view value, float size = 12, Ink ink = Ink::Primary, bool bold = false,
+               Align align = Align::Left);
+    void region(Rect rect, Action action, std::wstring_view tip = {}, int index = -1);
+    void control(Rect rect, Mark mark, Action action, const wchar_t* tip, float angle = 0);
+    void vertical(float clipTop, float contentHeight, const View& view);
+};
 
 } // namespace qg

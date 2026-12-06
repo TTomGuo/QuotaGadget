@@ -1,8 +1,6 @@
 #pragma once
-#include "HoverBarWindow.h"
-#include "PopupMenuWindow.h"
-#include "WorkerQueue.h"
-#include "SettingsController.h"
+#include "Overlays.h"
+#include "Workers.h"
 #include "AppModel.h"
 #include "platform/System.h"
 
@@ -18,7 +16,6 @@ public:
     bool relaunchOnExit = false;
 
 private:
-    friend class SettingsController;
     friend void test::windowChrome();
     friend void test::resetMenuFixture(const std::wstring&, const AccountSpec&);
     static constexpr UINT trayEvent = WM_APP + 2;
@@ -36,13 +33,13 @@ private:
     TrayIcon tray;
     bool lightTray = false;
     bool closing = false;
+    bool raisingTopmost = false;
     bool firstLaunch = false;
     Layout layout;
     Surface surface;
     TooltipWindow tooltip;
     HoverBarWindow hoverBar{tooltip};
     PopupMenuWindow menu;
-    SettingsController settings{*this};
     Hit pressed;
     POINT start{};
     RECT atPress{};
@@ -63,6 +60,7 @@ private:
     void theme();
     void updateTray();
     void visibility(bool);
+    void ensureTopmost();
     void trayMenu();
     void widgetMenu(POINT screenPoint);
     void close();
@@ -70,6 +68,11 @@ private:
     void updatePointer(Hit target);
     void hover(LPARAM, const Hit&);
     void activate(const Hit&);
+    void add(ProviderKind);
+    void stopReorder();
+    void animationFrame(uint64_t now);
+    void cancelDrag();
+    void moveRow(float clientY);
     bool showsHoverControls() const;
     void updateHoverBar();
     void hideHoverBar();

@@ -1,5 +1,4 @@
 #import "MacApp.h"
-#import "ViewsMac.h"
 #import <CoreServices/CoreServices.h>
 #import <QuartzCore/CALayer.h>
 #include "platform/System.h"
@@ -70,6 +69,19 @@ using namespace qg;
         [self arrange];
     }];
     [self scheduleAppUpdate];
+    [NSWorkspace.sharedWorkspace.notificationCenter addObserver:self selector:@selector(recoverCard:)
+        name:NSWorkspaceDidWakeNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(recoverCard:)
+        name:NSApplicationDidChangeScreenParametersNotification object:nil];
+}
+- (void)recoverCard:(NSNotification*)notification {
+    (void)notification;
+    if (closing) return;
+    [self arrange];
+    if (model->config.alwaysOnTop && cardPanel.visible) {
+        cardPanel.level = NSFloatingWindowLevel;
+        [cardPanel orderFrontRegardless];
+    }
 }
 - (void)animate {
     if (animation) return;
@@ -244,5 +256,10 @@ using namespace qg;
     [animation invalidate];
     for (const auto& job : jobs) job->cancel.requestStop();
     return jobs.empty() ? NSTerminateNow : NSTerminateLater;
+}
+- (void)applicationWillTerminate:(NSNotification*)notification {
+    (void)notification;
+    [NSWorkspace.sharedWorkspace.notificationCenter removeObserver:self name:NSWorkspaceDidWakeNotification object:nil];
+    [NSNotificationCenter.defaultCenter removeObserver:self name:NSApplicationDidChangeScreenParametersNotification object:nil];
 }
 @end

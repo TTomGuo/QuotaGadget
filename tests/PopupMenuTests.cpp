@@ -1,15 +1,8 @@
-#include "ui/PopupMenuWindow.h"
+#include "Test.h"
+#include "ui/Overlays.h"
 #include <algorithm>
-#include <stdexcept>
 
 namespace qg::test {
-namespace {
-
-void require(bool pass, const char* failure) {
-    if (!pass) throw std::runtime_error(failure);
-}
-
-} // namespace
 
 void popupMouseActions() {
     struct Owner {
@@ -24,7 +17,7 @@ void popupMouseActions() {
     require(owner.hwnd != nullptr, "create popup message recipient");
     PopupMenuWindow menu;
     // Send real HWND messages without taking the foreground away from the user's application.
-    const HWND popup = createFramelessPopup(owner.hwnd, L"QuotaGadget.Test.Menu", PopupMenuWindow::proc, 0,
+    const HWND popup = createFramelessPopup(owner.hwnd, L"QuotaGadget.Test.Menu", PopupMenuWindow::proc<PopupMenuWindow>, 0,
                                             {0, 0, 180, 170}, &menu);
     require(popup != nullptr, "create hidden popup for message dispatch");
     menu.owner = owner.hwnd;

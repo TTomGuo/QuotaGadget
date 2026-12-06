@@ -1,23 +1,16 @@
+#include "Test.h"
 #include "ui/OverlayLayout.h"
 #ifdef _WIN32
-#include "ui/HoverBarWindow.h"
+#include "ui/Overlays.h"
 #endif
 #include <algorithm>
 #include <cmath>
-#include <stdexcept>
 
 namespace qg::test {
 
 namespace {
-void require(bool condition, const char* message) {
-    if (!condition) throw std::runtime_error(message);
-}
 bool hasAction(const Layout& l, Action a) {
-    return std::any_of(l.regions.begin(), l.regions.end(), [&](const Region& r) { return r.hit.action == a; });
-}
-
-bool sameBounds(Rect a, Rect b) {
-    return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h;
+    return std::ranges::any_of(l.regions, [&](const Region& r) { return r.hit.action == a; });
 }
 
 void contextMenuTests() {
@@ -32,26 +25,23 @@ void contextMenuTests() {
                                   compact ? Mark::Expand : Mark::Collapse},
                                  {Action::Settings, L"Settings", Mark::Gear}, {Action::Surface, {}},
                                  {Action::Hide, L"Hide", Mark::Hide}, {Action::Quit, L"Quit", Mark::Close, true}};
-        const auto sameItem = [](const MenuItem& a, const MenuItem& b) {
-            return a.action == b.action && a.label == b.label && a.icon == b.icon && a.destructive == b.destructive;
-        };
-        require(std::ranges::equal(tray, expected, sameItem), "visible tray offers the next layout and Hide in base order");
+        require(tray == expected, "visible tray offers the next layout and Hide in base order");
         auto hidden = buildTrayContextMenu(false, compact);
         require(hidden.at(4).action == Action::Show && hidden[4].label == L"Show" && hidden[4].icon == Mark::Show,
                 "hidden tray offers Show with an open eye");
         hidden[4] = tray[4];
-        require(std::ranges::equal(tray, hidden, sameItem), "visibility changes only the Show/Hide entry");
+        require(tray == hidden, "visibility changes only the Show/Hide entry");
         for (auto provider : {ProviderKind::Codex, ProviderKind::Claude, ProviderKind::Antigravity}) {
             auto account = row;
             account.account.provider = provider;
             const auto widget = buildWidgetContextMenu(compact, &account);
             const bool reset = provider == ProviderKind::Codex;
             require(widget.size() == tray.size() + (reset ? 2 : 0) &&
-                        std::equal(tray.begin(), tray.end(), widget.begin() + (reset ? 2 : 0), sameItem),
+                        std::equal(tray.begin(), tray.end(), widget.begin() + (reset ? 2 : 0)),
                     "all account menus keep the tray labels, actions, icons and order");
             if (reset)
                 require(widget[0].label == L"Use Reset (2)" && widget[0].icon == Mark::Reset &&
-                            widget[0].action == Action::UseReset && sameItem(widget[1], expected[3]),
+                            widget[0].action == Action::UseReset && widget[1] == expected[3],
                         "an available Codex reset precedes a divider and the base menu");
         }
     }
@@ -132,7 +122,7 @@ void savedResetBadgeTests() {
             for (auto& row : config.rows) row.quota.savedResets = 0;
             const auto empty = makeLayout(config, view);
             require(empty.items.size() == unknown.items.size() &&
-                        std::none_of(empty.items.begin(), empty.items.end(), [](const Item& item) {
+                        std::ranges::none_of(empty.items, [](const Item& item) {
                             return item.ink == Ink::Glass || item.ink == Ink::Accent || item.text == L"0";
                         }),
                     "zero and unknown reset counts leave the rings bare");
@@ -141,7 +131,7 @@ void savedResetBadgeTests() {
                 const auto layout = makeLayout(config, view);
                 require(layout.width == empty.width && layout.height == empty.height &&
                             (compact ? layout.height == 40 : layout.width == 156) &&
-                            sameBounds(layout.viewport, empty.viewport) && layout.items.size() == empty.items.size() + 9,
+                            layout.viewport == empty.viewport && layout.items.size() == empty.items.size() + 9,
                         "the three badges add only paint marks and preserve gadget dimensions");
                 for (size_t i = 0; i < layout.items.size(); ++i) {
                     const auto& fill = layout.items[i];
@@ -154,15 +144,15 @@ void savedResetBadgeTests() {
                     const float right = icon.rect.x + (compact ? 21.0f : 28.5f);
                     const float bottom = icon.rect.y + (compact ? 21.5f : 28.5f);
                     require(fill.mark == Mark::Box && fill.radius == h / 2 &&
-                                sameBounds(fill.rect, {right - w, bottom - h, w, h}) &&
+                                fill.rect == Rect{right - w, bottom - h, w, h} &&
                                 fill.rgb == (light ? std::optional<uint32_t>{0x2563eb} : std::nullopt) &&
                                 halo.mark == Mark::Box && halo.ink == Ink::Glass && halo.radius == h / 2 + 1.5f &&
-                                sameBounds(halo.rect, {right - w - 1.5f, bottom - h - 1.5f, w + 3, h + 3}),
+                                halo.rect == Rect{right - w - 1.5f, bottom - h - 1.5f, w + 3, h + 3},
                             "badge pill and glass halo fit the bottom-right corner of each ring");
                     require(label.mark == Mark::Text && label.text == (count > 9 ? L"9+" : L"2") &&
                                 label.size == (compact ? 8 : 9) && label.bold && label.mono &&
                                 label.align == Align::Center && label.ink == (light ? Ink::White : Ink::DarkInk) &&
-                                sameBounds(label.rect, fill.rect),
+                                label.rect == fill.rect,
                             "saved reset count is centered in contrasting tabular text and caps at 9+");
                     const auto& next = layout.items.at(i + 2);
                     const auto& clip = layout.viewport;
@@ -171,7 +161,7 @@ void savedResetBadgeTests() {
                                 bottom + 1.5f < icon.rect.y + (compact ? 26.5f : 32.0f),
                             "badges clear the text column, viewport edges and the normal row divider");
                 }
-                require(std::count_if(layout.items.begin(), layout.items.end(), [](const Item& item) {
+                require(std::ranges::count_if(layout.items, [](const Item& item) {
                             return item.mark == Mark::Box && item.ink == Ink::Accent;
                         }) == 3,
                         "Codex, Claude and Antigravity each have a badge in both modes");
@@ -181,13 +171,13 @@ void savedResetBadgeTests() {
     view.maxWidth = 95;
     view.scroll = 20;
     const auto partial = makeLayout(config, view);
-    require(std::none_of(partial.items.begin(), partial.items.end(), [](const Item& item) {
+    require(std::ranges::none_of(partial.items, [](const Item& item) {
                 return item.ink == Ink::Accent;
             }),
             "a badge intersecting the compact viewport edge is hidden as a unit");
     view.scroll = 9999;
     const auto end = makeLayout(config, view);
-    require(std::count_if(end.items.begin(), end.items.end(), [](const Item& item) {
+    require(std::ranges::count_if(end.items, [](const Item& item) {
                 return item.ink == Ink::Accent;
             }) == 1 && end.hit(25, 21).index == 2,
             "the last compact account shows its complete badge at the scroll limit");
@@ -217,7 +207,7 @@ void hoverBarLayoutTests() {
         const auto& pill = bar.items.front();
         require(bar.width == 76 && bar.height == 26 && !bar.glass && bar.light == below &&
                     pill.mark == Mark::Box && pill.ink == Ink::Glass && pill.radius == 11 &&
-                    sameBounds(pill.rect, {0, pillY, 76, 22}),
+                    pill.rect == Rect{0, pillY, 76, 22},
                 "the 76 by 26 window leaves four transparent DIPs on the card side of the pill");
         const auto refresh = bar.hit(16, pillY + 11), compact = bar.hit(38, pillY + 11),
                    settings = bar.hit(60, pillY + 11);
@@ -230,12 +220,12 @@ void hoverBarLayoutTests() {
         const auto& highlight = bar.items.at(2);
         require(bar.items.size() == 5 && refreshGlyph.mark == Mark::Refresh && refreshGlyph.angle == 57 &&
                     highlight.mark == Mark::Box && highlight.ink == (bar.light ? Ink::Tonal : Ink::Elevated) &&
-                    highlight.opacity == 1 && highlight.radius == 7 && sameBounds(highlight.rect, {28, pillY + 2, 20, 18}),
+                    highlight.opacity == 1 && highlight.radius == 7 && highlight.rect == Rect{28, pillY + 2, 20, 18},
                 "only the hovered control has a highlight and the refresh glyph uses the live spin angle");
         const auto pressed = makeHoverBarLayout(below, below, false, 57, Action::ToggleCompact, Action::ToggleCompact);
         const auto outside = makeHoverBarLayout(below, below, false, 57, Action::ToggleCompact, Action::Settings);
         require(pressed.items.at(2).opacity == .65f && outside.items.at(2).opacity == 1 &&
-                    sameBounds(pressed.items.at(2).rect, highlight.rect),
+                    pressed.items.at(2).rect == highlight.rect,
                 "only pressing the hovered toolbar control dims its highlight");
         const auto expandedControl = makeHoverBarLayout(below, below, true, 0);
         require(expandedControl.hit(38, pillY + 11).tip == L"Expand" && expandedControl.items.at(2).mark == Mark::Expand,
@@ -251,9 +241,9 @@ void retryColorTests() {
     for (bool light : {false, true}) {
         view.light = light;
         const auto layout = makeSettingsLayout(config, view);
-        const auto label = std::find_if(layout.items.begin(), layout.items.end(),
+        const auto label = std::ranges::find_if(layout.items,
                                         [](const Item& i) { return i.text == L"Retry"; });
-        const auto glyph = std::find_if(layout.items.begin(), layout.items.end(),
+        const auto glyph = std::ranges::find_if(layout.items,
                                         [](const Item& i) { return i.mark == Mark::Refresh; });
         require(label != layout.items.end() && glyph != layout.items.end() &&
                     label->rgb == (light ? 0x92400eu : 0xfbbf24u) && glyph->rgb == label->rgb,
@@ -291,8 +281,7 @@ void layoutTests() {
                 hasAction(layout, Action::ToggleStartup) && hasAction(layout, Action::ThemeAuto) &&
                 hasAction(layout, Action::ThemeDark) && hasAction(layout, Action::ThemeLight),
             "Settings prefers distinct control hit regions");
-    require(std::none_of(
-                layout.items.begin(), layout.items.end(),
+    require(std::ranges::none_of(layout.items,
                 [](const Item& i) { return i.text == L"Skin" || i.text == L"Card" || i.text == L"Radial"; }) &&
                 !hasAction(layout, Action::ToggleCompact),
             "Settings shows only current preferences");
@@ -302,20 +291,20 @@ void layoutTests() {
     cfg.rows.push_back({{ProviderKind::Claude, {}}, {}});
     const auto withClaude = makeLayout(cfg, view);
     require(!hasAction(withClaude, Action::AddClaude) && hasAction(withClaude, Action::AddCodex) &&
-                std::any_of(withClaude.items.begin(), withClaude.items.end(),
+                std::ranges::any_of(withClaude.items,
                             [](const Item& item) { return item.text == L"✓ Claude" && item.ink == Ink::Secondary; }),
             "Settings shows a checked, disabled Claude button while another Codex account can be added");
     cfg.rows.pop_back();
     const Hit back = layout.hit(28, 24);
     require(back.action == Action::Done && back.tip == L"Back" && !hasAction(layout, Action::Hide), "Back header and quiet footer");
-    const auto hasItem = [&](auto predicate) { return std::any_of(layout.items.begin(), layout.items.end(), predicate); };
+    const auto hasItem = [&](auto predicate) { return std::ranges::any_of(layout.items, predicate); };
     require(hasItem([](const Item& i) { return i.radius == 10 && i.ink == Ink::Tonal && i.rect.x == 14 &&
                                               i.rect.w == 258 && i.rect.h == 5 * 34; }), "five grouped preference rows");
-    const auto slider = std::find_if(layout.regions.begin(), layout.regions.end(),
+    const auto slider = std::ranges::find_if(layout.regions,
                                      [](const Region& r) { return r.hit.action == Action::SetOpacity; });
     require(slider != layout.regions.end(), "Settings exposes the opacity slider");
     const float sliderY = slider->rect.y + 17;
-    require(sameBounds(slider->rect, {94, sliderY - 17, 140, 34}) &&
+    require(slider->rect == Rect{94, sliderY - 17, 140, 34} &&
                 layout.hit(150, sliderY - 34).action == Action::ThemeAuto &&
                 layout.hit(94, sliderY).action == Action::SetOpacity &&
                 layout.hit(233, sliderY).action == Action::SetOpacity &&
@@ -339,9 +328,9 @@ void layoutTests() {
     view.reorder.begin(cfg.rows.size(), 0);
     view.reorder.move(53, 17, 1000);
     layout = makeLayout(cfg, view);
-    const auto lifted = std::find_if(layout.items.begin(), layout.items.end(),
+    const auto lifted = std::ranges::find_if(layout.items,
                                      [](const Item& i) { return i.mark == Mark::Shadow; });
-    const auto sibling = std::find_if(layout.items.begin(), layout.items.end(),
+    const auto sibling = std::ranges::find_if(layout.items,
                                       [](const Item& i) { return i.mark == Mark::Antigravity; });
     require(lifted != layout.items.end() && sibling < lifted && lifted->rect.y == layout.cards[0].y + 36 &&
                 layout.hit(27, layout.cards[1].y + 8).index == 0,

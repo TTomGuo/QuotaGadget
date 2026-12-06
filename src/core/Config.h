@@ -29,8 +29,6 @@ AppConfig parseConfigJson(std::string_view text);
 Json serializeConfigJson(const AppConfig&);
 void applyCacheJson(std::string_view text, AppConfig&);
 std::string serializeCacheJson(const AppConfig&);
-int64_t parseIsoTimestamp(std::string_view);
-std::string formatIsoTimestamp(int64_t);
 bool isQuotaStale(const AccountQuota&, int64_t now);
 
 } // namespace qg

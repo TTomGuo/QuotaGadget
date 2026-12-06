@@ -1,18 +1,13 @@
 #include "Preview.h"
-#include "PreviewSamples.h"
-#include "StressPreviews.h"
-#include "app/Relaunch.h"
-#include "ui/TooltipWindow.h"
-#include "ui/PopupMenuWindow.h"
-#include "ui/RenderGraphics.h"
+#include "PreviewScenes.h"
+#include "platform/AppInstall.h"
+#include "ui/Overlays.h"
 #include "platform/FileSystem.h"
 #include <shlobj.h>
-#include <wincodec.h>
-#include <wrl/client.h>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
-#include <exception>
+#include <stdexcept>
 #include <vector>
 
 namespace qg {
@@ -45,31 +40,37 @@ void writePng(IWICImagingFactory* wic, IWICBitmap* bitmap, const std::wstring& p
     check(frame->Commit());
     check(encoder->Commit());
 }
-ComPtr<ID2D1RenderTarget> previewTarget(IWICImagingFactory* wic, ComPtr<IWICBitmap>& bitmap,
-                                        float width, float height, float dpi) {
+} // namespace
+
+PreviewBitmap::PreviewBitmap(float width, float height, float dpi) try : wic(imaging()) {
     ComPtr<ID2D1Factory> d2d;
     check(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, d2d.GetAddressOf()));
     const auto scale = dpi / 96;
     check(wic->CreateBitmap(static_cast<UINT>(std::ceil(width * scale)), static_cast<UINT>(std::ceil(height * scale)),
                             GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad, &bitmap));
     check(bitmap->SetResolution(dpi, dpi));
-    ComPtr<ID2D1RenderTarget> target;
     check(d2d->CreateWicBitmapRenderTarget(
         bitmap.Get(),
         D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_SOFTWARE,
                                      D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
                                      dpi, dpi),
         &target));
-    return target;
+} catch (Failure) {
+    throw std::runtime_error("Could not create offscreen Direct2D bitmap");
 }
+void PreviewBitmap::save(const std::wstring& path, float dpi) {
+    target.Reset();
+    writePng(wic.Get(), bitmap.Get(), path, dpi);
+}
+
+namespace {
 void savePreviewPng(Renderer& renderer, const Layout& layout, const std::wstring& path,
                     const Layout* popup = nullptr, D2D1_POINT_2F offset = {}, float dpi = 192) {
     const float x = std::min(0.0f, offset.x), y = std::min(0.0f, offset.y);
     const float width = std::max(layout.width, popup ? offset.x + popup->width : 0) - x;
     const float height = std::max(layout.height, popup ? offset.y + popup->height : 0) - y;
-    auto wic = imaging();
-    ComPtr<IWICBitmap> bitmap;
-    auto target = previewTarget(wic.Get(), bitmap, width, height, dpi);
+    PreviewBitmap image(width, height, dpi);
+    auto& target = image.target;
     target->BeginDraw();
     target->Clear(D2D1::ColorF(0, 0));
     // Composite the glass over a neutral desktop while keeping the corners transparent.
@@ -90,8 +91,7 @@ void savePreviewPng(Renderer& renderer, const Layout& layout, const std::wstring
     check(target->EndDraw());
     check(hr);
     renderer.detach();
-    target.Reset();
-    writePng(wic.Get(), bitmap.Get(), path, dpi);
+    image.save(path, dpi);
 }
 
 void saveOpacityShowcase(Renderer& renderer, const std::wstring& path) {
@@ -108,9 +108,8 @@ void saveOpacityShowcase(Renderer& renderer, const std::wstring& path) {
     const float settingsX = margin + 2 * column;
     const float width = settingsX + settings.width + margin;
     const float height = 2 * margin + std::max(2 * row - 12, settings.height);
-    auto wic = imaging();
-    ComPtr<IWICBitmap> bitmap;
-    auto target = previewTarget(wic.Get(), bitmap, width, height, dpi);
+    PreviewBitmap image(width, height, dpi);
+    auto& target = image.target;
     target->BeginDraw();
     // A continuous desktop gradient makes the boundary of each translucent card visible.
     const D2D1_GRADIENT_STOP stops[]{{0, D2D1::ColorF(0x254862)}, {.5f, D2D1::ColorF(0x356a78)},
@@ -151,8 +150,7 @@ void saveOpacityShowcase(Renderer& renderer, const std::wstring& path) {
     check(renderer.draw(target.Get(), settings));
     check(target->EndDraw());
     renderer.detach();
-    target.Reset();
-    writePng(wic.Get(), bitmap.Get(), path, dpi);
+    image.save(path, dpi);
 }
 
 void saveTooltipPreview(Renderer& renderer, Surface& surface, const AppConfig& config, View view,
@@ -215,7 +213,7 @@ int checkExplorerIcon(const wchar_t* executable, const wchar_t* output) {
     return 1;
 }
 
-Layout makeIconSheetLayout() {
+static Layout makeIconSheetLayout() {
     Layout sheet;
     sheet.width = 336;
     sheet.height = 196;

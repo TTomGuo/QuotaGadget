@@ -3,9 +3,9 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 $src = Join-Path $root 'src'
 $resources = Join-Path $root 'resources'
-$objDir = Join-Path $root 'obj\cpp-release'
 $dist = if ($OutDir) { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutDir) }
         else { Join-Path $root 'dist' }
+$objDir = if ($OutDir) { Join-Path $dist 'obj' } else { Join-Path $root 'obj\cpp-release' }
 $previewDir = if ($RenderPreviews) { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($RenderPreviews) }
 [void](New-Item -ItemType Directory -Force $objDir, $dist)
 

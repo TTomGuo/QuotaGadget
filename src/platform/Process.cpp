@@ -1,9 +1,7 @@
 #include "Process.h"
 #include "FileSystem.h"
-#include "core/Error.h"
-#include "core/Json.h"
+#include "core/Core.h"
 #include <algorithm>
-#include <exception>
 
 namespace qg {
 
@@ -69,17 +67,6 @@ struct AttributeList {
                                          nullptr, nullptr) != FALSE;
     }
 };
-std::optional<Json> reply(std::string_view line, int id) {
-    try {
-        auto j = Json::parse(line);
-        if (j["id"].number(-1) == id && j["method"].kind == Json::Null) {
-            if (j["error"].kind != Json::Null) return Json{};
-            return j["result"];
-        }
-    } catch (const std::exception&) {
-    }
-    return std::nullopt;
-}
 bool sendLine(HANDLE pipe, std::string line) {
     line.push_back('\n');
     DWORD sent{};
@@ -173,17 +160,10 @@ std::optional<std::string> runHiddenProcess(const std::wstring& cli, ProcessMode
                 buffer.append(bytes, n);
             }
             if (rpc) {
-                size_t end;
-                while ((end = buffer.find('\n')) != buffer.npos) {
-                    auto result = reply(std::string_view(buffer).substr(0, end), expected);
-                    buffer.erase(0, end + 1);
-                    if (!result) continue;
-                    if (result->kind != Json::Object) return std::nullopt;
-                    if (expected == 2) return result->dump();
-                    const auto next = rpc->next(*result, cwd);
-                    if (!next || !sendLine(writer.value, *next)) return std::nullopt;
-                    expected = 2;
-                }
+                const auto send = [&](std::string line) { return sendLine(writer.value, std::move(line)); };
+                std::optional<std::string> result;
+                if (!rpc->consume(buffer, expected, cwd, send, result)) return {};
+                if (result) return result;
             }
             continue;
         }

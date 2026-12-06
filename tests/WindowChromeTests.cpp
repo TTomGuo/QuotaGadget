@@ -8,9 +8,6 @@
 namespace qg::test {
 
 void windowChrome() {
-    const auto require = [](bool condition, const char* message) {
-        if (!condition) throw std::runtime_error(message);
-    };
     require(SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED)), "initialize COM for native surfaces");
     struct Apartment { ~Apartment() { CoUninitialize(); } } apartment;
     struct Popup {
@@ -33,6 +30,13 @@ void windowChrome() {
     }
 
     TooltipWindow tooltip;
+    {
+        Popup transientOwner;
+        require(transientOwner.hwnd != nullptr, "create temporary tooltip owner");
+        tooltip.show(transientOwner.hwnd, {0, 0}, 96, false, L"Fixture");
+        require(tooltip.visible(), "tooltip shown before its owner closes");
+    }
+    require(!tooltip.visible(), "owner destruction clears native popup state");
     HoverBarWindow bar(tooltip);
     const UINT dpi = GetDpiForWindow(popup.hwnd);
     bar.show(popup.hwnd, dpi, false, 0, false);
@@ -148,22 +152,96 @@ void windowChrome() {
     require(after.left == movedX && after.top == movedY,
             "moving Settings updates the anchor instead of snapping back");
 
+    // Dispatch through the real window procedure but never start polling or create a tray icon.
+    struct RestoreProc {
+        HWND hwnd;
+        LONG_PTR proc;
+        ~RestoreProc() {
+            SetWindowLongPtrW(hwnd, GWLP_WNDPROC, proc);
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+        }
+    } restore{popup.hwnd, SetWindowLongPtrW(popup.hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(GadgetWindow::proc))};
+    require(restore.proc != 0, "install the gadget window procedure");
+    SetWindowLongPtrW(popup.hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&card));
+    const auto topmost = [&] { return (GetWindowLongPtrW(popup.hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0; };
+    const auto order = [&](HWND band) {
+        require(SetWindowPos(popup.hwnd, band, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) != FALSE,
+                "change the fixture z-order externally");
+    };
+    const auto active = GetActiveWindow();
+    Popup peer;
+    require(peer.hwnd != nullptr, "create independent z-order fixture");
+    const auto peerAbove = [&] {
+        for (auto window = GetWindow(popup.hwnd, GW_HWNDPREV); window; window = GetWindow(window, GW_HWNDPREV))
+            if (window == peer.hwnd) return true;
+        return false;
+    };
+    for (bool enabled : {true, false}) {
+        card.model.config.alwaysOnTop = enabled;
+        order(HWND_TOPMOST);
+        ShowWindow(popup.hwnd, SW_SHOWNOACTIVATE);
+        for (int i = 0; i < 3; ++i) {
+            const auto foreground = GetForegroundWindow();
+            order(HWND_NOTOPMOST);
+            require(topmost() == enabled, "external demotion restores topmost only when enabled");
+            require(GetForegroundWindow() == foreground, "external demotion recovery does not take foreground focus");
+            SendMessageW(popup.hwnd, WM_TIMER, GadgetWindow::clockTimer, 0);
+            require(topmost() == enabled, "clock preserves the configured z-order band");
+        }
+        if (enabled) {
+            ShowWindow(peer.hwnd, SW_SHOWNOACTIVATE);
+            require(SetWindowPos(peer.hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) && peerAbove() && topmost(),
+                    "another topmost window can cover the card without demoting it");
+            card.updateHoverBar();
+            require(card.hoverBar.visible(), "show the card's hover bar");
+            SendMessageW(popup.hwnd, WM_TIMER, GadgetWindow::clockTimer, 0);
+            require(peerAbove(), "clock does not raise the card while its hover bar is open");
+            card.hideHoverBar();
+            SendMessageW(popup.hwnd, WM_TIMER, GadgetWindow::clockTimer, 0);
+            require(!peerAbove(), "clock raises a covered card even if its topmost style was retained");
+            ShowWindow(peer.hwnd, SW_HIDE);
+        }
+        for (WPARAM reason : {0, PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND}) {
+            for (int offset : {-100000, 100000}) {
+                require(SetWindowPos(popup.hwnd, nullptr, offset, offset, 0, 0,
+                                     SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) != FALSE,
+                        "move the test widget off screen");
+                SendMessageW(popup.hwnd, reason ? WM_POWERBROADCAST : WM_DISPLAYCHANGE, reason, 0);
+                RECT frame{}, intersection{};
+                MONITORINFO nearest{sizeof(nearest), {}, {}, 0};
+                require(GetMonitorInfoW(MonitorFromWindow(popup.hwnd, MONITOR_DEFAULTTONEAREST), &nearest) &&
+                            GetWindowRect(popup.hwnd, &frame) && IntersectRect(&intersection, &nearest.rcWork, &frame) &&
+                            EqualRect(&intersection, &frame) && topmost() == enabled,
+                        "display and resume recovery clamp the widget and preserve its z-order band");
+            }
+        }
+        ShowWindow(popup.hwnd, SW_HIDE);
+        order(HWND_NOTOPMOST);
+        SendMessageW(popup.hwnd, WM_TIMER, GadgetWindow::clockTimer, 0);
+        require(!topmost() && !IsWindowVisible(popup.hwnd), "topmost recovery leaves hidden windows alone");
+        const auto foreground = GetForegroundWindow();
+        card.visibility(true);
+        require(IsWindowVisible(popup.hwnd) && topmost() == enabled, "show restores the configured z-order band");
+        require(GetActiveWindow() == active && GetForegroundWindow() == foreground,
+                "z-order recovery and show do not activate the fixture");
+        ShowWindow(popup.hwnd, SW_HIDE);
+    }
 }
 
 void resetMenuFixture(const std::wstring& home, const AccountSpec& account) {
-    check(SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED)), "initialize COM for the reset popup");
+    require(SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED)), "initialize COM for the reset popup");
     struct Apartment { ~Apartment() { CoUninitialize(); } } apartment;
     struct Owner {
         HWND hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, L"STATIC", L"", WS_POPUP, 0, 0, 1, 1,
                                     nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
         ~Owner() { if (hwnd) DestroyWindow(hwnd); }
     } popup;
-    check(popup.hwnd != nullptr, "create hidden reset menu owner");
+    require(popup.hwnd != nullptr, "create hidden reset menu owner");
     // Only the fixture CLI and tokenless synthetic account are present. Construct
     // the host without starting the app, discovery, polling or automatic updates.
     GadgetWindow card({joinPath(home, L"reset-ui.json"), false, true});
     card.hwnd = popup.hwnd;
-    const auto require = check;
     struct RestoreProc {
         HWND hwnd;
         LONG_PTR proc;
@@ -174,7 +252,7 @@ void resetMenuFixture(const std::wstring& home, const AccountSpec& account) {
     } restore{popup.hwnd, SetWindowLongPtrW(popup.hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(GadgetWindow::proc))};
     SetWindowLongPtrW(popup.hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&card));
     auto& menu = card.menu;
-    HWND resetPopup = createFramelessPopup(popup.hwnd, L"QuotaGadget.Test.ResetMenu", PopupMenuWindow::proc, 0,
+    HWND resetPopup = createFramelessPopup(popup.hwnd, L"QuotaGadget.Test.ResetMenu", PopupMenuWindow::proc<PopupMenuWindow>, 0,
                                            {0, 0, 320, 280}, &menu);
     require(resetPopup != nullptr, "create hidden saved reset popup");
     menu.owner = popup.hwnd;

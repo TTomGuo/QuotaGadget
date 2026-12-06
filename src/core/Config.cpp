@@ -1,5 +1,5 @@
 #include "Config.h"
-#include "core/Error.h"
+#include "core/Core.h"
 #include <algorithm>
 #include <climits>
 #include <cmath>
@@ -75,8 +75,7 @@ std::vector<AccountRow>::iterator AppConfig::findAccount(const AccountSpec& acco
 
 AppConfig parseConfigJson(std::string_view text) {
     AppConfig c;
-    if (text.starts_with("\xef\xbb\xbf")) text.remove_prefix(3);
-    c.original = Json::parse(text);
+    c.original = Json::parseFileBytes(text);
     const auto& root = c.original;
     if (root.kind != Json::Object || (root["accounts"].kind != Json::Null && root["accounts"].kind != Json::Array))
         bad();
@@ -133,8 +132,7 @@ Json serializeConfigJson(const AppConfig& c) {
     return root;
 }
 void applyCacheJson(std::string_view text, AppConfig& c) {
-    if (text.starts_with("\xef\xbb\xbf")) text.remove_prefix(3);
-    const auto cache = Json::parse(text);
+    const auto cache = Json::parseFileBytes(text);
     for (const Json& entry : cache.items()) {
         try {
             auto account = accountFrom(entry["Account"]);

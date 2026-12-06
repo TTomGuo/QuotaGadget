@@ -1,11 +1,10 @@
 #include "Json.h"
-#include "core/Error.h"
+#include "Core.h"
+#include <charconv>
 #ifdef __APPLE__
 #include <cerrno>
 #include <cstdio>
 #include <xlocale.h>
-#else
-#include <charconv>
 #endif
 #include <cmath>
 #include <utility>
@@ -59,22 +58,17 @@ void Json::append(std::string& out) const {
         quote(out, value);
         break;
     case Json::Object:
-        out += '{';
-        for (const auto& field : children) {
-            if (&field != &children.front()) out += ',';
-            quote(out, field.name);
-            out += ':';
-            field.append(out);
-        }
-        out += '}';
-        break;
     case Json::Array:
-        out += '[';
+        out += kind == Object ? '{' : '[';
         for (const auto& item : children) {
             if (&item != &children.front()) out += ',';
+            if (kind == Object) {
+                quote(out, item.name);
+                out += ':';
+            }
             item.append(out);
         }
-        out += ']';
+        out += kind == Object ? '}' : ']';
         break;
     }
 }
@@ -88,15 +82,13 @@ Json& Json::operator=(Json&&) noexcept = default;
 Json::~Json() = default;
 
 Json Json::str(std::string s) {
-    Json j;
-    j.kind = String;
+    Json j(String);
     j.value = std::move(s);
     return j;
 }
 Json Json::num(double n) {
     if (!std::isfinite(n)) invalid();
-    Json j;
-    j.kind = Number;
+    Json j(Number);
     char digits[64];
 #ifdef __APPLE__
     if (!numericLocale.value) invalid();
@@ -111,20 +103,15 @@ Json Json::num(double n) {
     return j;
 }
 Json Json::boolean(bool b) {
-    Json j;
-    j.kind = Boolean;
+    Json j(Boolean);
     j.value = b ? "true" : "false";
     return j;
 }
 Json Json::array() {
-    Json j;
-    j.kind = Array;
-    return j;
+    return Json(Array);
 }
 Json Json::object() {
-    Json j;
-    j.kind = Object;
-    return j;
+    return Json(Object);
 }
 const Json* Json::find(std::string_view key) const {
     if (kind != Object) return nullptr;
@@ -200,6 +187,136 @@ std::string Json::dump() const {
     std::string s;
     append(s);
     return s;
+}
+
+class JsonReader {
+    std::string_view input;
+    size_t pos = 0;
+    char peek() const { return pos < input.size() ? input[pos] : '\0'; }
+    bool take(char c) {
+        if (peek() != c) return false;
+        ++pos;
+        return true;
+    }
+    void space() {
+        const auto next = input.find_first_not_of(" \t\r\n", pos);
+        pos = next == input.npos ? input.size() : next;
+    }
+    unsigned hex() {
+        const auto digits = input.substr(pos, 4);
+        unsigned code{};
+        const auto end = digits.data() + digits.size();
+        const auto parsed = std::from_chars(digits.data(), end, code, 16);
+        if (digits.size() != 4 || parsed.ec != std::errc{} || parsed.ptr != end) invalid();
+        pos += 4;
+        return code;
+    }
+    std::string string() {
+        if (!take('"')) invalid();
+        std::string out;
+        while (!take('"')) {
+            unsigned c = static_cast<unsigned char>(peek());
+            if (c < 32) invalid();
+            if (c >= 128) {
+                const auto start = pos;
+                readUtf8Scalar(input, pos);
+                out.append(input.substr(start, pos - start));
+                continue;
+            }
+            ++pos;
+            if (c != '\\')
+                out += static_cast<char>(c);
+            else {
+                char e = peek();
+                if (!e) invalid();
+                ++pos;
+                if (e == 'u') {
+                    unsigned u = hex();
+                    if (u >= 0xd800 && u <= 0xdbff) {
+                        if (!take('\\') || !take('u')) invalid();
+                        unsigned low = hex();
+                        if (low < 0xdc00 || low > 0xdfff) invalid();
+                        u = 0x10000 + ((u - 0xd800) << 10) + low - 0xdc00;
+                    } else if (u >= 0xdc00 && u <= 0xdfff)
+                        invalid();
+                    appendUtf8Scalar(out, u);
+                } else {
+                    constexpr std::string_view escapes = "\"\\/bfnrt";
+                    auto index = escapes.find(e);
+                    if (index == escapes.npos) invalid();
+                    out += "\"\\/\b\f\n\r\t"[index];
+                }
+            }
+        }
+        return out;
+    }
+    bool digit() const { return peek() >= '0' && peek() <= '9'; }
+    void digits() {
+        if (!digit()) invalid();
+        while (digit()) ++pos;
+    }
+    Json node(unsigned depth) {
+        space();
+        if (depth > 128) invalid();
+        const bool object = take('{');
+        if (object || take('[')) {
+            const char close = object ? '}' : ']';
+            Json result = object ? Json::object() : Json::array();
+            space();
+            if (take(close)) return result;
+            do {
+                std::string name;
+                if (object) {
+                    space();
+                    name = string();
+                    space();
+                    if (!take(':')) invalid();
+                }
+                auto& child = result.children.emplace_back(node(depth + 1));
+                child.name = std::move(name);
+                space();
+            } while (take(','));
+            if (!take(close)) invalid();
+            return result;
+        }
+        if (peek() == '"') return Json::str(string());
+        for (auto word : {std::string_view("null"), std::string_view("false"), std::string_view("true")}) {
+            if (input.substr(pos, word.size()) == word) {
+                pos += word.size();
+                return word == "null" ? Json{} : Json::boolean(word == "true");
+            }
+        }
+        size_t start = pos;
+        take('-');
+        if (!take('0')) digits();
+        if (take('.')) digits();
+        if (take('e') || take('E')) {
+            if (!take('-')) take('+');
+            digits();
+        }
+        Json n;
+        n.kind = Json::Number;
+        n.value = input.substr(start, pos - start);
+        return n;
+    }
+
+public:
+    explicit JsonReader(std::string_view s) : input(s) {}
+    Json read() {
+        Json result = node(0);
+        space();
+        if (pos != input.size()) invalid();
+        return result;
+    }
+};
+
+Json Json::parseFileBytes(std::string_view bytes) {
+    if (bytes.starts_with("\xef\xbb\xbf")) bytes.remove_prefix(3);
+    return parse(bytes);
+}
+
+Json Json::parse(std::string_view s) {
+    return JsonReader(s).read();
 }
 
 } // namespace qg

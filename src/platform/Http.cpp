@@ -1,5 +1,5 @@
 #include "Http.h"
-#include "core/Utf8.h"
+#include "core/Core.h"
 #include <winhttp.h>
 
 namespace qg {

@@ -266,8 +266,7 @@ bool provider::authenticateAntigravity(const std::wstring& cli, const std::wstri
         .has_value();
 }
 
-std::string provider::agyCommand(bool tier, CancelToken stop) {
-    const auto cli = findProviderCli(ProviderKind::Antigravity);
+std::string provider::agyCommand(const std::wstring& cli, bool tier, CancelToken stop) {
     if (!tier)
         return runHiddenProcess(cli, ProcessMode::Usage, temporaryDirectory(), {}, usageArgs, stop)
             .value_or("");
@@ -287,9 +286,9 @@ std::string provider::agyCommand(bool tier, CancelToken stop) {
 AccountQuota provider::fetchAntigravity(bool manual, CancelToken stop, int64_t (*epoch)()) {
     if (auto q = daemonQuota(stop)) return std::move(*q);
     if (stop.stop_requested()) return failed("Refresh cancelled");
-    if (provider::findProviderCli(ProviderKind::Antigravity).empty())
-        return failed("Open Antigravity Desktop to refresh");
-    const auto usage = provider::agyCommand(false, stop);
+    const auto cli = findProviderCli(ProviderKind::Antigravity);
+    if (cli.empty()) return failed("Open Antigravity Desktop to refresh");
+    const auto usage = agyCommand(cli, false, stop);
     if (usage.empty()) return failed("Check agy login or connection");
     auto q = provider::parseUsage(ProviderKind::Antigravity, Json::parse(usage));
     const auto& email = q.email;
@@ -305,7 +304,7 @@ AccountQuota provider::fetchAntigravity(bool manual, CancelToken stop, int64_t (
     }
     std::optional<std::string> tier;
     try {
-        const auto reply = provider::agyCommand(true, stop);
+        const auto reply = agyCommand(cli, true, stop);
         if (!reply.empty()) {
             const auto session = Json::parse(reply);
             if (session.kind == Json::Object) tier = provider::displayTier(session);

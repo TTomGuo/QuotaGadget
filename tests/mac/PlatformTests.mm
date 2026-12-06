@@ -1,20 +1,13 @@
+#include "../Test.h"
 #include "platform/FileSystem.h"
 #include "platform/Process.h"
 #include <cstdlib>
 #include <future>
-#include <stdexcept>
 #include <sys/stat.h>
 #include <unistd.h>
 
 namespace qg::test {
 namespace {
-void require(bool good, const char* reason) {
-    if (!good) throw std::runtime_error(reason);
-}
-template <class F> void rejects(F operation, const char* reason) {
-    try { operation(); } catch (const std::exception&) { return; }
-    throw std::runtime_error(reason);
-}
 struct Fixture {
     std::wstring root = joinPath(temporaryDirectory(), L"quota-fixture-" + randomPathId());
     std::optional<std::string> oldHome;

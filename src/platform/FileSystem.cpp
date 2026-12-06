@@ -1,5 +1,5 @@
 #include "FileSystem.h"
-#include "core/Error.h"
+#include "core/Core.h"
 #include "Handles.h"
 #ifdef _WIN32
 #include <objbase.h>
@@ -82,6 +82,10 @@ std::wstring randomUuid() {
     return std::wstring(text + 1, 36); // StringFromGUID2 encloses the UUID in braces.
 }
 #endif
+
+bool isDefaultProfile(const AccountSpec& account) {
+    return equalPath(account.profileDir, defaultProfileDir(account.provider));
+}
 
 bool fileExists(const std::wstring& path) {
     const auto target = filesystemPath(path);
@@ -179,10 +183,6 @@ bool ownedProfilePath(const std::wstring& home, const std::wstring& profile) {
 std::wstring defaultProfileDir(ProviderKind provider) {
     if (provider == ProviderKind::Antigravity) return {};
     return protectedHome(L"USERPROFILE", provider == ProviderKind::Codex ? L".codex" : L".claude");
-}
-
-bool isDefaultProfile(const AccountSpec& account) {
-    return equalPath(account.profileDir, defaultProfileDir(account.provider));
 }
 
 std::wstring gadgetHomeDir() {

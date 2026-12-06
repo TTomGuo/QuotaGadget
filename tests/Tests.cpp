@@ -8,6 +8,7 @@
 
 namespace qg::test {
 
+void rpcFraming();
 void jsonRoundTrip();
 void invalidJson();
 void configRoundTrip();
@@ -54,6 +55,7 @@ int runAll() {
     };
     const Case cases[] = {{"JSON round trip", jsonRoundTrip},
                           {"malformed JSON", invalidJson},
+                          {"fragmented RPC handshake", rpcFraming},
                           {"settings compatibility", configRoundTrip},
                           {"card opacity preference", opacityPreference},
                           {"legacy Claude desktop account migration", legacyClaudeProfiles},

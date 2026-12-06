@@ -1,11 +1,23 @@
 #include "AppInstall.h"
 #include "FileSystem.h"
-#include "core/Error.h"
+#include "core/Core.h"
 #include <bcrypt.h>
 #include <cwchar>
 #include <exception>
 
 namespace qg {
+
+KernelHandle launchReplacement(const std::wstring& path, bool atStartup, bool noTray) {
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION child{};
+    auto command = joinText({L"\"", path, L"\"", atStartup ? L" --startup" : L"", noTray ? L" --no-tray" : L""});
+    if (!CreateProcessW(path.c_str(), command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, &child))
+        return {};
+    CloseHandle(child.hThread);
+    return KernelHandle(child.hProcess);
+}
+
 std::wstring installedAppPath() {
     std::wstring path(MAX_PATH, L'\0');
     for (;;) {
