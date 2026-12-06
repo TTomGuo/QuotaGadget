@@ -1,0 +1,54 @@
+#pragma once
+#import <AppKit/AppKit.h>
+#include "ui/AppModel.h"
+#include "platform/Handles.h"
+#include <memory>
+
+struct MacJob {
+    qg::WorkerResult result;
+    qg::CancelSource cancel;
+    explicit MacJob(qg::WorkerResult work) : result(std::move(work)) {}
+};
+
+@class GadgetView;
+@interface MacApp : NSObject <NSApplicationDelegate> {
+@public
+    std::optional<qg::AppModel> model;
+    std::optional<NSPoint> anchorTopLeft, placedTopLeft;
+    qg::Layout layout, toolbar, menuLayout;
+    std::vector<std::shared_ptr<MacJob>> jobs;
+    bool closing;
+    NSStatusItem *statusItem;
+    GadgetView *card, *bar;
+    NSPanel *cardPanel, *barPanel, *tooltip, *menuPanel;
+    NSTimer *timer, *appUpdateTimer, *animation;
+@private
+    qg::Layout detail;
+    id localClicks, globalClicks;
+}
+- (void)setNeedsThemeUpdate;
+- (void)arrange;
+- (void)animate;
+- (void)setCardVisible:(BOOL)visible;
+- (void)activate:(qg::Hit)hit;
+@end
+
+@interface MacApp (Overlays)
+- (void)createOverlays;
+- (void)hideHoverPanels;
+- (void)pointerChanged;
+- (void)pointerChangedAt:(NSPoint)mouse;
+- (BOOL)fetchingRow:(const qg::AccountRow*)row;
+- (void)quickMenu:(NSEvent *)event inView:(NSView *)source;
+- (void)hideQuickMenu;
+- (void)showResetStatus;
+- (void)showResetConfirmation;
+@end
+
+@interface MacApp (Tasks)
+- (void)startJob:(qg::WorkerResult)work;
+- (void)refresh:(BOOL)manual;
+- (void)add:(qg::ProviderKind)provider;
+- (void)scheduleAppUpdate;
+- (void)checkAppUpdate:(BOOL)manual;
+@end

@@ -1,0 +1,277 @@
+#include "ui/GadgetWindow.h"
+#include "ProviderFixtures.h"
+#include <algorithm>
+#include <dwmapi.h>
+#include <objbase.h>
+#include <stdexcept>
+
+namespace qg::test {
+
+void windowChrome() {
+    const auto require = [](bool condition, const char* message) {
+        if (!condition) throw std::runtime_error(message);
+    };
+    require(SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED)), "initialize COM for native surfaces");
+    struct Apartment { ~Apartment() { CoUninitialize(); } } apartment;
+    struct Popup {
+        HWND hwnd = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOREDIRECTIONBITMAP, L"STATIC", L"", WS_POPUP, -3200,
+                                    -3200, 128, 128, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+        ~Popup() {
+            if (hwnd) DestroyWindow(hwnd);
+        }
+    } popup;
+    require(popup.hwnd && !IsWindowVisible(popup.hwnd), "create hidden popup for the DWM test");
+    for (bool light : {false, true}) {
+        applyFramelessChrome(popup.hwnd, light);
+        require((GetWindowLongPtrW(popup.hwnd, GWL_EXSTYLE) & WS_EX_NOREDIRECTIONBITMAP) != 0,
+                "chrome preserves the DirectComposition no-redirection style");
+        BOOL enabled = TRUE;
+        require(
+            SUCCEEDED(DwmGetWindowAttribute(popup.hwnd, DWMWA_NCRENDERING_ENABLED, &enabled, sizeof(enabled))) &&
+                enabled == FALSE,
+            "DWM non-client rendering is disabled");
+    }
+
+    TooltipWindow tooltip;
+    HoverBarWindow bar(tooltip);
+    const UINT dpi = GetDpiForWindow(popup.hwnd);
+    bar.show(popup.hwnd, dpi, false, 0, false);
+    HWND toolbar = GetWindow(popup.hwnd, GW_HWNDPREV);
+    while (toolbar && !bar.ownsPointWindow(toolbar)) toolbar = GetWindow(toolbar, GW_HWNDPREV);
+    require(toolbar && bar.visible(), "create native toolbar for a hidden test owner");
+    const auto point = [dpi](int x) { return MAKELPARAM(MulDiv(x, dpi, 96), MulDiv(12, dpi, 96)); };
+    const auto settings = point(60), refresh = point(16);
+    const auto selection = [&] {
+        MSG msg{};
+        return PeekMessageW(&msg, popup.hwnd, HoverBarWindow::selected, HoverBarWindow::selected, PM_REMOVE)
+                   ? static_cast<Action>(msg.wParam) : Action::Surface;
+    };
+    SendMessageW(toolbar, WM_MOUSEMOVE, 0, settings);
+    SendMessageW(toolbar, WM_LBUTTONUP, 0, settings);
+    SendMessageW(toolbar, WM_LBUTTONDOWN, MK_LBUTTON, settings);
+    SendMessageW(toolbar, WM_MOUSEMOVE, MK_LBUTTON, refresh);
+    SendMessageW(toolbar, WM_LBUTTONUP, 0, settings);
+    SendMessageW(toolbar, WM_LBUTTONDOWN, MK_LBUTTON, settings);
+    SendMessageW(toolbar, WM_CANCELMODE, 0, 0);
+    SendMessageW(toolbar, WM_LBUTTONUP, 0, settings);
+    SendMessageW(toolbar, WM_LBUTTONDOWN, MK_LBUTTON, settings);
+    SendMessageW(toolbar, WM_MOUSELEAVE, 0, 0);
+    SendMessageW(toolbar, WM_LBUTTONUP, 0, settings);
+    require(selection() == Action::Surface, "toolbar rejects unpaired, dragged-off and cancelled releases");
+    SendMessageW(toolbar, WM_LBUTTONDOWN, MK_LBUTTON, settings);
+    SendMessageW(toolbar, WM_LBUTTONUP, 0, settings);
+    require(selection() == Action::Settings, "toolbar posts the matching Settings click");
+    bar.hide();
+
+    struct SettingsFixture {
+        std::wstring home = joinPath(temporaryDirectory(), randomPathId());
+        ~SettingsFixture() { removeTemporaryTree(home); }
+    } fixture;
+    const auto config = joinPath(fixture.home, L"accounts.json");
+    GadgetWindow card({config, true, true});
+    card.hwnd = popup.hwnd;
+    card.model.config.rows.push_back({{ProviderKind::Codex, {}}, {}});
+    const auto hoverAction = [&](Action action) {
+        card.layout = makeLayout(card.model.config, card.model.view);
+        for (const auto& region : card.layout.regions) {
+            if (region.hit.action != action) continue;
+            const auto& r = region.rect;
+            const auto point = MAKELPARAM(card.pixels(r.x + r.w / 2), card.pixels(r.y + r.h / 2));
+            require(card.hit(point).action == action, "hover point hits the test action");
+            card.message(WM_MOUSEHOVER, 0, point);
+            return;
+        }
+        throw std::runtime_error("missing test account region");
+    };
+    hoverAction(Action::Detail);
+    require(card.tooltip.visible() && card.layout.maxScroll == 0, "account tooltip opens on a short Normal card");
+    card.message(WM_MOUSEWHEEL, MAKEWPARAM(0, -WHEEL_DELTA), 0);
+    require(card.tooltip.visible(), "scrolling an unscrollable Normal card preserves its open tooltip");
+    card.model.view.setFace(Face::Settings);
+    hoverAction(Action::ReorderAccount);
+    require(!card.tooltip.visible(), "Settings reorder-row hover dismisses account detail");
+
+    MONITORINFO monitor{sizeof(monitor), {}, {}, 0};
+    require(GetMonitorInfoW(MonitorFromWindow(popup.hwnd, MONITOR_DEFAULTTONEAREST), &monitor) != FALSE,
+            "query monitor work area for Settings anchor test");
+    card.model.view.setFace(Face::Gadget);
+    card.dpi = dpi;
+    const auto gadgetLayout = makeLayout(card.model.config, card.model.view);
+    const int cornerX = monitor.rcWork.right - card.pixels(gadgetLayout.width);
+    const int cornerY = monitor.rcWork.bottom - card.pixels(gadgetLayout.height);
+    SetWindowPos(popup.hwnd, nullptr, cornerX, cornerY, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    card.arrange(true);
+    RECT before{}, inSettings{}, after{};
+    GetWindowRect(popup.hwnd, &before);
+    require(before.left == cornerX && before.top == cornerY, "Gadget starts at the bottom-right corner");
+    card.model.view.setFace(Face::Settings);
+    card.arrange(true);
+    GetWindowRect(popup.hwnd, &inSettings);
+    require(inSettings.left < before.left && inSettings.top < before.top,
+            "Settings shifts inward to stay on screen");
+    const auto slider = std::find_if(card.layout.regions.begin(), card.layout.regions.end(),
+                                     [](const Region& r) { return r.hit.action == Action::SetOpacity; });
+    require(slider != card.layout.regions.end(), "native Settings contains the opacity slider");
+    const int sliderY = card.pixels(slider->rect.y + 17);
+    const auto sliderPoint = [&](float x) { return MAKELPARAM(card.pixels(x), sliderY); };
+    card.message(WM_LBUTTONDOWN, MK_LBUTTON, sliderPoint(101));
+    require(card.model.config.opacity == 0 && !fileExists(config), "slider click previews zero on press");
+    card.message(WM_MOUSEMOVE, MK_LBUTTON, sliderPoint(164));
+    require(card.model.config.opacity == 50 && !fileExists(config), "slider drag previews half opacity");
+    card.message(WM_MOUSEMOVE, MK_LBUTTON, sliderPoint(250));
+    require(card.model.config.opacity == 100 && !fileExists(config), "captured slider reaches full opacity");
+    card.message(WM_LBUTTONUP, 0, sliderPoint(250));
+    GetWindowRect(popup.hwnd, &after);
+    require(Json::parse(readFileBytes(config))["opacity"].number() == 100 && EqualRect(&inSettings, &after) &&
+                !card.model.config.left && !card.model.config.top,
+            "releasing outside the slider saves opacity and preserves the native window position");
+    card.message(WM_LBUTTONDOWN, MK_LBUTTON, sliderPoint(164));
+    card.message(WM_CAPTURECHANGED, 0, 0);
+    card.message(WM_LBUTTONUP, 0, sliderPoint(164));
+    require(card.model.config.opacity == 100 && Json::parse(readFileBytes(config))["opacity"].number() == 100,
+            "losing capture rolls the slider back and ignores a late release");
+    card.model.view.setFace(Face::Gadget);
+    card.arrange(true);
+    GetWindowRect(popup.hwnd, &after);
+    require(after.left == before.left && after.top == before.top,
+            "closing Settings restores the pre-Settings corner position");
+
+    card.model.view.setFace(Face::Settings);
+    card.arrange(true);
+    const int movedX = monitor.rcWork.left + 40;
+    const int movedY = monitor.rcWork.top + 40;
+    SetWindowPos(popup.hwnd, nullptr, movedX, movedY, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    card.arrange();
+    card.model.view.setFace(Face::Gadget);
+    card.arrange(true);
+    GetWindowRect(popup.hwnd, &after);
+    require(after.left == movedX && after.top == movedY,
+            "moving Settings updates the anchor instead of snapping back");
+
+}
+
+void resetMenuFixture(const std::wstring& home, const AccountSpec& account) {
+    check(SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED)), "initialize COM for the reset popup");
+    struct Apartment { ~Apartment() { CoUninitialize(); } } apartment;
+    struct Owner {
+        HWND hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, L"STATIC", L"", WS_POPUP, 0, 0, 1, 1,
+                                    nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+        ~Owner() { if (hwnd) DestroyWindow(hwnd); }
+    } popup;
+    check(popup.hwnd != nullptr, "create hidden reset menu owner");
+    // Only the fixture CLI and tokenless synthetic account are present. Construct
+    // the host without starting the app, discovery, polling or automatic updates.
+    GadgetWindow card({joinPath(home, L"reset-ui.json"), false, true});
+    card.hwnd = popup.hwnd;
+    const auto require = check;
+    struct RestoreProc {
+        HWND hwnd;
+        LONG_PTR proc;
+        ~RestoreProc() {
+            SetWindowLongPtrW(hwnd, GWLP_WNDPROC, proc);
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+        }
+    } restore{popup.hwnd, SetWindowLongPtrW(popup.hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(GadgetWindow::proc))};
+    SetWindowLongPtrW(popup.hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&card));
+    auto& menu = card.menu;
+    HWND resetPopup = createFramelessPopup(popup.hwnd, L"QuotaGadget.Test.ResetMenu", PopupMenuWindow::proc, 0,
+                                           {0, 0, 320, 280}, &menu);
+    require(resetPopup != nullptr, "create hidden saved reset popup");
+    menu.owner = popup.hwnd;
+    auto& rows = card.model.config.rows;
+    rows = {{{ProviderKind::Codex, defaultProfileDir(ProviderKind::Codex)}, {}}, {account, {}}};
+    auto& target = rows.back();
+    MONITORINFO monitor{sizeof(monitor), {}, {}, 0};
+    require(GetMonitorInfoW(MonitorFromWindow(popup.hwnd, MONITOR_DEFAULTTONEAREST), &monitor) != FALSE,
+            "query monitor work area for the Compact popup");
+    const auto calls = joinPath(account.profileDir, L"reset-calls");
+    writeFileAtomic(joinPath(account.profileDir, L"reset-reply"), R"({"id":2,"result":{"outcome":"reset"}})");
+    const auto menuClick = [&](Action action) {
+        for (const auto& r : menu.layout.regions) {
+            if (r.hit.action != action) continue;
+            const auto point = MAKELPARAM(r.rect.x + 10, r.rect.y + r.rect.h / 2);
+            SendMessageW(resetPopup, WM_LBUTTONDOWN, MK_LBUTTON, point);
+            SendMessageW(resetPopup, WM_LBUTTONUP, 0, point);
+            return;
+        }
+        throw std::runtime_error("missing reset menu action");
+    };
+    for (bool compact : {false, true}) {
+        const auto before = fileExists(calls) ? readFileBytes(calls) : std::string{};
+        target.quota.windows = {{"5h", 0, 0}, {"Week", 12, 0}};
+        target.quota.savedResets = 2;
+        target.quota.email = "second@example.test";
+        target.quota.codexAccountId = "acct_fixture";
+        card.model.config.compact = compact;
+        card.layout = makeLayout(card.model.config, card.model.view);
+        const auto rowPoint = compact ? MAKELPARAM(card.pixels(94), card.pixels(20))
+                                      : MAKELPARAM(card.pixels(25), card.pixels(71));
+        bool above = false;
+        const auto checkClearance = [&] {
+            if (!compact) return;
+            RECT frame{}, pill{};
+            require(GetWindowRect(resetPopup, &frame) && GetWindowRect(popup.hwnd, &pill),
+                    "read the native Compact popup and pill frames");
+            require(pill.bottom - pill.top == 40 && (above ? pill.top - frame.bottom : frame.top - pill.bottom) == 6 &&
+                    frame.left >= monitor.rcWork.left && frame.right <= monitor.rcWork.right,
+                    "Compact menu stays six DIP clear of the 40 DIP pill and inside the work area");
+        };
+        const auto open = [&] {
+            const auto* row = card.model.selectResetRow(card.hit(rowPoint));
+            require(row == &target, "native card hit selects the second Codex account");
+            menu.items = buildWidgetContextMenu(compact, row);
+            menu.layout = makePopupMenuLayout(menu.surface, menu.items, false, menu.dpi);
+            if (compact) {
+                const auto& work = monitor.rcWork;
+                const LONG y = above ? work.bottom - 40 : work.top;
+                SetWindowPos(popup.hwnd, nullptr, work.left + 8, y, static_cast<int>(card.layout.width), 40,
+                             SWP_NOACTIVATE | SWP_NOZORDER);
+                RECT pill{};
+                require(GetWindowRect(popup.hwnd, &pill) != FALSE, "read Compact anchor");
+                menu.compactCard = pill;
+                const POINT anchor{pill.left + 94, pill.top + 20};
+                const SIZE size{static_cast<LONG>(menu.layout.width), static_cast<LONG>(menu.layout.height)};
+                const RECT r = placePopupMenuRect(work, anchor, size, 6, false, &pill);
+                SetWindowPos(resetPopup, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top,
+                             SWP_NOACTIVATE | SWP_NOZORDER);
+                require(r.left == anchor.x, "Compact popup horizontal anchor follows the clicked account");
+                checkClearance();
+            }
+            menu.showing = true;
+        };
+        const auto confirmMenu = [&] {
+            open();
+            menuClick(Action::UseReset);
+            checkClearance();
+            require(menu.visible() && menu.window == resetPopup && menu.items.front().label == L"Codex · second@example.test" &&
+                        menu.items[1].label == L"Reset quota to 100%? (2 saved)" && card.jobs.empty(),
+                    "Use Reset changes the same popup to confirmation for the hit account");
+        };
+        const auto checkDismissal = [&](auto dismiss) {
+            confirmMenu();
+            dismiss();
+            require(!menu.visible() && card.jobs.empty() && (fileExists(calls) ? readFileBytes(calls) : std::string{}) == before,
+                    "dismissal closes the menu without invoking the mock app-server");
+        };
+        checkDismissal([&] { menuClick(Action::CancelReset); });
+        checkDismissal([&] { SendMessageW(resetPopup, WM_KEYDOWN, VK_ESCAPE, 0); });
+        above = true;
+        checkDismissal([&] { SendMessageW(resetPopup, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(-10, -10)); });
+        confirmMenu();
+        menuClick(Action::ConfirmReset);
+        const auto deadline = steadyMillis() + 15000;
+        while (!card.jobs.empty() && steadyMillis() < deadline) {
+            MSG finished{};
+            if (PeekMessageW(&finished, popup.hwnd, WorkerQueue::finishedMessage, WorkerQueue::finishedMessage, PM_REMOVE))
+                DispatchMessageW(&finished);
+            else MsgWaitForMultipleObjects(0, nullptr, FALSE, 50, QS_POSTMESSAGE);
+        }
+        const auto after = readFileBytes(calls);
+        require(!menu.visible() && card.jobs.empty() && !card.model.view.resetting && target.quota.savedResets == 1 &&
+                target.quota.windows.size() == 1 && target.quota.windows.front().usedPercent == 0 &&
+                after.starts_with(before) && Json::parse(std::string_view(after).substr(before.size()))["method"].stringView() ==
+                    "account/rateLimitResetCredit/consume", "Confirm consumes once and refreshes the selected fixture account");
+    }
+}
+
+} // namespace qg::test

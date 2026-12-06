@@ -1,0 +1,340 @@
+#include "Preview.h"
+#include "PreviewSamples.h"
+#include "StressPreviews.h"
+#include "app/Relaunch.h"
+#include "ui/TooltipWindow.h"
+#include "ui/PopupMenuWindow.h"
+#include "ui/RenderGraphics.h"
+#include "platform/FileSystem.h"
+#include <shlobj.h>
+#include <wincodec.h>
+#include <wrl/client.h>
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <exception>
+#include <vector>
+
+namespace qg {
+
+using Microsoft::WRL::ComPtr;
+
+namespace {
+ComPtr<IWICImagingFactory> imaging() {
+    ComPtr<IWICImagingFactory> wic;
+    check(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic)));
+    return wic;
+}
+void writePng(IWICImagingFactory* wic, IWICBitmap* bitmap, const std::wstring& path, float dpi) {
+    ComPtr<IWICStream> stream;
+    check(wic->CreateStream(&stream));
+    check(stream->InitializeFromFilename(path.c_str(), GENERIC_WRITE));
+    ComPtr<IWICBitmapEncoder> encoder;
+    check(wic->CreateEncoder(GUID_ContainerFormatPng, nullptr, &encoder));
+    check(encoder->Initialize(stream.Get(), WICBitmapEncoderNoCache));
+    ComPtr<IWICBitmapFrameEncode> frame;
+    check(encoder->CreateNewFrame(&frame, nullptr));
+    check(frame->Initialize(nullptr));
+    UINT w = 0, h = 0;
+    check(bitmap->GetSize(&w, &h));
+    check(frame->SetSize(w, h));
+    check(frame->SetResolution(dpi, dpi));
+    auto format = GUID_WICPixelFormat32bppBGRA;
+    check(frame->SetPixelFormat(&format));
+    check(frame->WriteSource(bitmap, nullptr));
+    check(frame->Commit());
+    check(encoder->Commit());
+}
+ComPtr<ID2D1RenderTarget> previewTarget(IWICImagingFactory* wic, ComPtr<IWICBitmap>& bitmap,
+                                        float width, float height, float dpi) {
+    ComPtr<ID2D1Factory> d2d;
+    check(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, d2d.GetAddressOf()));
+    const auto scale = dpi / 96;
+    check(wic->CreateBitmap(static_cast<UINT>(std::ceil(width * scale)), static_cast<UINT>(std::ceil(height * scale)),
+                            GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad, &bitmap));
+    check(bitmap->SetResolution(dpi, dpi));
+    ComPtr<ID2D1RenderTarget> target;
+    check(d2d->CreateWicBitmapRenderTarget(
+        bitmap.Get(),
+        D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+                                     D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
+                                     dpi, dpi),
+        &target));
+    return target;
+}
+void savePreviewPng(Renderer& renderer, const Layout& layout, const std::wstring& path,
+                    const Layout* popup = nullptr, D2D1_POINT_2F offset = {}, float dpi = 192) {
+    const float x = std::min(0.0f, offset.x), y = std::min(0.0f, offset.y);
+    const float width = std::max(layout.width, popup ? offset.x + popup->width : 0) - x;
+    const float height = std::max(layout.height, popup ? offset.y + popup->height : 0) - y;
+    auto wic = imaging();
+    ComPtr<IWICBitmap> bitmap;
+    auto target = previewTarget(wic.Get(), bitmap, width, height, dpi);
+    target->BeginDraw();
+    target->Clear(D2D1::ColorF(0, 0));
+    // Composite the glass over a neutral desktop while keeping the corners transparent.
+    ComPtr<ID2D1SolidColorBrush> backdrop;
+    check(target->CreateSolidColorBrush(
+        d2dColor(layout.light ? Ink::LightTaskbar : Ink::DarkTaskbar, layout.light), &backdrop));
+    target->SetTransform(D2D1::Matrix3x2F::Translation(-x, -y));
+    target->FillRoundedRectangle(rounded({0, 0, layout.width, layout.height}, layout.cornerRadius), backdrop.Get());
+    auto hr = renderer.draw(target.Get(), layout);
+    if (SUCCEEDED(hr) && popup) {
+        target->SetTransform(D2D1::Matrix3x2F::Translation(offset.x - x, offset.y - y));
+        const auto shape = popup->glass
+                               ? rounded({0, 0, popup->width, popup->height}, popup->cornerRadius)
+                               : rounded(popup->items.front().rect, popup->items.front().radius);
+        target->FillRoundedRectangle(shape, backdrop.Get());
+        hr = renderer.draw(target.Get(), *popup);
+    }
+    check(target->EndDraw());
+    check(hr);
+    renderer.detach();
+    target.Reset();
+    writePng(wic.Get(), bitmap.Get(), path, dpi);
+}
+
+void saveOpacityShowcase(Renderer& renderer, const std::wstring& path) {
+    AppConfig config;
+    View view;
+    populatePreviewSample(config, view);
+    config.theme = "dark";
+    view.face = Face::Settings;
+    const auto settings = makeLayout(config, view);
+    view.face = Face::Gadget;
+    const auto cardHeight = makeLayout(config, view).height;
+    constexpr float dpi = 192, margin = 24, column = 180, caption = 28;
+    const float row = cardHeight + caption + 12;
+    const float settingsX = margin + 2 * column;
+    const float width = settingsX + settings.width + margin;
+    const float height = 2 * margin + std::max(2 * row - 12, settings.height);
+    auto wic = imaging();
+    ComPtr<IWICBitmap> bitmap;
+    auto target = previewTarget(wic.Get(), bitmap, width, height, dpi);
+    target->BeginDraw();
+    // A continuous desktop gradient makes the boundary of each translucent card visible.
+    const D2D1_GRADIENT_STOP stops[]{{0, D2D1::ColorF(0x254862)}, {.5f, D2D1::ColorF(0x356a78)},
+                                     {1, D2D1::ColorF(0x493c65)}};
+    ComPtr<ID2D1GradientStopCollection> colors;
+    check(target->CreateGradientStopCollection(stops, ARRAYSIZE(stops), &colors));
+    ComPtr<ID2D1LinearGradientBrush> sky;
+    check(target->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties({0, 0}, {width, height}),
+                                             colors.Get(), &sky));
+    target->FillRectangle({0, 0, width, height}, sky.Get());
+    ComPtr<ID2D1SolidColorBrush> ridge;
+    check(target->CreateSolidColorBrush(D2D1::ColorF(0x91b5ad, .22f), &ridge));
+    target->FillEllipse(D2D1::Ellipse({-110, height}, width * .82f, height * .73f), ridge.Get());
+    ridge->SetColor(D2D1::ColorF(0x132d4c, .35f));
+    target->FillEllipse(D2D1::Ellipse({width, height + 70}, width * .95f, height * .57f), ridge.Get());
+
+    int i = 0;
+    for (int opacity : {0, 45, 88, 100}) {
+        config.opacity = opacity;
+        const float x = margin + (i % 2) * column;
+        const float y = margin + (i / 2) * row;
+        Layout label;
+        label.glass = false;
+        Item& text = label.items.emplace_back();
+        text.mark = Mark::Text;
+        text.rect = {0, 0, column, caption};
+        text.ink = Ink::White;
+        text.bold = true;
+        text.size = 15;
+        text.text = std::to_wstring(opacity) + (opacity == 88 ? L"% · Default" : L"%");
+        target->SetTransform(D2D1::Matrix3x2F::Translation(x, y));
+        check(renderer.draw(target.Get(), label));
+        target->SetTransform(D2D1::Matrix3x2F::Translation(x, y + caption));
+        check(renderer.draw(target.Get(), makeLayout(config, view)));
+        ++i;
+    }
+    target->SetTransform(D2D1::Matrix3x2F::Translation(settingsX, (height - settings.height) / 2));
+    check(renderer.draw(target.Get(), settings));
+    check(target->EndDraw());
+    renderer.detach();
+    target.Reset();
+    writePng(wic.Get(), bitmap.Get(), path, dpi);
+}
+
+void saveTooltipPreview(Renderer& renderer, Surface& surface, const AppConfig& config, View view,
+                        const std::wstring& path) {
+    view.hoveredRow = 1;
+    const auto card = makeLayout(config, view);
+    const auto popup = makeTooltipLayout(surface, formatAccountTooltip(config.rows[1], view.now), view.light, 1000, 800);
+    const auto pixels = [](float dip) { return static_cast<LONG>(std::ceil(dip * 2)); };
+    const LONG x = config.compact ? 200 : 1400, y = 200;
+    const ScreenEdges<LONG> owner{x, y, x + pixels(card.width), y + pixels(card.height)};
+    const auto mode = config.compact ? TooltipPlacement::HorizontalBar : TooltipPlacement::SideWing;
+    const auto origin = placeTooltipOrigin(owner, {0, 0, 2000, 1600}, {}, pixels(popup.width), pixels(popup.height),
+                                           pixels(8), mode);
+    savePreviewPng(renderer, card, path, &popup, {(origin.x - x) / 2.0f, (origin.y - y) / 2.0f});
+}
+} // namespace
+
+int checkExplorerIcon(const wchar_t* executable, const wchar_t* output) {
+    constexpr UINT side = 256;
+    try {
+        const auto executablePath = normalizeFullPath(executable);
+        ComPtr<IShellItemImageFactory> item;
+        check(SHCreateItemFromParsingName(executablePath.c_str(), nullptr, IID_PPV_ARGS(&item)));
+        UniqueHandle<HBITMAP, DeleteObject> image;
+        check(item->GetImage({side, side}, SIIGBF_ICONONLY, &image.value));
+        auto wic = imaging();
+        ComPtr<IWICBitmap> bitmap;
+        check(wic->CreateBitmapFromHBITMAP(image.value, nullptr, WICBitmapUsePremultipliedAlpha, &bitmap));
+        const auto outputPath = normalizeFullPath(output);
+        createDirectories(parentPath(outputPath));
+        writePng(wic.Get(), bitmap.Get(), outputPath, 96);
+        UINT width{}, height{};
+        check(bitmap->GetSize(&width, &height));
+        if (width != side || height != side) {
+            std::fprintf(stderr, "FAIL Explorer returned %u x %u instead of 256 x 256\n", width, height);
+            return 1;
+        }
+        std::vector<BYTE> pixels(side * side * 4);
+        check(bitmap->CopyPixels(nullptr, side * 4, static_cast<UINT>(pixels.size()), pixels.data()));
+        const auto pixel = [&](UINT x, UINT y) { return &pixels[(y * side + x) * 4]; };
+        const auto blueArc = [](const BYTE* p) { return p[3] >= 240 && p[0] > p[2] + 80; };
+        const auto* jewel = pixel(128, 128);
+        // The Shell's gray fallback frame can span 256 px around a tiny centered icon.
+        // Check the opaque tile on each axis and the blue arc well outside that center.
+        if (pixel(32, 128)[3] < 240 || pixel(224, 128)[3] < 240 ||
+            pixel(128, 32)[3] < 240 || pixel(128, 224)[3] < 240 ||
+            !blueArc(pixel(40, 128)) || !blueArc(pixel(128, 40)) ||
+            jewel[0] < 220 || jewel[1] < 220 || jewel[2] < 220 || jewel[3] < 240) {
+            std::fputs("FAIL Explorer 256 px icon lacks the full-size tile, blue gauge or white jewel\n", stderr);
+            return 1;
+        }
+        std::puts("PASS Explorer 256 px icon with full-size tile, blue gauge and white jewel");
+        return 0;
+    } catch (Failure failure) {
+        std::fprintf(stderr, "FAIL Explorer icon extraction or PNG export (HRESULT 0x%08lX)\n",
+                     static_cast<unsigned long>(failure.hr));
+    } catch (const std::exception& error) {
+        std::fprintf(stderr, "FAIL Explorer icon extraction or PNG export (%s)\n", error.what());
+    }
+    return 1;
+}
+
+Layout makeIconSheetLayout() {
+    Layout sheet;
+    sheet.width = 336;
+    sheet.height = 196;
+    sheet.cornerRadius = 12;
+    for (int theme = 0; theme < 2; ++theme) {
+        const float top = theme == 0 ? 0.0f : 98.0f;
+        Item bg;
+        bg.mark = Mark::Box;
+        bg.rect = {4, top + 4, 328, 90};
+        bg.radius = 8;
+        bg.ink = theme ? Ink::LightTaskbar : Ink::DarkTaskbar;
+        sheet.items.push_back(bg);
+        const Ink ink = theme ? Ink::DarkInk : Ink::LightInk;
+        Item heading;
+        heading.mark = Mark::Text;
+        heading.rect = {12, top + 3, 300, 18};
+        heading.ink = ink;
+        heading.size = 10;
+        heading.bold = true;
+        heading.text = theme ? L"Light taskbar" : L"Dark taskbar";
+        sheet.items.push_back(heading);
+        const int sizes[] = {48, 32, 24, 16};
+        const float centers[] = {48, 128, 208, 288};
+        for (int j = 0; j < 4; ++j) {
+            const float side = static_cast<float>(sizes[j]) / 2;
+            Item icon;
+            icon.mark = theme ? Mark::TrayLight : Mark::TrayDark;
+            icon.rect = {centers[j] - side / 2, top + 47 - side / 2, side, side};
+            sheet.items.push_back(icon);
+            Item size;
+            size.mark = Mark::Text;
+            size.rect = {centers[j] - 26, top + 69, 52, 18};
+            size.ink = ink;
+            size.size = 9;
+            size.align = Align::Center;
+            size.text = std::to_wstring(sizes[j]) + L" px";
+            sheet.items.push_back(std::move(size));
+        }
+    }
+    return sheet;
+}
+
+int renderAllPreviews(const std::wstring& directory) {
+    try {
+        createDirectories(directory);
+        Renderer renderer;
+        Surface menuSurface;
+        View view;
+        AppConfig config;
+        populatePreviewSample(config, view);
+        for (bool light : {false, true}) {
+            view.light = light;
+            const std::wstring prefix = light ? L"light-" : L"dark-";
+            view.face = Face::Gadget;
+            for (bool compact : {false, true}) {
+                config.compact = compact;
+                auto name = prefix + (compact ? L"compact.png" : L"radial.png");
+                const auto card = makeLayout(config, view);
+                savePreviewPng(renderer, card, joinPath(directory, name));
+                if (!compact) {
+                    if (!CopyFileW(joinPath(directory, name).c_str(),
+                                   joinPath(directory, prefix + L"card.png").c_str(), FALSE)) return 1;
+                    const auto bar = makeHoverBarLayout(light, false, compact, 0);
+                    savePreviewPng(renderer, card, joinPath(directory, prefix + L"radial-hover.png"), &bar,
+                                   {card.width - bar.width, -bar.height});
+                }
+                const auto tooltipName = prefix + (compact ? L"tooltip-compact.png" : L"tooltip-normal.png");
+                saveTooltipPreview(renderer, menuSurface, config, view, joinPath(directory, tooltipName));
+            }
+            config.theme = light ? "light" : "dark";
+            view.face = Face::Settings;
+            savePreviewPng(renderer, makeLayout(config, view), joinPath(directory, prefix + L"settings.png"));
+            savePreviewPng(renderer, makePopupMenuLayout(menuSurface, buildWidgetContextMenu(config.compact), light, 192, 0),
+                           joinPath(directory, prefix + L"menu.png"));
+            const auto& codex = config.rows.front();
+            savePreviewPng(renderer, makePopupMenuLayout(menuSurface, buildWidgetContextMenu(config.compact, &codex), light, 192),
+                           joinPath(directory, prefix + L"reset-menu.png"));
+            savePreviewPng(renderer, makePopupMenuLayout(menuSurface, buildResetConfirmation(codex), light, 192),
+                           joinPath(directory, prefix + L"reset-confirm.png"));
+        }
+        savePreviewPng(renderer, makeIconSheetLayout(), joinPath(directory, L"icon-b1-sheet.png"));
+        saveOpacityShowcase(renderer, joinPath(directory, L"opacity-showcase.png"));
+        renderStressPreviews(
+            [&](const std::string& name, const Layout& base, const Layout* top, float x, float y, int dpi) {
+                savePreviewPng(renderer, base, joinPath(directory, utf8ToWide(name)), top, {x, y},
+                               static_cast<float>(dpi));
+            },
+            [&](const MenuItems& items, bool light, int dpi) {
+                return makePopupMenuLayout(menuSurface, items, light, static_cast<UINT>(dpi), 0);
+            },
+            [&](std::wstring_view heading, bool light) { return makeTooltipLayout(menuSurface, heading, light, 800, 800); });
+        return 0;
+    } catch (...) {
+        return 1;
+    }
+}
+
+} // namespace qg
+
+namespace qg::test {
+int smokeRelaunch(const std::wstring& path) {
+    auto child = launchReplacement(path);
+    if (!child) {
+        std::fprintf(stderr, "Relaunch failed to start (Win32 error %lu)\n", GetLastError());
+        return 1;
+    }
+    const auto wait = WaitForSingleObject(child.value, 2000);
+    if (wait == WAIT_OBJECT_0) {
+        DWORD code{};
+        GetExitCodeProcess(child.value, &code);
+        std::fprintf(stderr, "Relaunched app exited before 2 seconds (exit %lu)\n", code);
+        return 1;
+    }
+    if (!TerminateProcess(child.value, 0) || WaitForSingleObject(child.value, 5000) != WAIT_OBJECT_0 ||
+        wait != WAIT_TIMEOUT) {
+        std::fputs("Could not observe and clean up the relaunched app\n", stderr);
+        return 1;
+    }
+    std::puts("PASS relaunched app stayed running for 2 seconds");
+    return 0;
+}
+} // namespace qg::test

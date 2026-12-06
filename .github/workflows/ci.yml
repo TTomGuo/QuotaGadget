@@ -1,0 +1,151 @@
+name: Build and test
+
+on:
+  push:
+    branches: [main, 'feat/**']
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build, test and render with x64 MSVC
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
+          powershell -NoProfile -ExecutionPolicy Bypass -File build\build-cpp.ps1 -RenderPreviews obj\v1-previews
+      - name: Verify Windows self-install, shortcut, relaunch and activation
+        shell: powershell
+        run: .\tests\WindowsSelfInstall.ps1
+      - name: Smoke-test the Windows installer with a local release
+        shell: powershell
+        run: |
+          $fixture = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
+          New-Item -ItemType Directory -Path $fixture | Out-Null
+          try {
+            $env:QUOTAGADGET_RELEASE_BASE = $fixture
+            $env:QUOTAGADGET_INSTALL_DIR = Join-Path $fixture 'installed'
+            $env:QUOTAGADGET_NO_LAUNCH = '1'
+            Copy-Item dist/QuotaGadget.exe $fixture
+            $hash = (Get-FileHash dist/QuotaGadget.exe -Algorithm SHA256).Hash
+            $sums = Join-Path $fixture 'SHA256SUMS.txt'
+            "$($hash.ToLowerInvariant())  QuotaGadget.exe" | Set-Content -Encoding ascii $sums
+            powershell.exe -NonInteractive -NoProfile -ExecutionPolicy Bypass -File install.ps1
+            if ($LASTEXITCODE -ne 0) { throw 'Verified installation failed.' }
+            $installed = Join-Path $env:QUOTAGADGET_INSTALL_DIR 'QuotaGadget.exe'
+            if ((Get-FileHash -LiteralPath $installed -Algorithm SHA256).Hash -ne $hash) {
+              throw 'Installed executable hash does not match the release.'
+            }
+            $env:QUOTAGADGET_INSTALL_DIR = Join-Path $fixture 'rejected'
+            "$('0' * 64)  QuotaGadget.exe" | Set-Content -Encoding ascii $sums
+            powershell.exe -NonInteractive -NoProfile -ExecutionPolicy Bypass -File install.ps1
+            if ($LASTEXITCODE -eq 0 -or (Test-Path -LiteralPath $env:QUOTAGADGET_INSTALL_DIR)) {
+              throw 'Tampered checksum was not rejected before installation.'
+            }
+          } finally {
+            Remove-Item -LiteralPath $fixture -Recurse -Force
+          }
+          exit 0
+      - uses: actions/upload-artifact@v7
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          name: win-x64
+          path: dist/QuotaGadget.exe
+          if-no-files-found: error
+
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build and test Universal app and render Retina previews
+        run: bash build/build-mac.sh --render-previews obj/mac-previews
+      - name: Extract the packaged Retina app icon
+        run: |
+          iconutil -c iconset dist/QuotaGadget.app/Contents/Resources/AppIcon.icns -o obj/packaged.iconset
+          cp obj/packaged.iconset/icon_512x512@2x.png obj/mac-previews/
+          size=$(sips -g pixelWidth -g pixelHeight obj/mac-previews/icon_512x512@2x.png)
+          grep -q 'pixelWidth: 1024$' <<< "$size"
+          grep -q 'pixelHeight: 1024$' <<< "$size"
+      - name: Launch the packaged app with an isolated fixture
+        run: |
+          fixture="$(mktemp -d)"
+          fixture="$(cd "$fixture" && pwd -P)"
+          echo '{"accounts":[]}' > "$fixture/accounts.json"
+          dist/QuotaGadget.app/Contents/MacOS/QuotaGadget --isolated --config "$fixture/accounts.json" --no-tray &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          sleep 3
+          kill -0 "$pid"
+      - name: Smoke-test the macOS installer with a local release
+        run: |
+          fixture="$(mktemp -d)"
+          trap 'rm -rf "$fixture"' EXIT
+          export QUOTAGADGET_RELEASE_BASE="$fixture"
+          export QUOTAGADGET_INSTALL_DIR="$fixture/installed"
+          export QUOTAGADGET_NO_LAUNCH=1
+          cp dist/QuotaGadget.dmg "$fixture/"
+          hash="$(shasum -a 256 dist/QuotaGadget.dmg | awk '{print $1}')"
+          printf '%s  QuotaGadget.dmg\r\n' "$hash" > "$fixture/SHA256SUMS.txt"
+          sh install.sh
+          app="$QUOTAGADGET_INSTALL_DIR/QuotaGadget.app"
+          test -x "$app/Contents/MacOS/QuotaGadget"
+          codesign --verify --deep --strict "$app"
+          export QUOTAGADGET_INSTALL_DIR="$fixture/rejected"
+          printf '%064d  QuotaGadget.dmg\r\n' 0 > "$fixture/SHA256SUMS.txt"
+          if sh install.sh; then
+            echo 'Installer accepted a tampered checksum.' >&2
+            exit 1
+          fi
+          test ! -e "$QUOTAGADGET_INSTALL_DIR"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos-universal
+          path: dist/QuotaGadget.dmg
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos-previews
+          path: obj/mac-previews/*.png
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, macos]
+    permissions:
+      contents: write
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: win-x64
+          path: dist
+      - uses: actions/download-artifact@v8
+        with:
+          name: macos-universal
+          path: dist
+      - name: Publish Windows and macOS builds with SHA-256 checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: dist
+        run: |
+          $releaseLookup = gh release view "$env:GITHUB_REF_NAME" --json tagName 2>&1
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host "Release $env:GITHUB_REF_NAME already exists. Skipping publication."
+            exit 0
+          }
+          if (($releaseLookup -join "`n").Trim() -ne 'release not found') {
+            throw "Could not check for release $env:GITHUB_REF_NAME. $releaseLookup"
+          }
+
+          Get-FileHash QuotaGadget.exe,QuotaGadget.dmg -Algorithm SHA256 | ForEach-Object {
+            "$($_.Hash.ToLowerInvariant())  $(Split-Path -Leaf $_.Path)"
+          } | Set-Content -Encoding ascii SHA256SUMS.txt
+          gh release create "$env:GITHUB_REF_NAME" QuotaGadget.exe QuotaGadget.dmg SHA256SUMS.txt --verify-tag --title "$env:GITHUB_REF_NAME" --notes-from-tag

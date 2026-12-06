@@ -1,0 +1,163 @@
+#include "RendererMac.h"
+#include "../../tests/PreviewSamples.h"
+#include "../../tests/StressPreviews.h"
+#include "ui/LayoutBuilder.h"
+#import <Foundation/Foundation.h>
+#import <ImageIO/ImageIO.h>
+#include <array>
+#include <cmath>
+#include <cstdio>
+#include <filesystem>
+#include <stdexcept>
+
+namespace qg {
+namespace {
+
+void drawPreviewSurface(CGContextRef context, const Layout& layout) {
+    // Composite the translucent glass over the same neutral backdrop as the Windows previews.
+    const auto color = paletteColor(layout.light ? Ink::LightTaskbar : Ink::DarkTaskbar, layout.light);
+    CGContextSetRGBFillColor(context, color.r, color.g, color.b, 1);
+    auto rect = CGRectMake(0, 0, layout.width, layout.height);
+    auto radius = layout.cornerRadius;
+    if (!layout.glass) {
+        const auto& pill = layout.items.front();
+        rect = CGRectMake(pill.rect.x, pill.rect.y, pill.rect.w, pill.rect.h);
+        radius = pill.radius;
+    }
+    auto path = CGPathCreateWithRoundedRect(rect, radius, radius, nullptr);
+    CGContextAddPath(context, path);
+    CGPathRelease(path);
+    CGContextFillPath(context);
+    drawLayout(context, layout);
+}
+
+void save(const std::filesystem::path& file, const Layout& base, const Layout* overlay = nullptr, CGPoint offset = {},
+          const Layout* controls = nullptr, int dpi = 192) {
+    auto frame = CGRectMake(0, 0, base.width, base.height);
+    if (controls) frame.size.height += controls->height;
+    if (overlay) frame = CGRectUnion(frame, CGRectMake(offset.x, offset.y, overlay->width, overlay->height));
+    const CGFloat scale = dpi / 96.0;
+    const auto w = static_cast<size_t>(std::ceil(frame.size.width * scale));
+    const auto h = static_cast<size_t>(std::ceil(frame.size.height * scale));
+    auto space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    auto context = CGBitmapContextCreate(nullptr, w, h, 8, 0, space, kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(space);
+    if (!context) throw std::runtime_error("Could not create Retina bitmap");
+    CGContextTranslateCTM(context, 0, h);
+    CGContextScaleCTM(context, scale, -scale);
+    CGContextTranslateCTM(context, -frame.origin.x, -frame.origin.y);
+    drawPreviewSurface(context, base);
+    if (controls) {
+        CGContextSaveGState(context);
+        CGContextTranslateCTM(context, base.width - controls->width, base.height);
+        drawPreviewSurface(context, *controls);
+        CGContextRestoreGState(context);
+    }
+    if (overlay) {
+        CGContextTranslateCTM(context, offset.x, offset.y);
+        drawPreviewSurface(context, *overlay);
+    }
+    auto image = CGBitmapContextCreateImage(context);
+    CGContextRelease(context);
+    if (!image) throw std::runtime_error("Could not snapshot Retina bitmap");
+    NSURL* url = [NSURL fileURLWithFileSystemRepresentation:file.c_str() isDirectory:NO relativeToURL:nil];
+    auto destination = CGImageDestinationCreateWithURL((__bridge CFURLRef)url, CFSTR("public.png"), 1, nullptr);
+    bool written = false;
+    if (destination) {
+        NSDictionary* properties = @{(__bridge NSString*)kCGImagePropertyDPIWidth: @(dpi),
+                                     (__bridge NSString*)kCGImagePropertyDPIHeight: @(dpi)};
+        CGImageDestinationAddImage(destination, image, (__bridge CFDictionaryRef)properties);
+        written = CGImageDestinationFinalize(destination);
+        CFRelease(destination);
+    }
+    CGImageRelease(image);
+    if (!written) throw std::runtime_error("Could not write preview PNG");
+}
+
+} // namespace
+
+void testMacRenderer() {
+    for (bool light : {false, true}) {
+        Builder scene(light);
+        scene.out.glass = false;
+        scene.out.width = scene.out.height = 32;
+        scene.out.viewport = {0, 0, 16, 32};
+        scene.clipped = true;
+        scene.add(Mark::Codex, {0, 0, 32, 32});
+        constexpr size_t width = 64;
+        std::array<uint8_t, width * width * 4> pixels{};
+        auto space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        auto context = CGBitmapContextCreate(pixels.data(), width, width, 8, width * 4, space,
+            static_cast<CGBitmapInfo>(kCGImageAlphaPremultipliedLast) | kCGBitmapByteOrder32Big);
+        CGColorSpaceRelease(space);
+        if (!context) throw std::runtime_error("Could not allocate test bitmap");
+        CGContextTranslateCTM(context, 0, width);
+        CGContextScaleCTM(context, 2, -2);
+        drawLayout(context, scene.out);
+        CGContextRelease(context);
+        size_t colored = 0;
+        for (size_t y = 0; y < width; ++y) {
+            for (size_t x = 0; x < width; ++x) {
+                const auto* pixel = &pixels[(y * width + x) * 4];
+                if (x >= width / 2 && pixel[3]) throw std::runtime_error("Provider image escaped its viewport");
+                if (pixel[3] > 200 && (light ? pixel[0] < 70 : pixel[0] > 170)) ++colored;
+            }
+        }
+        if (colored < 40) throw std::runtime_error("Provider alpha tint missing from Retina rendering");
+    }
+}
+
+int renderMacPreviews(const char* directory) {
+    @autoreleasepool {
+        try {
+            const std::filesystem::path dir(directory);
+            std::filesystem::create_directories(dir);
+            AppConfig config;
+            View view;
+            populatePreviewSample(config, view);
+            for (bool light : {false, true}) {
+                view.light = light;
+                config.theme = light ? "light" : "dark";
+                const std::string prefix = config.theme + "-";
+                view.face = Face::Gadget;
+                for (bool compact : {false, true}) {
+                    config.compact = compact;
+                    view.hoveredRow = -1;
+                    const auto card = makeLayout(config, view);
+                    save(dir / (prefix + (compact ? "compact.png" : "radial.png")), card);
+                    if (!compact)
+                        std::filesystem::copy_file(dir / (prefix + "radial.png"), dir / (prefix + "card.png"),
+                                                   std::filesystem::copy_options::overwrite_existing);
+                    view.hoveredRow = 1;
+                    const auto hovered = makeLayout(config, view);
+                    auto bar = makeHoverBarLayout(light, true, compact, 0);
+                    if (!compact) save(dir / (prefix + "radial-hover.png"), hovered, nullptr, {}, &bar);
+                    const auto tip = makeMacTooltipLayout(formatAccountTooltip(config.rows[1], view.now), light, 1000, 800);
+                    const auto owner = CGRectMake(compact ? 100 : 700, 500, hovered.width, hovered.height);
+                    const auto anchor = macTooltipOrigin(owner, CGRectMake(0, 0, 1000, 800), CGSizeMake(tip.width, tip.height), compact);
+                    const CGPoint offset{anchor.x - CGRectGetMinX(owner), CGRectGetMaxY(owner) - anchor.y - tip.height};
+                    save(dir / (prefix + (compact ? "tooltip-compact.png" : "tooltip-normal.png")), hovered, &tip, offset, compact ? nullptr : &bar);
+                }
+                view.hoveredRow = -1;
+                view.face = Face::Settings;
+                save(dir / (prefix + "settings.png"), makeLayout(config, view));
+                save(dir / (prefix + "menu.png"), makeMacPopupMenuLayout(buildTrayContextMenu(true, true), light, 0));
+                const auto& codex = config.rows.front();
+                save(dir / (prefix + "reset-menu.png"), makeMacPopupMenuLayout(buildWidgetContextMenu(true, &codex), light));
+                save(dir / (prefix + "reset-confirm.png"), makeMacPopupMenuLayout(buildResetConfirmation(codex), light));
+            }
+            renderStressPreviews(
+                [&](const std::string& name, const Layout& base, const Layout* top, float x, float y, int dpi) {
+                    save(dir / name, base, top, CGPointMake(x, y), nullptr, dpi);
+                },
+                [](const MenuItems& items, bool light, int) { return makeMacPopupMenuLayout(items, light, 0); },
+                [](std::wstring_view heading, bool light) { return makeMacTooltipLayout(heading, light, 800, 800); });
+            return 0;
+        } catch (const std::exception& ex) {
+            std::fprintf(stderr, "Preview rendering failed: %s\n", ex.what());
+            return 1;
+        }
+    }
+}
+
+} // namespace qg

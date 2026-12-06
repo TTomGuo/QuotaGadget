@@ -1,0 +1,602 @@
+#import <AppKit/AppKit.h>
+#import <QuartzCore/CALayer.h>
+#import "MacApp.h"
+#include "RendererMac.h"
+#include "core/Version.h"
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <stdexcept>
+
+// Status-item actions get the mouse button from NSApp.currentEvent.
+@interface WidgetTestApplication : NSApplication
+@property(strong) NSEvent* statusEvent;
+@end
+@implementation WidgetTestApplication
+- (NSEvent*)currentEvent { return self.statusEvent ?: [super currentEvent]; }
+@end
+
+namespace qg::test {
+int runAll();
+namespace {
+struct WidgetFixture {
+    MacApp* app = [MacApp new];
+    std::wstring path = joinPath(joinPath(temporaryDirectory(), L"quota-ui-" + randomPathId()), L"accounts.json");
+    WidgetFixture(bool noTray = false, bool startup = false) {
+        app->model.emplace(AppOptions{path, true, noTray, startup});
+        app->model->config.rows.push_back({{ProviderKind::Antigravity, {}}, {}});
+    }
+    void launch() {
+        [app applicationDidFinishLaunching:[NSNotification notificationWithName:NSApplicationDidFinishLaunchingNotification
+                                                                        object:NSApp]];
+        if (!app->model->options.noTray) {
+            NSStatusBarButton* button = app->statusItem.button;
+            auto attached = [&] {
+                NSWindow* window = button.window;
+                return window.screen &&
+                    NSIntersectsRect([window convertRectToScreen:[button convertRect:button.bounds toView:nil]],
+                                     window.screen.frame);
+            };
+            NSDate* deadline = [NSDate dateWithTimeIntervalSinceNow:5];
+            while (!attached() && deadline.timeIntervalSinceNow > 0)
+                [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
+            if (!attached()) throw std::runtime_error("menu-bar button did not attach to a screen");
+        }
+    }
+    ~WidgetFixture() {
+        app->closing = true;
+        [app->timer invalidate];
+        [app->animation invalidate];
+        [app hideQuickMenu];
+        [app->cardPanel close];
+        [NSObject cancelPreviousPerformRequestsWithTarget:app];
+        if (app->statusItem)
+            [NSStatusBar.systemStatusBar removeStatusItem:app->statusItem];
+        removeTemporaryTree(app->model->home);
+    }
+};
+NSEvent* mouse(NSView* view, NSPoint point, NSEventType type, NSInteger count = 1, NSEventModifierFlags modifiers = 0) {
+    return [NSEvent mouseEventWithType:type location:[view convertPoint:point toView:nil] modifierFlags:modifiers
+              timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:view.window.windowNumber
+              context:nil eventNumber:1 clickCount:count pressure:1];
+}
+void click(NSView* view, NSPoint point, NSInteger count = 1) {
+    [view mouseDown:mouse(view, point, NSEventTypeLeftMouseDown, count)];
+    [view mouseUp:mouse(view, point, NSEventTypeLeftMouseUp, count)];
+}
+void escape(NSView* view) {
+    [view keyDown:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0 timestamp:0
+        windowNumber:view.window.windowNumber context:nil characters:@"\033" charactersIgnoringModifiers:@"\033"
+        isARepeat:NO keyCode:53]];
+}
+NSPoint actionPoint(const Layout& layout, Action action) {
+    for (const auto& region : layout.regions) {
+        const auto r = region.rect;
+        if (region.hit.action == action) return NSMakePoint(r.x + r.w / 2, r.y + r.h / 2);
+    }
+    throw std::runtime_error("expected control missing from layout");
+}
+void clickStatus(NSStatusBarButton* button, NSEventType type) {
+    auto testApp = (WidgetTestApplication*)NSApp;
+    testApp.statusEvent = mouse(button, NSZeroPoint, type);
+    BOOL sent = [NSApp sendAction:button.action to:button.target from:button];
+    testApp.statusEvent = nil;
+    if (!sent) throw std::runtime_error("status button has no action target");
+}
+void hover(NSView* view, NSPoint point) {
+    [view mouseMoved:mouse(view, point, NSEventTypeMouseMoved, 0)];
+}
+void checkMenuRows(const Layout& popup, const MenuItems& items) {
+    for (size_t i = 0; i < items.size(); ++i) {
+        const auto& entry = items[i];
+        if (entry.label.empty()) continue;
+        const bool header = entry.icon == Mark::Box;
+        const auto& r = popup.regions.at(i).rect;
+        const auto label = std::find_if(popup.items.begin(), popup.items.end(), [&](const Item& item) {
+            return item.mark == Mark::Text && item.text == entry.label && item.rect.y == r.y;
+        });
+        if (label == popup.items.end() || label->rect.x != (header ? 13 : 30) ||
+            label->size != (header ? 12 : 13.5f) || r.h != (header ? 21 : 28))
+            throw std::runtime_error("menu label typography or row geometry");
+        const auto icon = std::find_if(popup.items.begin(), popup.items.end(), [&](const Item& item) {
+            return item.rect.y == r.y && item.mark != Mark::Text && item.mark != Mark::Box;
+        });
+        if (header ? icon != popup.items.end() : icon == popup.items.end() || icon->mark != entry.icon)
+            throw std::runtime_error("menu vector icon missing, incorrect or drawn on a header");
+    }
+}
+void checkToolbarPointer(MacApp* app) {
+    auto card = (NSView*)app->card;
+    auto bar = (NSView*)app->bar;
+    const auto detail = actionPoint(app->layout, Action::Detail);
+    hover(card, detail);
+    if (!app->barPanel.visible || !app->tooltip.visible || NSCursor.currentCursor != NSCursor.arrowCursor)
+        throw std::runtime_error("account hover must open its detail and toolbar with an arrow cursor");
+    const auto compact = actionPoint(app->toolbar, Action::ToggleCompact);
+    const auto gear = actionPoint(app->toolbar, Action::Settings);
+    const auto pressed = [&] {
+        return std::any_of(app->toolbar.items.begin(), app->toolbar.items.end(), [&](const Item& item) {
+            return item.mark == Mark::Box && item.rect.contains(compact.x, compact.y) && item.opacity < 1;
+        });
+    };
+    hover(bar, NSMakePoint(1, 1));
+    if (NSCursor.currentCursor != NSCursor.arrowCursor)
+        throw std::runtime_error("toolbar margin must use the arrow");
+    hover(bar, compact);
+    if (NSCursor.currentCursor != NSCursor.pointingHandCursor || pressed())
+        throw std::runtime_error("toolbar hover cursor or idle opacity");
+    [bar mouseDown:mouse(bar, compact, NSEventTypeLeftMouseDown)];
+    if (!pressed()) throw std::runtime_error("toolbar press must paint immediately");
+    [bar mouseDragged:mouse(bar, NSMakePoint(-200, -200), NSEventTypeLeftMouseDragged)];
+    if (pressed() || !app->barPanel.visible || NSCursor.currentCursor != NSCursor.arrowCursor)
+        throw std::runtime_error("toolbar drag outside must clear pressed paint and restore the arrow");
+    [bar mouseDragged:mouse(bar, gear, NSEventTypeLeftMouseDragged)];
+    if (pressed()) throw std::runtime_error("toolbar drag to another action retained pressed paint");
+    [bar mouseUp:mouse(bar, gear, NSEventTypeLeftMouseUp)];
+    if (app->model->view.face != Face::Gadget || app->model->config.compact)
+        throw std::runtime_error("toolbar drag between actions activated one");
+    [bar mouseDown:mouse(bar, compact, NSEventTypeLeftMouseDown)];
+    escape(bar);
+    [bar mouseUp:mouse(bar, compact, NSEventTypeLeftMouseUp)];
+    hover(card, detail);
+    hover(bar, compact);
+    if (pressed() || app->model->config.compact)
+        throw std::runtime_error("toolbar Escape must clear the press and discard the release");
+    click(bar, compact);
+    if (!app->model->config.compact || app->barPanel.visible)
+        throw std::runtime_error("toolbar single click must switch to Compact and hide the toolbar");
+    const auto expand = actionPoint(app->layout, Action::ToggleCompact);
+    hover(card, expand);
+    if (NSCursor.currentCursor != NSCursor.pointingHandCursor)
+        throw std::runtime_error("Compact expand must use the pointing hand");
+    click(card, expand);
+    if (app->model->config.compact) throw std::runtime_error("Compact expand single click was ignored");
+}
+void checkSettingsPointer(MacApp* app) {
+    auto card = (NSView*)app->card;
+    const auto row = actionPoint(app->layout, Action::ReorderAccount);
+    hover(card, row);
+    if (card.toolTip || app->tooltip.visible || NSCursor.currentCursor != NSCursor.openHandCursor)
+        throw std::runtime_error("Settings row hover must show only the grab cursor");
+    [card mouseDown:mouse(card, row, NSEventTypeLeftMouseDown)];
+    if (NSCursor.currentCursor != NSCursor.closedHandCursor || !app->model->view.reorder.dragging())
+        throw std::runtime_error("Settings row press must use the closed-hand cursor");
+    escape(card);
+    const auto remove = actionPoint(app->layout, Action::Remove);
+    hover(card, remove);
+    if (![card.toolTip isEqualToString:@"Remove account"] || NSCursor.currentCursor != NSCursor.pointingHandCursor)
+        throw std::runtime_error("remove button lost its tooltip or pointing hand");
+    auto& state = app->model->view;
+    state.appUpdateAvailable = state.manualUpdateFeedback = true;
+    for (auto feedback : {L"Up to date", L"App check failed", L"Move to Applications to update", L"Updated · Reopen app"}) {
+        state.appUpdateStatus = feedback;
+        [app arrange];
+        hover(card, actionPoint(app->layout, Action::UpdateApp));
+        if (state.appUpdateStatus == L"Up to date") {
+            if (card.toolTip) throw std::runtime_error("redundant up-to-date tooltip");
+        } else if (![card.toolTip isEqualToString:[NSString stringWithUTF8String:wideToUtf8(feedback).c_str()]]) {
+            throw std::runtime_error("update button lost its actionable feedback");
+        }
+    }
+}
+void checkOpacitySlider(MacApp* app, const std::wstring& path) {
+    auto surface = (NSView*)app->card;
+    const auto frame = app->cardPanel.frame;
+    const CGFloat y = actionPoint(app->layout, Action::SetOpacity).y;
+    auto event = [&](CGFloat x, NSEventType type) { return mouse(surface, NSMakePoint(x, y), type); };
+    hover(surface, NSMakePoint(101, y));
+    if (NSCursor.currentCursor != NSCursor.pointingHandCursor)
+        throw std::runtime_error("opacity slider hover cursor");
+    auto checkDrag = [&](int percent) {
+        if (app->model->config.opacity != percent || loadConfigFile(path).opacity != 88 ||
+            app->model->view.pressedAction != Action::SetOpacity || !NSEqualRects(frame, app->cardPanel.frame))
+            throw std::runtime_error("slider must update on press and drag without moving or saving");
+    };
+    [surface mouseDown:event(101, NSEventTypeLeftMouseDown)];
+    checkDrag(0);
+    [surface mouseDragged:event(164, NSEventTypeLeftMouseDragged)];
+    checkDrag(50);
+    [surface mouseDragged:event(260, NSEventTypeLeftMouseDragged)];
+    checkDrag(100);
+    [surface mouseUp:event(260, NSEventTypeLeftMouseUp)];
+    if (loadConfigFile(path).opacity != 100) throw std::runtime_error("slider release must persist");
+    [surface mouseDown:event(101, NSEventTypeLeftMouseDown)];
+    escape(surface);
+    [surface mouseUp:event(101, NSEventTypeLeftMouseUp)];
+    if (app->model->config.opacity != 100 || loadConfigFile(path).opacity != 100)
+        throw std::runtime_error("Escape must restore the slider and ignore the release");
+    click(surface, NSMakePoint(101, y));
+    if (loadConfigFile(path).opacity != 0 || app->cardPanel.contentView.subviews.firstObject.alphaValue != 1 ||
+        !app->cardPanel.hasShadow || app->layout.glass)
+        throw std::runtime_error("zero card opacity must retain the Settings material and shadow");
+}
+
+void checkWidgetControls() {
+    [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+    [NSApp finishLaunching];
+    WidgetFixture fixture;
+    auto app = fixture.app;
+    app->model->config.hidden = true;
+    saveConfigFile(fixture.path, app->model->config);
+    fixture.launch();
+    auto button = app->statusItem.button;
+    auto panel = app->cardPanel;
+    if (!button.image.isTemplate) throw std::runtime_error("menu bar lacks a template image");
+    if (!panel.visible || panel.hidesOnDeactivate || !panel.canBecomeKeyWindow || panel.level != NSFloatingWindowLevel ||
+        !(panel.styleMask & NSWindowStyleMaskNonactivatingPanel) || loadConfigFile(fixture.path).hidden)
+        throw std::runtime_error("manual launch must restore a visible floating widget");
+    const auto spaces = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary;
+    if ((panel.collectionBehavior & spaces) != spaces) throw std::runtime_error("widget Spaces behavior");
+    const NSRect normal = panel.frame, work = panel.screen.visibleFrame;
+    if (app->layout.width != 156 || NSMaxX(normal) != NSMaxX(work) - 20 || NSMaxY(normal) != NSMaxY(work) - 20)
+        throw std::runtime_error("default top-right widget placement");
+    auto container = panel.contentView;
+    auto effect = (NSVisualEffectView*)container.subviews.firstObject;
+    if (![effect isKindOfClass:[NSVisualEffectView class]] || effect.material != NSVisualEffectMaterialPopover ||
+        effect.blendingMode != NSVisualEffectBlendingModeBehindWindow || effect.state != NSVisualEffectStateActive ||
+        !container.layer.masksToBounds || container.layer.cornerRadius != 16 || app->layout.glass)
+        throw std::runtime_error("Normal widget must draw a single clipped native glass surface");
+    auto surface = (NSView*)app->card;
+    if (container.subviews.lastObject != surface || !NSEqualRects(surface.frame, container.bounds) ||
+        !NSEqualRects(effect.frame, container.bounds))
+        throw std::runtime_error("card and effect must fill the container as front and rear siblings");
+    for (int percent : {0, 44, 94, 100, 88}) {
+        app->model->config.opacity = percent;
+        [app arrange];
+        const float tint = percent == 0 ? 1.f / 255.f : percent > 88 ? (percent - 88) / 12.f : 0.f;
+        if (effect.alphaValue != std::min(1., percent / 88.) || surface.alphaValue != 1 ||
+            panel.hasShadow != (percent > 0) || app->layout.glass != (tint > 0) ||
+            (app->layout.glass && app->layout.glassOpacity != tint) ||
+            [container hitTest:NSMakePoint(55, 3)] != surface)
+            throw std::runtime_error("native gadget effect, tint, shadow and input surface at selected opacity");
+    }
+    checkToolbarPointer(app);
+    click(surface, NSMakePoint(25, 25), 2);
+    if (!app->model->config.compact || !loadConfigFile(fixture.path).compact || app->layout.glass ||
+        container.layer.cornerRadius != 20 || NSMaxY(panel.frame) != NSMaxY(normal) || NSMinX(panel.frame) != NSMinX(normal))
+        throw std::runtime_error("double click must persist Compact and keep its pill anchored at top left");
+
+    // Drag from the Compact expand control, then release over that same control in its moved window.
+    const NSRect beforeDrag = panel.frame;
+    const NSPoint expand = actionPoint(app->layout, Action::ToggleCompact);
+    [surface mouseDown:mouse(surface, expand, NSEventTypeLeftMouseDown)];
+    [surface mouseDragged:mouse(surface, NSMakePoint(expand.x - 4, expand.y), NSEventTypeLeftMouseDragged)];
+    if (!NSEqualRects(beforeDrag, panel.frame)) throw std::runtime_error("four-point jitter moved the widget");
+    [surface mouseDragged:mouse(surface, NSMakePoint(expand.x - 45, expand.y + 18), NSEventTypeLeftMouseDragged)];
+    if (!NSEqualRects(NSOffsetRect(beforeDrag, -45, -18), panel.frame) || app->barPanel.visible || app->tooltip.visible)
+        throw std::runtime_error("drag must move the panel in screen coordinates and hide overlays");
+    [surface mouseUp:mouse(surface, expand, NSEventTypeLeftMouseUp)];
+    const auto saved = loadConfigFile(fixture.path);
+    const NSRect moved = panel.frame;
+    const CGFloat primaryTop = NSMaxY(NSScreen.screens.firstObject.frame);
+    if (!saved.compact || !app->model->config.compact || saved.left != NSMinX(moved) || saved.top != primaryTop - NSMaxY(moved))
+        throw std::runtime_error("drag must persist top-down coordinates and suppress the expand click");
+    [surface mouseDown:mouse(surface, expand, NSEventTypeLeftMouseDown)];
+    [surface mouseDragged:mouse(surface, NSMakePoint(expand.x - 10, expand.y), NSEventTypeLeftMouseDragged)];
+    if (NSEqualRects(panel.frame, moved)) throw std::runtime_error("second drag never moved");
+    escape(surface);
+    [surface mouseUp:mouse(surface, expand, NSEventTypeLeftMouseUp)];
+    const auto cancelled = loadConfigFile(fixture.path);
+    if (!NSEqualRects(panel.frame, moved) || cancelled.left != saved.left || cancelled.top != saved.top || !cancelled.compact)
+        throw std::runtime_error("Escape must roll back an active drag and discard the release");
+
+    [surface rightMouseDown:mouse(surface, NSMakePoint(40, 20), NSEventTypeRightMouseDown)];
+    if (!app->menuPanel.visible || app->menuLayout.glass || app->menuPanel.parentWindow != surface.window ||
+        !NSContainsRect(surface.window.screen.visibleFrame, app->menuPanel.frame))
+        throw std::runtime_error("card quick menu placement and native glass");
+    auto menuView = app->menuPanel.contentView.subviews.lastObject;
+    const NSPoint settingsRow = actionPoint(app->menuLayout, Action::Settings);
+    hover(menuView, settingsRow);
+    if (!app->menuLayout.items.front().rect.contains(settingsRow.x, settingsRow.y) ||
+        NSCursor.currentCursor != NSCursor.pointingHandCursor)
+        throw std::runtime_error("menu hover missed Settings");
+    const auto hideRow = actionPoint(app->menuLayout, Action::Hide);
+    const auto divider = NSMakePoint(settingsRow.x, (settingsRow.y + hideRow.y) / 2);
+    for (auto empty : {divider, NSMakePoint(1, 1)}) {
+        hover(menuView, empty);
+        if (app->menuLayout.items.front().rect.w || NSCursor.currentCursor != NSCursor.arrowCursor)
+            throw std::runtime_error("quick menu margin and divider must clear hover and use the arrow");
+    }
+    hover(menuView, settingsRow);
+    [menuView mouseExited:mouse(menuView, NSZeroPoint, NSEventTypeMouseMoved, 0)];
+    if (app->menuLayout.items.front().rect.w || NSCursor.currentCursor != NSCursor.arrowCursor)
+        throw std::runtime_error("quick menu exit must clear hover and restore the arrow");
+    [menuView mouseUp:mouse(menuView, settingsRow, NSEventTypeLeftMouseUp)];
+    [menuView rightMouseUp:mouse(menuView, settingsRow, NSEventTypeRightMouseUp)];
+    [menuView mouseDown:mouse(menuView, settingsRow, NSEventTypeLeftMouseDown)];
+    [menuView mouseUp:mouse(menuView, hideRow, NSEventTypeLeftMouseUp)];
+    if (!app->menuPanel.visible || !panel.visible || app->model->view.face != Face::Gadget)
+        throw std::runtime_error("quick menu must ignore stray releases and releases on a different action");
+    click(menuView, settingsRow);
+    if (app->menuPanel.visible || app->model->view.face != Face::Settings)
+        throw std::runtime_error("Settings click did not activate and dismiss the menu");
+    if (container.layer.cornerRadius != 16 || app->layout.glass || NSMaxY(panel.frame) != NSMaxY(moved))
+        throw std::runtime_error("Settings native glass and top-edge anchor");
+    checkSettingsPointer(app);
+    checkOpacitySlider(app, fixture.path);
+    click(surface, actionPoint(app->layout, Action::AlwaysOnTop));
+    if (panel.level != NSNormalWindowLevel || app->model->config.alwaysOnTop || loadConfigFile(fixture.path).alwaysOnTop)
+        throw std::runtime_error("Settings Always on top must persist and lower the panel");
+    click(surface, actionPoint(app->layout, Action::Done));
+    if (app->model->view.face != Face::Gadget || !app->jobs.empty() || effect.alphaValue != 0 ||
+        surface.alphaValue != 1 || panel.hasShadow)
+        throw std::runtime_error("Settings Done hit target and isolated work suppression");
+    auto checkVisible = [&](bool visible) {
+        if (panel.visible != visible || app->model->config.hidden == visible || loadConfigFile(fixture.path).hidden == visible)
+            throw std::runtime_error("widget visibility must match the persisted hidden setting");
+    };
+    clickStatus(button, NSEventTypeLeftMouseUp);
+    checkVisible(false);
+    clickStatus(button, NSEventTypeLeftMouseUp);
+    checkVisible(true);
+    for (bool visible : {true, false}) {
+        clickStatus(button, NSEventTypeRightMouseUp);
+        checkVisible(visible);
+        if (!app->menuPanel.visible || app->menuPanel.parentWindow ||
+            !NSContainsRect(button.window.screen.visibleFrame, app->menuPanel.frame)) {
+            NSString* reason = [NSString stringWithFormat:@"status quick menu (card %d, menu %d): frame %@, work %@",
+                visible, app->menuPanel.visible, NSStringFromRect(app->menuPanel.frame),
+                NSStringFromRect(button.window.screen.visibleFrame)];
+            throw std::runtime_error(reason.UTF8String);
+        }
+        click(app->menuPanel.contentView.subviews.lastObject, actionPoint(app->menuLayout, visible ? Action::Hide : Action::Show));
+        checkVisible(!visible);
+    }
+    clickStatus(button, NSEventTypeRightMouseUp);
+    menuView = app->menuPanel.contentView.subviews.lastObject;
+    [menuView mouseDown:mouse(menuView, settingsRow, NSEventTypeLeftMouseDown)];
+    auto release = mouse(menuView, settingsRow, NSEventTypeLeftMouseUp);
+    escape(menuView);
+    [menuView mouseUp:release];
+    if (app->menuPanel.visible || !panel.visible || app->model->view.face != Face::Gadget)
+        throw std::runtime_error("quick menu Escape must dismiss only the menu and discard the release");
+
+    auto& rows = app->model->config.rows;
+    rows.clear();
+    for (int i = 0; i < 6; ++i) {
+        rows.push_back({{ProviderKind::Codex, {}}, {}});
+        rows.back().quota.email = "fixture" + std::to_string(i) + "@example.test";
+        rows.back().quota.windows = {{"5h", 0, 0}, {"week", 0, 0}};
+    }
+    [app arrange];
+    if (button.toolTip.length <= 127 || ![button.toolTip containsString:@"fixture5"] ||
+        [button.toolTip componentsSeparatedByString:@"\n"].count != rows.size())
+        throw std::runtime_error("status item must keep all six account summaries past the Windows size limit");
+}
+void checkWidgetStartup() {
+    for (bool noTray : {false, true}) {
+        WidgetFixture fixture(noTray, true);
+        auto app = fixture.app;
+        auto& config = app->model->config;
+        config.launchAtStartup = config.hidden = true;
+        config.alwaysOnTop = false;
+        const auto primary = NSScreen.screens.firstObject;
+        const NSPoint stored = NSMakePoint(NSMinX(primary.visibleFrame) + 24, NSMaxY(primary.visibleFrame) - 38);
+        config.left = noTray ? stored.x : -100000;
+        config.top = noTray ? NSMaxY(primary.frame) - stored.y : -100000;
+        fixture.launch();
+        if (noTray) {
+            if (app->statusItem || !app->cardPanel.visible) throw std::runtime_error("no-tray widget must start visible");
+            if (NSMinX(app->cardPanel.frame) != stored.x || NSMaxY(app->cardPanel.frame) != stored.y)
+                throw std::runtime_error("startup must restore saved top-down coordinates");
+        } else {
+            if (!app->statusItem || app->cardPanel.visible) throw std::runtime_error("login startup must honor hidden");
+            clickStatus(app->statusItem.button, NSEventTypeLeftMouseUp);
+        }
+        if (!app->cardPanel.visible || app->cardPanel.level != NSNormalWindowLevel ||
+            !NSContainsRect(app->cardPanel.screen.visibleFrame, app->cardPanel.frame))
+            throw std::runtime_error("startup must restore the panel level and keep the widget on screen");
+    }
+}
+
+void checkResetMenu() {
+    WidgetFixture fixture(true);
+    fixture.launch();
+    auto app = fixture.app;
+    auto& rows = app->model->config.rows;
+    rows = {{{ProviderKind::Codex, L"acct_other"}, {}}, {{ProviderKind::Codex, L"acct_fixture"}, {}}};
+    auto& target = rows.back();
+    target.quota.savedResets = 2;
+    target.quota.email = "second@example.test";
+    auto card = (NSView*)app->card;
+    for (bool compact : {false, true}) {
+        app->model->config.compact = compact;
+        bool above = false;
+        const auto checkPillClearance = [&] {
+            if (!compact) return;
+            const NSRect pill = app->cardPanel.frame, menu = app->menuPanel.frame;
+            const CGFloat gap = above ? NSMinY(menu) - NSMaxY(pill) : NSMinY(pill) - NSMaxY(menu);
+            if (NSHeight(pill) != 40 || gap != 6 || !NSContainsRect(app->cardPanel.screen.visibleFrame, menu))
+                throw std::runtime_error("Compact menus must stay six points clear of the pill on screen");
+        };
+        const auto open = [&] {
+            [app arrange];
+            const NSPoint point = compact ? NSMakePoint(94, 20) : NSMakePoint(25, 71);
+            if (compact)
+                [card mouseDown:mouse(card, point, NSEventTypeLeftMouseDown, 1, NSEventModifierFlagControl)];
+            else
+                [card rightMouseDown:mouse(card, point, NSEventTypeRightMouseDown)];
+            if (!app->menuPanel.visible || app->model->selectedResetRow() != &target)
+                throw std::runtime_error("right-click and Control-click must target the second Codex row");
+            checkPillClearance();
+            return app->menuPanel.contentView.subviews.lastObject;
+        };
+        const auto checkDisabled = [&](std::wstring_view label) {
+            auto menu = open();
+            const auto& layout = app->menuLayout;
+            if (layout.hit(20, 20).index != -1 || std::none_of(layout.items.begin(), layout.items.end(), [&](const Item& i) {
+                    return i.text == label && i.ink == Ink::SecondaryText;
+                })) throw std::runtime_error("disabled reset must show its reason and have no hit target");
+            click(menu, NSMakePoint(20, 20));
+            if (!app->menuPanel.visible || !app->jobs.empty())
+                throw std::runtime_error("clicking a disabled saved reset must leave the menu open");
+            escape(menu);
+        };
+        target.quota.windows.clear();
+        checkDisabled(L"Unavailable (2 saved)");
+        target.quota.windows = {{"5h", 0, 0}, {"Week", 0, 0}};
+        checkDisabled(L"At 100% (2 saved)");
+        target.quota.windows.back().usedPercent = 82;
+        app->model->view.resetting = target.account;
+        checkDisabled(L"Refreshing… (2 saved)");
+        app->model->view.resetting.reset();
+        target.quota.error = "Fixture unavailable";
+        checkDisabled(L"Unavailable (2 saved)");
+        target.quota.error.clear();
+        const auto checkDismissal = [&](auto dismiss, bool confirm = false) {
+            auto menu = open();
+            const auto panel = app->menuPanel;
+            checkMenuRows(app->menuLayout, buildWidgetContextMenu(compact, &target));
+            if (std::none_of(app->menuLayout.items.begin(), app->menuLayout.items.end(), [](const Item& i) {
+                    return i.text == L"Use Reset (2)";
+                })) throw std::runtime_error("18% remaining must offer Use Reset (2)");
+            click(menu, actionPoint(app->menuLayout, Action::UseReset));
+            checkPillClearance();
+            checkMenuRows(app->menuLayout, buildResetConfirmation(target));
+            if (app->menuPanel != panel || !panel.visible || panel.contentView.subviews.lastObject != menu ||
+                app->menuLayout.glass || !app->jobs.empty() ||
+                std::none_of(app->menuLayout.items.begin(), app->menuLayout.items.end(), [](const Item& i) {
+                    return i.text == L"Codex · second@example.test";
+                })) throw std::runtime_error("Use Reset must confirm the selected account inside the same panel");
+            dismiss(menu);
+            const auto& status = app->model->view.status;
+            if (app->menuPanel.visible || !app->jobs.empty() || app->model->view.resetting ||
+                (confirm ? status != L"Saved resets are unavailable in isolated mode." : !status.empty()))
+                throw std::runtime_error("only Confirm may reach the isolated reset guard");
+            app->model->view.status.clear();
+        };
+        checkDismissal([&](NSView* menu) { click(menu, actionPoint(app->menuLayout, Action::CancelReset)); });
+        checkDismissal(escape);
+        if (compact) {
+            [app->cardPanel setFrameOrigin:NSMakePoint(NSMinX(app->cardPanel.frame), NSMinY(app->cardPanel.screen.visibleFrame))];
+            above = true;
+        }
+        checkDismissal([&](NSView*) { [NSApp sendEvent:mouse(card, NSMakePoint(1, 1), NSEventTypeOtherMouseDown)]; });
+        checkDismissal([&](NSView* menu) { click(menu, actionPoint(app->menuLayout, Action::ConfirmReset)); }, true);
+    }
+}
+
+using Pixel = std::array<uint8_t, 4>;
+std::vector<Pixel> renderCard(const Layout& layout, Pixel backdrop) {
+    const int width = std::ceil(2 * layout.width), height = std::ceil(2 * layout.height);
+    std::vector<Pixel> pixels(width * height, backdrop);
+    auto space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    auto context = CGBitmapContextCreate(pixels.data(), width, height, 8, width * sizeof(Pixel), space,
+        static_cast<CGBitmapInfo>(kCGImageAlphaPremultipliedLast) | kCGBitmapByteOrder32Big);
+    CGColorSpaceRelease(space);
+    if (!context) throw std::runtime_error("could not create card opacity test bitmap");
+    CGContextTranslateCTM(context, 0, height);
+    CGContextScaleCTM(context, 2, -2);
+    drawLayout(context, layout);
+    CGContextRelease(context);
+    return pixels;
+}
+void checkCardPixels() {
+    AppConfig config;
+    config.rows = {{{ProviderKind::Codex, {}}, {}}};
+    config.rows.front().quota.windows = {{"Week", 0, 0}};
+    View state;
+    constexpr Pixel backdrop{182, 19, 207, 255};
+    for (bool light : {false, true}) {
+        state.light = light;
+        state.face = Face::Gadget;
+        for (bool compact : {false, true}) {
+            config.compact = compact;
+            for (int percent : {0, 50, 88, 100}) {
+                config.opacity = percent;
+                const auto layout = makeLayout(config, state);
+                const int width = std::ceil(2 * layout.width);
+                const auto clear = renderCard(layout, {});
+                const auto colored = renderCard(layout, backdrop);
+                const int sample = 2 * width + width / 2;
+                const int alpha = clear[sample][3];
+                if (std::abs(alpha - std::lround(percent * 2.55)) > 1)
+                    throw std::runtime_error("card background alpha must follow the percentage");
+                for (int channel = 0; channel < 3; ++channel) {
+                    const auto composite = clear[sample][channel] + backdrop[channel] * (1 - alpha / 255.);
+                    if (std::abs(colored[sample][channel] - composite) > 1.5)
+                        throw std::runtime_error("background must composite over a colored desktop");
+                }
+                if (percent != 0) continue;
+                for (Mark mark : {Mark::Arc, Mark::Text}) {
+                    const auto item = std::ranges::find_if(layout.items, [&](const Item& i) {
+                        return i.mark == mark && (mark == Mark::Arc || i.text == L"100%");
+                    });
+                    if (item == layout.items.end()) throw std::runtime_error("missing percentage or gauge fixture");
+                    auto r = item->rect;
+                    if (mark == Mark::Arc) r.h = item->size; // Top of the ring, outside the provider icon.
+                    int opaque = 0;
+                    for (int y = std::ceil(2 * r.y); y < 2 * (r.y + r.h); ++y) {
+                        for (int x = std::ceil(2 * r.x); x < 2 * (r.x + r.w); ++x) {
+                            const auto i = y * width + x;
+                            if (clear[i][3] == 255 && clear[i] == colored[i]) ++opaque;
+                        }
+                    }
+                    if (opaque < 5) throw std::runtime_error("ring and percentage must retain opaque pixels at zero");
+                }
+            }
+        }
+        config.opacity = 0;
+        state.face = Face::Settings;
+        const auto settings = makeLayout(config, state);
+        const int width = std::ceil(2 * settings.width);
+        const int alpha = renderCard(settings, {})[2 * width + width / 2][3];
+        if (std::abs(alpha - 255 * paletteColor(Ink::Glass, light).a) > 1)
+            throw std::runtime_error("Settings must keep its fixed glass opacity");
+    }
+}
+}
+void macPresentationTests() {
+    testMacRenderer();
+    checkCardPixels();
+    const AppConfig config;
+    const auto settings = makeSettingsLayout(config, {});
+    if (std::any_of(settings.items.begin(), settings.items.end(), [](const Item& i) { return i.text == L"Close"; }))
+        throw std::runtime_error("redundant Close in macOS Settings");
+    for (const auto* label : {L"Settings", L"Theme", L"Opacity", L"Always on top", L"Launch at login", L"Auto-update", appVersionWide.data(), L"Check", L"Quit"})
+        if (std::none_of(settings.items.begin(), settings.items.end(), [&](const Item& i){ return i.text == label; }))
+            throw std::runtime_error("macOS Settings labels");
+    for (bool compact : {false, true}) {
+        const auto menu = buildTrayContextMenu(true, compact);
+        const auto popup = makeMacPopupMenuLayout(menu, false, 0);
+        checkMenuRows(popup, menu);
+        const auto& hover = popup.items.front();
+        if (hover.mark != Mark::Box || hover.radius <= 0 || !hover.rect.contains(40, 20) ||
+            std::any_of(popup.items.begin(), popup.items.end(), [](const Item& i) { return i.text == L"✓"; }))
+            throw std::runtime_error("quick menu hover or trailing checkmark");
+        const auto tip = makeMacTooltipLayout(L"Codex · Pro\nfixture@example.test\n5h · 90%", false, 800, 600);
+        const CGRect owner = CGRectMake(-180, 540, 156, 40), screen = CGRectMake(-800, 0, 800, 600);
+        const CGRect placed{macTooltipOrigin(owner, screen, {tip.width, tip.height}, compact), {tip.width, tip.height}};
+        if (!CGRectContainsRect(screen, placed) || CGRectIntersectsRect(placed, owner))
+            throw std::runtime_error("tooltip screen placement");
+    }
+    constexpr int64_t now = 1796167260;
+    AccountRow antigravity{{ProviderKind::Antigravity, {}}, {}};
+    antigravity.quota.tier = "Ultra Lite";
+    antigravity.quota.email = "demo@example.test";
+    antigravity.quota.fetchedEpoch = now;
+    antigravity.quota.windows = {{"Gemini 5h", 8, now + 7260}, {"Gemini Wk", 2, now + 568800},
+                                 {"Claude 5h", 25, now + 3600}, {"Claude Wk", 39, now + 565200}};
+    const auto quotaTip = makeMacTooltipLayout(formatAccountTooltip(antigravity, now), false, 800, 600);
+    constexpr std::wstring_view quotaLines[]{L"Gemini 5h · 92%", L"Gemini Wk · 98%",
+                                             L"Claude 5h · 75%", L"Claude Wk · 61%"};
+    if (quotaTip.items.size() != 2 + std::size(quotaLines))
+        throw std::runtime_error("Antigravity tooltip must show all four quota windows");
+    for (size_t i = 0; i < std::size(quotaLines); ++i) {
+        const auto& line = quotaTip.items[i + 2];
+        if (!line.text.starts_with(quotaLines[i]) || line.wrap || line.rect.h != 18.0f)
+            throw std::runtime_error("Antigravity quota tooltip must show each window on one line");
+    }
+    checkWidgetControls();
+    checkWidgetStartup();
+    checkResetMenu();
+}
+}
+int main(int argc, char** argv) {
+    @autoreleasepool {
+        if (argc == 3 && std::string_view(argv[1]) == "--render-previews") return qg::renderMacPreviews(argv[2]);
+        if (argc != 1) return 2;
+        [WidgetTestApplication sharedApplication];
+        return qg::test::runAll();
+    }
+}

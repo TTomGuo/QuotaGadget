@@ -1,0 +1,248 @@
+#import "MacApp.h"
+#import "ViewsMac.h"
+#import <CoreServices/CoreServices.h>
+#import <QuartzCore/CALayer.h>
+#include "platform/System.h"
+#include <algorithm>
+#include <cmath>
+
+using namespace qg;
+
+@implementation MacApp {
+    NSVisualEffectView* cardEffect;
+    int64_t nextRefresh;
+}
+- (void)setNeedsThemeUpdate {
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(arrange) object:nil];
+    [self performSelector:@selector(arrange) withObject:nil afterDelay:0];
+}
+- (void)applicationDidFinishLaunching:(NSNotification*)notification {
+    (void)notification;
+    card = [GadgetView new];
+    card->app = self;
+    card->drawing = &layout;
+    NSView* container = [NSView new];
+    container.wantsLayer = YES;
+    container.layer.masksToBounds = YES;
+    cardEffect = [NSVisualEffectView new];
+    cardEffect.material = NSVisualEffectMaterialPopover;
+    cardEffect.blendingMode = NSVisualEffectBlendingModeBehindWindow;
+    cardEffect.state = NSVisualEffectStateActive;
+    [container addSubview:cardEffect];
+    [container addSubview:card];
+    card.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    cardEffect.autoresizingMask = card.autoresizingMask;
+    cardPanel = panel(container, YES);
+    cardPanel.level = model->config.alwaysOnTop ? NSFloatingWindowLevel : NSNormalWindowLevel;
+    cardPanel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary;
+    [self createOverlays];
+    if (!model->options.noTray) {
+        statusItem = [NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];
+        NSStatusBarButton* button = statusItem.button;
+        button.image = [NSImage imageWithSystemSymbolName:@"gauge.medium" accessibilityDescription:@"QuotaGadget"];
+        [button.image setTemplate:YES];
+        button.target = self;
+        button.action = @selector(statusClick:);
+        [button sendActionOn:NSEventMaskLeftMouseUp | NSEventMaskRightMouseUp];
+    }
+    [self arrange];
+    // Login Items launches the app with an Apple event instead of the --startup argument.
+    auto event = NSAppleEventManager.sharedAppleEventManager.currentAppleEvent;
+    const bool startup = model->options.startup || (event.eventID == kAEOpenApplication &&
+        [event paramDescriptorForKeyword:keyAEPropData].enumCodeValue == keyAELaunchedAsLogInItem);
+    if (!(startup && model->config.launchAtStartup && model->config.hidden && statusItem)) {
+        if (model->config.hidden && !startup) {
+            model->config.hidden = false;
+            model->saveConfigChecked();
+        }
+        [cardPanel orderFrontRegardless];
+        [cardPanel makeFirstResponder:card];
+    }
+    if (!fileExists(model->options.config) && !model->options.isolated) [self startJob:DiscoverResult{}];
+    [self refresh:NO];
+    nextRefresh = nowEpochSeconds() + 300;
+    timer = [NSTimer scheduledTimerWithTimeInterval:5 repeats:YES block:^(NSTimer* t) {
+        (void)t;
+        if (nowEpochSeconds() >= self->nextRefresh) {
+            self->nextRefresh = nowEpochSeconds() + 300;
+            [self refresh:NO];
+        }
+        [self arrange];
+    }];
+    [self scheduleAppUpdate];
+}
+- (void)animate {
+    if (animation) return;
+    animation = [NSTimer timerWithTimeInterval:1./30 repeats:YES block:^(NSTimer* t) {
+        bool moving = self->model->view.reorder.advance(steadyMillis());
+        bool spinning = self->model->view.resetting || self->model->view.signingIn || self->model->view.updatingApp ||
+            std::ranges::any_of(self->jobs, [](const auto& job) {
+                return std::holds_alternative<FetchResult>(job->result);
+            });
+        self->model->view.spin = spinning ? std::fmod(self->model->view.spin + 12.f, 360.f) : 0;
+        if (!moving && !spinning) {
+            [t invalidate];
+            self->animation = nil;
+        }
+        [self arrange];
+    }];
+    [NSRunLoop.mainRunLoop addTimer:animation forMode:NSRunLoopCommonModes];
+}
+- (void)arrange {
+    if (!cardPanel || closing) return;
+    auto& state = model->view;
+    const auto& config = model->config;
+    const bool firstLayout = layout.height == 0;
+    auto primary = NSScreen.screens.firstObject;
+    auto screen = firstLayout ? primary : (cardPanel.screen ?: primary);
+    const NSPoint currentTopLeft = NSMakePoint(NSMinX(cardPanel.frame), NSMaxY(cardPanel.frame));
+    NSPoint topLeft = currentTopLeft;
+    if (firstLayout && config.left && config.top) {
+        topLeft = NSMakePoint(*config.left, NSMaxY(primary.frame) - *config.top);
+        for (NSScreen* candidate in NSScreen.screens) {
+            if (NSMouseInRect(topLeft, candidate.frame, NO)) {
+                screen = candidate;
+                break;
+            }
+        }
+    }
+    NSRect work = screen.visibleFrame;
+    state.maxWidth = std::max(95., work.size.width - 32);
+    state.maxHeight = std::max(94., work.size.height - 62);
+    state.now = nowEpochSeconds();
+    auto appearance = [NSApp.effectiveAppearance bestMatchFromAppearancesWithNames:
+        @[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]];
+    state.light = config.lightTheme([appearance isEqualToString:NSAppearanceNameAqua]);
+    NSAppearance* appearanceForTheme = [NSAppearance appearanceNamed:state.light ? NSAppearanceNameAqua : NSAppearanceNameDarkAqua];
+    if (cardPanel.appearance != appearanceForTheme) cardPanel.appearance = appearanceForTheme;
+    layout = cardLayout(config, state);
+    cardEffect.alphaValue = state.face == Face::Settings ? 1.0 : std::min(1.0, config.opacity / 88.0);
+    state.scroll = layout.scroll;
+    if (firstLayout && (!config.left || !config.top))
+        topLeft = NSMakePoint(NSMaxX(work) - layout.width - 20, NSMaxY(work) - 20);
+    const bool movedExternally = firstLayout || !placedTopLeft || !anchorTopLeft ||
+        std::abs(currentTopLeft.x - placedTopLeft->x) > 0.5 ||
+        std::abs(currentTopLeft.y - placedTopLeft->y) > 0.5;
+    if (!card->moved && !movedExternally) topLeft = *anchorTopLeft;
+    NSRect frame = NSMakeRect(topLeft.x, topLeft.y - layout.height, layout.width, layout.height);
+    if (!card->moved) {
+        frame.origin.x = std::clamp(frame.origin.x, NSMinX(work), std::max(NSMinX(work), NSMaxX(work) - layout.width));
+        frame.origin.y = std::clamp(frame.origin.y, NSMinY(work), std::max(NSMinY(work), NSMaxY(work) - layout.height));
+        const NSPoint clampedTopLeft = NSMakePoint(NSMinX(frame), NSMaxY(frame));
+        if (movedExternally) anchorTopLeft = clampedTopLeft;
+        placedTopLeft = clampedTopLeft;
+    }
+    const bool resized = !NSEqualSizes(frame.size, cardPanel.frame.size);
+    if (!NSEqualRects(frame, cardPanel.frame)) [cardPanel setFrame:frame display:YES];
+    const BOOL shadow = state.face == Face::Settings || config.opacity > 0;
+    if (resized || cardPanel.contentView.layer.cornerRadius != layout.cornerRadius || cardPanel.hasShadow != shadow) {
+        cardPanel.contentView.layer.cornerRadius = layout.cornerRadius;
+        cardPanel.hasShadow = shadow;
+        [cardPanel invalidateShadow];
+    }
+    card.needsDisplay = YES;
+    statusItem.button.toolTip = stringValue(formatTraySummary(config.rows, 1024));
+    [self pointerChanged];
+}
+- (void)setCardVisible:(BOOL)visible {
+    const bool hidden = !visible;
+    if (hidden && card->pressed.action == Action::SetOpacity) model->finishOpacity(false);
+    if (statusItem && model->config.hidden != hidden) {
+        model->config.hidden = hidden;
+        model->saveConfigChecked();
+    }
+    if (visible) {
+        [self arrange];
+        [cardPanel orderFrontRegardless];
+        [cardPanel makeFirstResponder:card];
+        return;
+    }
+    model->view.reorder.clear();
+    if (card->moved) [cardPanel setFrameOrigin:card->originAtPress];
+    card->trackingPress = false;
+    card->moved = false;
+    bar->trackingPress = false;
+    card->pressed = {};
+    bar->pressed = {};
+    card.toolTip = nil;
+    model->view.setPointer({});
+    model->view.manualUpdateFeedback = false;
+    [self hideQuickMenu];
+    [self hideHoverPanels];
+    [cardPanel orderOut:nil];
+    if (!statusItem) [NSApp terminate:nil];
+}
+- (void)statusClick:(id)sender {
+    (void)sender;
+    NSEvent* event = NSApp.currentEvent;
+    if (event.type == NSEventTypeRightMouseUp || (event.modifierFlags & NSEventModifierFlagControl)) {
+        [self quickMenu:event inView:statusItem.button];
+    } else [self setCardVisible:!cardPanel.visible];
+}
+- (void)applicationDidResignActive:(NSNotification*)notification {
+    (void)notification;
+    [self hideQuickMenu];
+}
+- (void)activate:(Hit)hit {
+    switch (hit.action) {
+    case Action::UseReset: [self showResetConfirmation]; return;
+    case Action::ConfirmReset: {
+        if (auto task = model->prepareReset([self fetchingRow:model->selectedResetRow()]))
+            [self startJob:std::move(*task)];
+        return;
+    }
+    case Action::Refresh: [self refresh:YES]; break;
+    case Action::ToggleCompact:
+        model->toggleSetting(model->config.compact);
+        [[fallthrough]];
+    case Action::Settings:
+    case Action::Done:
+        model->view.setFace(hit.action == Action::Settings ? Face::Settings : Face::Gadget);
+        model->view.reorder.clear();
+        if (!cardPanel.visible) [self setCardVisible:YES];
+        break;
+    case Action::Remove:
+        model->removeAccountRow(hit.index);
+        break;
+    case Action::AddCodex: [self add:ProviderKind::Codex]; break;
+    case Action::AddClaude: [self add:ProviderKind::Claude]; break;
+    case Action::AddAntigravity: [self add:ProviderKind::Antigravity]; break;
+    case Action::Cancel:
+        for (const auto& j : jobs)
+            if (std::holds_alternative<AddAccountResult>(j->result)) j->cancel.requestStop();
+        model->view.status = L"Cancelling sign-in…";
+        break;
+    case Action::AlwaysOnTop:
+        model->toggleSetting(model->config.alwaysOnTop);
+        cardPanel.level = model->config.alwaysOnTop ? NSFloatingWindowLevel : NSNormalWindowLevel;
+        break;
+    case Action::ToggleStartup:
+        model->toggleStartup(setLaunchAtStartup, L"Check Login Items in System Settings.");
+        break;
+    case Action::ThemeAuto:
+    case Action::ThemeDark:
+    case Action::ThemeLight:
+        model->setTheme(hit.action, true);
+        break;
+    case Action::AutoUpdateApp:
+        if (model->toggleSetting(model->config.autoUpdateApp)) [self scheduleAppUpdate];
+        break;
+    case Action::UpdateApp: [self checkAppUpdate:YES]; break;
+    case Action::Hide: [self setCardVisible:NO]; return;
+    case Action::Show: [self setCardVisible:YES]; return;
+    case Action::Quit: [NSApp terminate:nil]; return;
+    default: return;
+    }
+    [self arrange];
+}
+- (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication*)sender {
+    (void)sender;
+    closing = true;
+    [self hideQuickMenu];
+    [timer invalidate];
+    [appUpdateTimer invalidate];
+    [animation invalidate];
+    for (const auto& job : jobs) job->cancel.requestStop();
+    return jobs.empty() ? NSTerminateNow : NSTerminateLater;
+}
+@end

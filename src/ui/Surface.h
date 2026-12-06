@@ -1,0 +1,46 @@
+#pragma once
+#include "Renderer.h"
+#include <windows.h>
+#include <wrl/client.h>
+#include <dxgi1_2.h>
+#include <dcomp.h>
+#include <d2d1.h>
+
+namespace qg {
+
+using Microsoft::WRL::ComPtr;
+
+// Both presentation paths call the same renderer, in DIPs with premultiplied alpha.
+class Surface {
+    Renderer renderer;
+    ComPtr<ID2D1Factory> factory;
+    ComPtr<IDXGISwapChain1> chain;
+    ComPtr<IDCompositionDevice> composition;
+    ComPtr<IDCompositionTarget> target;
+    ComPtr<IDCompositionVisual> visual;
+    ComPtr<ID2D1RenderTarget> screen;
+    ComPtr<ID2D1DCRenderTarget> software;
+    HDC memory{};
+    HBITMAP bitmap{};
+    HGDIOBJ oldBitmap{};
+    UINT width{}, height{};
+    bool layered = false;
+
+    void releaseBuffers();
+    void releaseDevice();
+    HRESULT connect(HWND hwnd, UINT w, UINT h);
+    HRESULT buffers(HWND hwnd, UINT w, UINT h, float dpi);
+
+public:
+    ~Surface();
+    DWRITE_TEXT_METRICS measureText(const Item& item, float maxWidth) {
+        return renderer.measureText(item, maxWidth);
+    }
+    bool paint(HWND, const Layout&, UINT dpi, bool commit = false);
+};
+
+void applyFramelessChrome(HWND hwnd, bool light);
+HWND createFramelessPopup(HWND owner, const wchar_t* name, WNDPROC proc, DWORD style, RECT bounds,
+                          void* state = nullptr);
+
+} // namespace qg

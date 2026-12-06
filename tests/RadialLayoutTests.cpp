@@ -1,0 +1,639 @@
+#include "ui/Layout.h"
+#ifdef _WIN32
+#include "Preview.h"
+#include <wincodec.h>
+#include <wrl/client.h>
+#elif defined(__APPLE__)
+#include "mac/RendererMac.h"
+#endif
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <numbers>
+#include <stdexcept>
+
+namespace qg::test {
+
+namespace {
+void require(bool condition, const char* message) {
+    if (!condition) throw std::runtime_error(message);
+}
+const Item& textItem(const Layout& layout, std::wstring_view value) {
+    auto it = std::find_if(layout.items.begin(), layout.items.end(),
+                           [&](const Item& e) { return e.mark == Mark::Text && e.text == value; });
+    if (it == layout.items.end()) throw std::runtime_error("missing Radial text");
+    return *it;
+}
+
+Layout arcScene(bool light) {
+    AppConfig config;
+    config.rows = {{{ProviderKind::Codex, {}}, {}}, {{ProviderKind::Antigravity, {}}, {}},
+                   {{ProviderKind::Claude, {}}, {}}, {{ProviderKind::Codex, {}}, {}},
+                   {{ProviderKind::Claude, {}}, {}}, {{ProviderKind::Antigravity, {}}, {}}};
+    config.rows[0].quota.windows = {{"Week", 0, 0}};
+    config.rows[1].quota.windows = {{"Gemini 5h", 58, 0}, {"Gemini Wk", 90, 0}, {"Claude Wk", 16, 0}};
+    config.rows[2].quota.windows = {{"5h", 100, 0}, {"Week", 99.95, 0}};
+    config.rows[3].quota.windows = {{"5h", 0, 0}, {"Week", 0, 0}};
+    config.rows[4].quota.windows = {{"Week", 100, 0}};
+    config.rows[5].quota.windows = {{"Gemini Week", 40, 0}};
+    View view;
+    view.light = light;
+    auto scene = makeLayout(config, view);
+    scene.glass = false;
+    std::erase_if(scene.items, [](const Item& item) { return item.mark != Mark::Arc; });
+    require(scene.items.size() == 9, "render full, empty and partial single rings and three split gauges");
+    require(scene.height * 2 <= 800, "arc pixel fixture fits the 192-DPI bitmap");
+    return scene;
+}
+
+using Rgba = std::array<uint8_t, 4>;
+
+Rgba opaque(uint32_t rgb) {
+    return {static_cast<uint8_t>(rgb >> 16), static_cast<uint8_t>(rgb >> 8), static_cast<uint8_t>(rgb), 255};
+}
+
+template<class Sample>
+void checkArcPixels(const Layout& scene, Sample sample) {
+    const Rgba track = scene.light ? Rgba{2, 3, 5, 31} : Rgba{84, 84, 99, 255}; // Premultiplied.
+    const auto check = [&](const Item& arc, double degrees, Rgba expected, const char* reason) {
+        const double radians = degrees * std::numbers::pi / 180;
+        const auto x = arc.rect.x + arc.rect.w / 2 + arc.radius * std::cos(radians);
+        const auto y = arc.rect.y + arc.rect.h / 2 + arc.radius * std::sin(radians);
+        const auto pixel = sample(static_cast<int>(2 * x), static_cast<int>(2 * y));
+        for (size_t i = 0; i < expected.size(); ++i)
+            require(std::abs(pixel[i] - expected[i]) <= 2, reason);
+    };
+    const auto active = [&](const Item& arc, double start, double sweep, float fraction) {
+        const auto color = opaque(quotaGradient(scene.light, fraction, true));
+        for (double t : {0.0, .5, 1.0})
+            check(arc, start + sweep * fraction * t, color, "arc start, midpoint and tip must all use the pool health color");
+        if (fraction < 1)
+            check(arc, start + sweep * (1 + fraction) / 2, track, "unspent arc length exposes the recessed track");
+    };
+    for (double angle : {-90.0, 0.0, 90.0, 180.0}) {
+        check(scene.items[0], angle, opaque(quotaGradient(scene.light, 1.f, true)),
+              "full quota paints the active ellipse at every cardinal point");
+        check(scene.items[7], angle, track, "zero quota paints the recessed ellipse at every cardinal point");
+    }
+    active(scene.items[8], -90, 360, .60f);
+    check(scene.items[8], -100, track, "the track precedes the 12 o'clock start");
+    check(scene.items[8], 116, opaque(quotaGradient(scene.light, .60f, true)),
+          "the active arc extends past the bottom toward its 126-degree tip");
+    check(scene.items[8], 136, track, "the track follows the 126-degree tip");
+    active(scene.items[1], -140, 100, .42f);
+    active(scene.items[2], 190, -200, .10f);
+    for (double angle : {-140.0, -90.0, -40.0})
+        check(scene.items[3], angle, track, "zero quota leaves only the recessed track, including its start");
+    active(scene.items[4], 190, -200, .0005f);
+    check(scene.items[4], 192, opaque(quotaGradient(scene.light, .0005f, true)),
+          "a sub-degree active arc has a visible rounded cap behind its start");
+    active(scene.items[5], -140, 100, 1.f);
+    active(scene.items[6], 190, -200, 1.f);
+    for (size_t top : {1, 3, 5})
+        for (double angle : {-155.0, -25.0})
+            check(scene.items[top], angle, {}, "both 30-degree breaks between window arcs are transparent");
+}
+
+#ifdef _WIN32
+double luminance(uint32_t rgb) {
+    auto linear = [&](int shift) {
+        const double s = ((rgb >> shift) & 255) / 255.0;
+        return s <= .04045 ? s / 12.92 : std::pow((s + .055) / 1.055, 2.4);
+    };
+    return .2126 * linear(16) + .7152 * linear(8) + .0722 * linear(0);
+}
+double contrast(uint32_t first, uint32_t second) {
+    const auto [dark, light] = std::minmax({luminance(first), luminance(second)});
+    return (light + .05) / (dark + .05);
+}
+
+void renderedInkContrast(bool light) {
+    using Microsoft::WRL::ComPtr;
+    const auto result = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    require(SUCCEEDED(result), "initialize COM for Radial contrast");
+    struct Uninitialize {
+        ~Uninitialize() { CoUninitialize(); }
+    } uninitialize;
+    ComPtr<IWICImagingFactory> wic;
+    ComPtr<IWICBitmap> bitmap;
+    ComPtr<ID2D1Factory> d2d;
+    ComPtr<ID2D1RenderTarget> target;
+    require(
+        SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic))) &&
+            SUCCEEDED(wic->CreateBitmap(572, 800, GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad, &bitmap)) &&
+            SUCCEEDED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, d2d.GetAddressOf())) &&
+            SUCCEEDED(d2d->CreateWicBitmapRenderTarget(
+                bitmap.Get(),
+                D2D1::RenderTargetProperties(
+                    D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+                    D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 192, 192),
+                &target)),
+        "create offscreen 192-DPI contrast target");
+    AppConfig config;
+    View view;
+    view.light = light;
+    auto layout = makeLayout(config, view);
+    require(textItem(layout, L"Add an account in Settings").ink == Ink::SecondaryText,
+            "empty label uses secondary ink");
+    // Draw a flat swatch with the same ink to measure composition without glyph antialiasing.
+    layout.items.clear();
+    Item swatch;
+    swatch.mark = Mark::Box;
+    swatch.rect = {76, 16, 24, 8};
+    swatch.ink = Ink::SecondaryText;
+    layout.items.push_back(swatch);
+    Renderer renderer;
+    auto sample = [&](int x, int y) {
+        const WICRect rect{x, y, 1, 1};
+        std::array<BYTE, 4> bgra{};
+        require(SUCCEEDED(bitmap->CopyPixels(&rect, 4, 4, bgra.data())), "read rendered alpha and ink");
+        return bgra;
+    };
+    const auto arcs = arcScene(light);
+    target->BeginDraw();
+    target->Clear(D2D1::ColorF(0, 0.f));
+    const auto arcsDrawn = renderer.draw(target.Get(), arcs);
+    require(SUCCEEDED(target->EndDraw()) && SUCCEEDED(arcsDrawn), "draw Direct2D gauge arcs to the 192-DPI bitmap");
+    checkArcPixels(arcs, [&](int x, int y) {
+        const auto bgra = sample(x, y);
+        return Rgba{bgra[2], bgra[1], bgra[0], bgra[3]};
+    });
+    config.rows = {
+        {{ProviderKind::Codex, {}}, {}}, {{ProviderKind::Claude, {}}, {}}, {{ProviderKind::Antigravity, {}}, {}}};
+    config.rows.front().quota.windows = {{"Week", 0, 0}};
+    config.rows.front().quota.savedResets = 1;
+    constexpr std::array surfaces{std::pair{Face::Gadget, false}, std::pair{Face::Gadget, true},
+                                  std::pair{Face::Settings, false}};
+    for (const auto& [face, compact] : surfaces) {
+        config.compact = compact;
+        view.face = face;
+        view.maxHeight = 400;
+        for (int opacity : {0, 25, 50, 88, 100}) {
+            config.opacity = opacity;
+            const auto surface = makeLayout(config, view);
+            const int right = static_cast<int>(surface.width * 2) - 1,
+                      bottom = static_cast<int>(surface.height * 2) - 1;
+            const auto render = [&](D2D1_COLOR_F backdrop) {
+                target->BeginDraw();
+                target->Clear(backdrop);
+                const auto drawn = renderer.draw(target.Get(), surface);
+                require(SUCCEEDED(target->EndDraw()) && SUCCEEDED(drawn), "draw gadget or Settings");
+            };
+            render(D2D1::ColorF(0, 0.f));
+            require(sample(0, 0)[3] == 0 && sample(right, 0)[3] == 0 && sample(0, bottom)[3] == 0 &&
+                        sample(right, bottom)[3] == 0,
+                    "all four surface corners are transparent");
+            const auto glass = sample(3, bottom / 2);
+            const int expectedAlpha = face == Face::Settings
+                                          ? (light ? 224 : 219)
+                                          : std::max(1, static_cast<int>(std::lround(255 * opacity / 100.0)));
+            require(std::abs(glass[3] - expectedAlpha) <= 1 && glass[3] > 0 &&
+                        sample(0, bottom / 2) == glass && sample(right, bottom / 2) == glass &&
+                        sample(right / 2, 0) == glass && sample(right / 2, bottom) == glass,
+                    "gadget follows the slider and Settings retains its glass at all four edges");
+            if (face == Face::Settings) continue;
+            if (opacity == 0 || opacity == 100)
+                require(glass[3] == expectedAlpha, "hit-testable transparent glass and fully opaque endpoints");
+            require(surface.cards.empty() && std::ranges::none_of(surface.regions, [](const Region& region) {
+                        return region.hit.action == Action::ReorderAccount;
+                    }), "both gadget modes leave account reordering to Settings");
+            for (const auto& item : surface.items) {
+                if (item.mark == Mark::Box && item.ink == Ink::Glass)
+                    require(item.opacity == static_cast<float>(opacity) / 100, "badge halo fades with the glass");
+                if (item.ink == Ink::Divider)
+                    require(item.opacity == std::min(1.f, static_cast<float>(opacity) / 50),
+                            "row dividers fade below 50 percent");
+            }
+
+            const auto arc = std::ranges::find(surface.items, Mark::Arc, &Item::mark);
+            require(arc != surface.items.end(), "gadget contains a quota ring");
+            const int arcX = static_cast<int>(2 * arc->rect.x + arc->rect.w);
+            const int arcY = static_cast<int>(2 * arc->rect.y + arc->rect.h - 2 * arc->radius);
+            auto stroke = opaque(quotaGradient(light, 1, true));
+            std::swap(stroke[0], stroke[2]); // WIC reads BGRA.
+            require(sample(arcX, arcY) == stroke, "ring retains its full color and alpha");
+
+            const auto label = textItem(surface, L"100%").rect;
+            const WICRect crop{static_cast<int>(2 * label.x), static_cast<int>(2 * label.y),
+                               static_cast<int>(2 * label.w), static_cast<int>(2 * label.h)};
+            std::vector<Rgba> glyphs(crop.Width * crop.Height);
+            require(SUCCEEDED(bitmap->CopyPixels(&crop, crop.Width * 4, static_cast<UINT>(glyphs.size() * 4),
+                                                 reinterpret_cast<BYTE*>(glyphs.data()))), "read percentage glyphs");
+            auto ink = opaque(quotaGradient(light, 1));
+            std::swap(ink[0], ink[2]);
+            require(std::ranges::find(glyphs, ink) != glyphs.end(), "percentage retains fully opaque ink");
+
+            render(D2D1::ColorF(0x4080c0));
+            const auto composed = sample(3, bottom / 2);
+            constexpr std::array<int, 3> backdrop{0xc0, 0x80, 0x40};
+            for (size_t i = 0; i < backdrop.size(); ++i)
+                require(std::abs(composed[i] - glass[i] - backdrop[i] * (1 - glass[3] / 255.0)) <= 2,
+                        "desktop color shows through the card according to its opacity");
+        }
+    }
+    target->BeginDraw();
+    target->Clear(D2D1::ColorF(light ? 0xeef2f8 : 0x1c1f27));
+    const auto draw = renderer.draw(target.Get(), layout);
+    require(SUCCEEDED(target->EndDraw()) && SUCCEEDED(draw), "draw Radial secondary ink over glass");
+    auto pixel = [&](int x) {
+        const auto bgra = sample(x, 40);
+        require(bgra[3] == 255, "opaque preview pixel");
+        return (uint32_t(bgra[2]) << 16) | (uint32_t(bgra[1]) << 8) | bgra[0];
+    };
+    const auto glass = pixel(116);
+    require(contrast(glass, pixel(176)) >= 4.5, "composited secondary ink meets 4.5:1 on preview glass");
+    for (int p = 0; p <= 100; ++p)
+        require(contrast(glass, quotaGradient(light, static_cast<float>(p) / 100)) >= 4.5,
+                "percentage ink meets 4.5:1 on composited preview glass");
+
+    view.face = Face::Gadget;
+    config.rows.front().quota.windows = {{"5h", 14, 3600}, {"Week", 34, 86400}};
+    constexpr int width = 195, height = 200, stride = width * 4;
+    target->SetDpi(120, 120);
+    const auto pixels = [&] {
+        const auto current = makeLayout(config, view);
+        target->BeginDraw();
+        target->Clear(D2D1::ColorF(0, 0.f));
+        const auto drawn = renderer.draw(target.Get(), current);
+        require(SUCCEEDED(target->EndDraw()) && SUCCEEDED(drawn), "draw radial card at fractional DPI");
+        const WICRect crop{0, 0, width, height};
+        std::vector<BYTE> data(stride * height);
+        require(SUCCEEDED(bitmap->CopyPixels(&crop, stride, static_cast<UINT>(data.size()), data.data())),
+                "read exact radial card pixels");
+        return data;
+    };
+    const auto idlePixels = pixels();
+    view.hovered = true;
+    require(idlePixels == pixels(), "hover leaves every rendered card pixel unchanged at 125% scaling");
+}
+#elif defined(__APPLE__)
+void renderedMacArcs(bool light) {
+    const auto scene = arcScene(light);
+    const auto width = static_cast<size_t>(scene.width * 2), height = static_cast<size_t>(scene.height * 2);
+    std::vector<Rgba> pixels(width * height);
+    auto space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    auto context = CGBitmapContextCreate(pixels.data(), width, height, 8, width * 4, space,
+        static_cast<CGBitmapInfo>(kCGImageAlphaPremultipliedLast) | kCGBitmapByteOrder32Big);
+    CGColorSpaceRelease(space);
+    require(context != nullptr, "create CoreGraphics gauge bitmap");
+    CGContextTranslateCTM(context, 0, height);
+    CGContextScaleCTM(context, 2, -2);
+    drawLayout(context, scene);
+    CGContextRelease(context);
+    checkArcPixels(scene, [&](int x, int y) { return pixels.at(y * width + x); });
+}
+#endif
+template<class Measure>
+void requireLayoutTextFit(Measure measure) {
+    AppConfig cfg;
+    View view;
+    view.now = 1000;
+    std::string overflow;
+    const auto checkedLayout = [&] {
+        auto layout = makeLayout(cfg, view);
+        for (const auto& item : layout.items) {
+            if (item.mark != Mark::Text || item.text.empty()) continue;
+            const float width = measure(item);
+            if (!(width > 0 && width <= item.rect.w)) {
+                overflow += wideToUtf8(item.text) + " measured " + std::to_string(width) +
+                            " DIP in a " + std::to_string(item.rect.w) + " DIP box\n";
+            }
+        }
+        return layout;
+    };
+    for (bool compact : {false, true}) {
+        cfg.compact = compact;
+        checkedLayout();
+    }
+    cfg.rows = {{{ProviderKind::Codex, {}}, {}}, {{ProviderKind::Antigravity, {}}, {}},
+                {{ProviderKind::Codex, {}}, {}}, {{ProviderKind::Claude, {}}, {}}};
+    auto& codex = cfg.rows[0].quota;
+    const auto reset = view.now + 6 * 86400 + 23 * 3600;
+    codex.windows = {{"5h", 0, reset}, {"Week", 0, reset}};
+    codex.savedResets = 12;
+    codex.email = cfg.rows[1].quota.email = "first.middle.last@gmail.com";
+    auto& ag = cfg.rows[1].quota;
+    ag.windows = {{"Gemini 5h", 0, reset}, {"Gemini Week", 0, reset}, {"Claude 5h", 100, reset},
+                  {"Claude Week", 0, reset}};
+    cfg.rows[2].quota.email = "alex@example.com";
+    cfg.rows[3].quota.email = "alex@work.dev";
+    cfg.rows[3].quota.error = "Unavailable";
+    cfg.compact = false;
+    auto normal = checkedLayout();
+    const auto& normalValue = textItem(normal, L"100%");
+    require(normalValue.rect.x == 70 && normalValue.rect.w == 35 &&
+                normalValue.rect.x + normalValue.rect.w < textItem(normal, L"6d23h").rect.x &&
+                textItem(normal, L"9+").mono, "normal percentage, countdown and badge fit their columns");
+
+    cfg.compact = true;
+    view.hoveredRow = 0;
+    const auto compact = checkedLayout();
+    const auto& value = textItem(compact, L"100%");
+    const auto pill = std::find_if(compact.items.begin(), compact.items.end(),
+                                   [](const Item& i) { return i.mark == Mark::Box && i.ink == Ink::Tonal; });
+    const auto nextRing = std::find_if(compact.items.begin(), compact.items.end(), [&](const Item& i) {
+        return i.mark == Mark::Arc && i.rect.x > value.rect.x;
+    });
+    const auto& r = value.rect;
+    const float compactWidth = measure(value);
+    if (r.w - compactWidth < 4)
+        overflow += "Compact 100% measured " + std::to_string(compactWidth) +
+                    " DIP and needs four additional DIPs inside the value box\n";
+    require(textItem(compact, L"9+").mono && pill != compact.items.end() && nextRing != compact.items.end() &&
+                r.x > pill->rect.x && r.x + r.w < pill->rect.x + pill->rect.w &&
+                r.y > pill->rect.y && r.y + r.h < pill->rect.y + pill->rect.h && nextRing->rect.x - (r.x + r.w) >= 6,
+            "compact 100% fits its hover pill and clears the next ring");
+
+    cfg.compact = false;
+    ag.windows = {{"Gemini", 0, reset}};
+    textItem(checkedLayout(), L"Gemini");
+    ag.windows = {{"Claude", 0, reset}};
+    textItem(checkedLayout(), L"Gemini unavailable");
+    view.face = Face::Settings;
+    view.signingIn = true;
+    auto settings = checkedLayout();
+    textItem(settings, L"Signing in to Codex…");
+    textItem(settings, L"alex@example.com");
+    textItem(settings, L"alex@work.dev");
+    require(std::count_if(settings.items.begin(), settings.items.end(),
+                          [](const Item& item) { return item.text == L"first.middle.last"; }) == 2,
+            "both providers display the shared local part");
+    view.signingIn = false;
+    const float checkSize = textItem(checkedLayout(), L"Check").size;
+    view.appUpdateStatus = L"Move to Applications to update";
+    require(textItem(checkedLayout(), L"Check").size == checkSize, "background guidance keeps the idle Check label size");
+    view.updatingApp = true;
+    textItem(checkedLayout(), L"Check");
+    view.manualUpdateFeedback = true;
+    textItem(checkedLayout(), L"Checking…");
+    view.updatingApp = false;
+    for (const auto& [status, label] : {std::pair{L"Up to date", L"✓ Up to date"},
+                                       std::pair{L"Updated · Restarting…", L"Updated · Restarting…"},
+                                       std::pair{L"Updated · Reopen app", L"✓ Updated"},
+                                       std::pair{L"Run installer to update", L"Run installer to update"},
+                                       std::pair{L"Move to Applications to update", L"Move to Applications to update"},
+                                       std::pair{L"App check failed", L"Retry"}}) {
+        view.appUpdateStatus = status;
+        textItem(checkedLayout(), label);
+    }
+    if (!overflow.empty()) throw std::runtime_error(overflow);
+}
+} // namespace
+
+void radialLayoutTests() {
+#ifdef _WIN32
+    Renderer renderer;
+    requireLayoutTextFit([&](const Item& item) { return renderer.measureText(item).width; });
+#elif defined(__APPLE__)
+    requireLayoutTextFit(macTextWidth);
+#endif
+    const int64_t now = 1000;
+    AppConfig cfg;
+    cfg.rows = {{{ProviderKind::Claude, {}}, {}},
+                {{ProviderKind::Codex, {}}, {}},
+                {{ProviderKind::Antigravity, {}}, {}},
+                {{ProviderKind::Codex, {}}, {}}};
+    cfg.rows[0].quota.tier = "Max";
+    cfg.rows[0].quota.windows = {{"Week", 62, now + 6 * 86400 + 23 * 3600}, {"5h", 14, now + 4 * 3600 + 48 * 60}};
+    cfg.rows[1].quota.error = "Sign in to see quota";
+    cfg.rows[2].quota.windows = {{"Claude/GPT Week", 12, now + 86400},
+                                 {"Gemini Week", 0, now + 42 * 60},
+                                 {"Claude/GPT 5h", 99, now + 42},
+                                 {"Gemini 5h", 26, now + 90 * 60}};
+    cfg.rows[3].quota.email = "second@example.test";
+    cfg.rows[3].quota.windows = {{"5h", 100, now + 30}};
+    View view;
+    view.now = now;
+    const auto layout = makeLayout(cfg, view);
+    require(layout.width == 156 && layout.cornerRadius == 16 && layout.cards.empty(),
+            "the normal stack has a narrow frameless surface");
+    std::vector<Item> arcs, icons, dividers;
+    for (const auto& e : layout.items) {
+        if (e.mark == Mark::Arc) arcs.push_back(e);
+        if (e.mark == Mark::Claude || e.mark == Mark::Codex || e.mark == Mark::Antigravity) icons.push_back(e);
+        if (e.ink == Ink::Divider) dividers.push_back(e);
+        require(e.mark != Mark::Gear && e.mark != Mark::Refresh && e.mark != Mark::Collapse,
+                "radial at rest is chrome-free");
+    }
+    require(icons.size() == 4 && icons[0].mark == Mark::Claude && icons[1].mark == Mark::Codex &&
+                icons[2].mark == Mark::Antigravity && icons[3].mark == Mark::Codex,
+            "every configured provider appears in order");
+    require(arcs.size() == 5 && arcs[4].angle == -90 && arcs[4].sweep == 360,
+            "the single window fills a circle starting at 12 o'clock");
+    for (size_t top : {0, 2})
+        require(arcs[top].angle == -140 && arcs[top].sweep == 100 &&
+                    arcs[top + 1].angle == 190 && arcs[top + 1].sweep == -200,
+                "dual windows have centered 100-degree top and 200-degree bottom arcs");
+    constexpr std::array<size_t, 5> iconIndices{0, 0, 2, 2, 3};
+    for (size_t i = 0; i < arcs.size(); ++i) {
+        const auto& arc = arcs[i];
+        const auto& icon = icons[iconIndices[i]];
+        require(arc.radius == 17 && arc.size == 4 && arc.rect.w == 38 && arc.rect.h == 38 && icon.rect.w == 16 &&
+                    icon.rect.h == 16 && icon.rect.x == arc.rect.x + 11 && icon.rect.y == arc.rect.y + 11,
+                "centered provider artwork and gauge geometry");
+    }
+    require(std::abs(arcs[0].fraction - .86f) < .0001f && std::abs(arcs[1].fraction - .38f) < .0001f &&
+                std::abs(arcs[2].fraction - .74f) < .0001f && arcs[3].fraction == 1 && arcs[4].fraction == 0,
+            "both dual gauges show 5h remaining on top and weekly remaining below");
+    require(dividers.size() == 3 &&
+                std::all_of(dividers.begin(), dividers.end(),
+                            [](const Item& i) { return i.mark == Mark::Box && i.rect.h == 1; }),
+            "one hairline between adjacent accounts");
+    require(arcs.front().rect.y == 12 && layout.height - arcs.back().rect.y - 38 == 12,
+            "normal view has symmetric idle padding");
+    const auto labelX = [&](float y, std::wstring_view label) {
+        for (const auto& item : layout.items)
+            if (item.text == label && item.rect.y == y) return item.rect.x;
+        return -1.0f;
+    };
+    const auto first5h = labelX(textItem(layout, L"86%").rect.y, L"5h");
+    require(first5h >= 0 && first5h == labelX(textItem(layout, L"74%").rect.y, L"5h") &&
+                first5h == labelX(textItem(layout, L"100%").rect.y, L"Wk") &&
+                first5h == labelX(textItem(layout, L"1%").rect.y, L"5h") &&
+                first5h == labelX(textItem(layout, L"88%").rect.y, L"Wk"),
+            "primary and Claude columns share a grid");
+    const auto& longReset = textItem(layout, L"6d23h");
+    const auto& week = textItem(layout, L"38%");
+    const auto& lastPercent = textItem(layout, L"0%");
+    require(longReset.mono && longReset.align == Align::Right && longReset.rect.w >= 35 && week.bold &&
+                week.mono && week.rect.y == longReset.rect.y && week.rect.x + week.rect.w < longReset.rect.x &&
+                std::any_of(
+                    layout.items.begin(), layout.items.end(),
+                    [&](const Item& item) {
+                        return item.text == L"<1m" && item.rect.y == lastPercent.rect.y &&
+                               item.rect.x == longReset.rect.x;
+                    }),
+            "right-aligned metrics include full countdowns");
+    require(textItem(layout, L"Quota unavailable").ink == Ink::SecondaryText &&
+                textItem(layout, L"Claude").rect.y == textItem(layout, L"1%").rect.y &&
+                textItem(layout, L"1%").rect.x == textItem(layout, L"100%").rect.x &&
+                textItem(layout, L"88%").rect.y > textItem(layout, L"1%").rect.y,
+            "provider error and both secondary pool windows");
+    require(std::none_of(layout.items.begin(), layout.items.end(),
+                         [](const Item& item) { return item.text == L"Max" || item.text == L"second"; }),
+            "tier and account labels stay in tooltips");
+    auto lastTip = layout.hit(27, icons.back().rect.y + 8);
+    require(lastTip.action == Action::Detail && lastTip.index == 3, "hit targets the last normal account");
+    for (size_t i = 0; i < dividers.size(); ++i) {
+        const float split = dividers[i].rect.y + .5f;
+        const auto before = layout.hit(27, split - .25f), at = layout.hit(27, split);
+        require(before.action == Action::Detail && before.index == static_cast<int>(i) &&
+                    at.action == Action::Detail && at.index == static_cast<int>(i + 1),
+                "divider midpoint joins adjacent account detail regions without gaps");
+    }
+    const auto lastText = formatAccountTooltip(cfg.rows[lastTip.index], view.now);
+    require(lastText.find(L"\nsecond@example.test\n") != lastText.npos && lastText.find(L" (") != lastText.npos,
+            "account identity and absolute reset timestamp");
+    const auto agTip = formatAccountTooltip(cfg.rows[2], view.now);
+    require(agTip.find(L"\nGemini 5h · 74%") != agTip.npos && agTip.find(L"\nGemini Wk · 100%") != agTip.npos &&
+                agTip.find(L"\nClaude 5h · 1%") != agTip.npos && agTip.find(L"\nClaude Wk · 88%") != agTip.npos,
+            "the Antigravity tooltip includes both windows for each pool");
+    view.hovered = true;
+    const auto hovered = makeLayout(cfg, view);
+    require(hovered.width == layout.width && hovered.height == layout.height &&
+                hovered.items.size() == layout.items.size() && hovered.regions.size() == layout.regions.size(),
+            "hover leaves the normal card dimensions and content unchanged");
+    for (size_t i = 0; i < layout.regions.size(); ++i) {
+        const auto& a = layout.regions[i];
+        const auto& b = hovered.regions[i];
+        require(a.hit.action == b.hit.action && a.hit.index == b.hit.index && a.clipped == b.clipped &&
+                    a.rect.x == b.rect.x && a.rect.y == b.rect.y && a.rect.w == b.rect.w && a.rect.h == b.rect.h,
+                "every account hit region is identical during hover");
+    }
+    require(hovered.hit(96, 8).action == Action::Surface &&
+                hovered.togglesOnDoubleClick(27, icons.back().rect.y + 8, view.face) &&
+                layout.togglesOnDoubleClick(135, 15, view.face) &&
+                !layout.togglesOnDoubleClick(156, 15, view.face),
+            "double-click anywhere on the normal body toggles compact mode");
+    view.maxHeight = 100;
+    view.scroll = 9999;
+    const auto scrolled = makeLayout(cfg, view);
+    view.hovered = false;
+    const auto idleScrolled = makeLayout(cfg, view);
+    require(scrolled.height == 100 && scrolled.height == idleScrolled.height &&
+                scrolled.scroll == idleScrolled.scroll && scrolled.scroll == scrolled.maxScroll &&
+                scrolled.hit(27, 77).index == 3 && idleScrolled.hit(27, 77).index == 3,
+            "long account lists keep the same viewport and hits during hover");
+
+    cfg.compact = true;
+    view.scroll = 0;
+    view.hovered = false;
+    const auto compact = makeLayout(cfg, view);
+    require(compact.height == 40 && compact.cornerRadius == 20 && compact.maxScroll == 0 && compact.cards.empty(),
+            "compact is a single frameless capsule with no reorder slots");
+    std::vector<Item> microArcs, microIcons;
+    for (const auto& item : compact.items) {
+        if (item.mark == Mark::Arc) microArcs.push_back(item);
+        if (item.mark == Mark::Claude || item.mark == Mark::Codex || item.mark == Mark::Antigravity)
+            microIcons.push_back(item);
+    }
+    require(microArcs.size() == arcs.size() && microIcons.size() == icons.size(),
+            "both modes show the same providers and windows");
+    for (size_t i = 0; i < microArcs.size(); ++i) {
+        const auto& arc = microArcs[i];
+        const auto& icon = microIcons[iconIndices[i]];
+        require(arc.rect.w == 26 && arc.rect.h == 26 && arc.size == 2.8f && arc.radius == 11.6f &&
+                    arc.angle == arcs[i].angle && arc.sweep == arcs[i].sweep &&
+                    arc.fraction == arcs[i].fraction && icon.rect.w == 13 && icon.rect.h == 13 &&
+                    icon.rect.x == arc.rect.x + 6.5f && icon.rect.y == arc.rect.y + 6.5f,
+                "micro-rings retain their arcs, fractions and centered provider art");
+    }
+    for (size_t i = 0; i < microIcons.size(); ++i) {
+        const auto& icon = microIcons[i];
+        const auto itemTip = compact.hit(icon.rect.x + 6, 21);
+        require(icon.rect.y == microIcons.front().rect.y && (i == 0 || icon.rect.x > microIcons[i - 1].rect.x) &&
+                    itemTip.index == static_cast<int>(i) &&
+                    itemTip.index == layout.hit(27, icons[i].rect.y + 8).index,
+                "compact items flow horizontally and reuse complete account tooltips");
+    }
+    const auto& compactWeek = textItem(compact, L"38%");
+    const auto& gemini = textItem(compact, L"100%");
+    require(gemini.rect.x == microArcs[2].rect.x + 29 && gemini.rect.y == 5 && gemini.rect.w == 36 &&
+                gemini.rect.h == 30 && gemini.size == 12 && gemini.bold && gemini.mono && gemini.align == Align::Left &&
+                gemini.rgb == quotaGradient(view.light, 1) &&
+                std::count_if(compact.items.begin(), compact.items.end(), [&](const Item& item) {
+                    return item.mark == Mark::Text && item.rect.x == gemini.rect.x;
+                }) == 1,
+            "Compact Antigravity shows one centered 12-point bold mono Gemini weekly percentage");
+    require(compactWeek.rect.x == microArcs.front().rect.x + 29 && compactWeek.bold && compactWeek.mono &&
+                compactWeek.rgb == week.rgb && textItem(compact, L"0%").rgb == lastPercent.rgb &&
+                textItem(compact, L"—").ink == Ink::SecondaryText &&
+                std::none_of(compact.items.begin(), compact.items.end(),
+                             [](const Item& item) {
+                                 return item.text == L"86%" || item.text == L"74%" || item.text == L"1%" ||
+                                        item.text == L"88%" || item.mark == Mark::Refresh || item.mark == Mark::Gear;
+                             }),
+            "compact selects weekly when available, falls back to a single window, and shows unavailable data as "
+            "a dash");
+    require(compact.hit(compact.width - 14, 21).action == Action::ToggleCompact &&
+                compact.hit(compact.width - 14, 21).tip == L"Expand" &&
+                !compact.togglesOnDoubleClick(compact.width - 14, 21, view.face) &&
+                compact.togglesOnDoubleClick(25, 21, view.face),
+            "Expand and the compact body can return to normal");
+    view.maxWidth = 130;
+    view.scroll = 9999;
+    const auto hscroll = makeLayout(cfg, view);
+    require(hscroll.width == 130 && hscroll.scroll == hscroll.maxScroll && hscroll.hit(50, 21).index == 3 &&
+                hscroll.hit(116, 21).action == Action::ToggleCompact,
+            "overflow scroll keeps Expand within reach");
+
+    cfg.compact = false;
+    cfg.rows = {cfg.rows[2]};
+    cfg.rows[0].quota.windows = {{"Claude/GPT", 44, now + 60}};
+    view.scroll = 0;
+    const auto secondaryOnly = makeLayout(cfg, view);
+    require(textItem(secondaryOnly, L"Gemini unavailable").rect.h == 38 &&
+                textItem(secondaryOnly, L"56%").rect.y == textItem(secondaryOnly, L"Claude").rect.y,
+            "a secondary-only Antigravity account reports both pool states");
+    const auto checkSingleGemini = [&](std::initializer_list<QuotaWindow> windows, float fraction,
+                                       std::wstring_view label) {
+        cfg.rows.front().quota.windows = windows;
+        for (bool compactMode : {false, true}) {
+            cfg.compact = compactMode;
+            const auto surface = makeLayout(cfg, view);
+            std::vector<Item> gauges;
+            for (const auto& item : surface.items)
+                if (item.mark == Mark::Arc) gauges.push_back(item);
+            require(gauges.size() == 1 && gauges[0].angle == -90 && gauges[0].sweep == 360 &&
+                        std::abs(gauges[0].fraction - fraction) < .0001f,
+                    "a single Gemini window fills a circle from 12 o'clock in both modes");
+            if (compactMode)
+                require(textItem(surface, label).rect.h == 30, "a single Gemini window keeps the centered value");
+        }
+    };
+    checkSingleGemini({{"Gemini Weekly", 7, 0}, {"Claude Wk", 97, 0}}, .93f, L"93%");
+    checkSingleGemini({{"Claude 5h", 50, 0}, {"Gemini", 60, 0}}, .4f, L"40%");
+    checkSingleGemini({{"Claude/GPT", 31, 0}, {"Gemini 5h", 19, 0}, {"Gemini", 56, 0}}, .81f, L"81%");
+    cfg.rows.front().quota.windows = {{"Claude/GPT 5h", 84, 0}, {"Claude Wk", 6, 0}};
+    for (bool compactMode : {false, true}) {
+        cfg.compact = compactMode;
+        const auto surface = makeLayout(cfg, view);
+        require(std::none_of(surface.items.begin(), surface.items.end(),
+                             [](const Item& item) { return item.mark == Mark::Arc; }),
+                "Claude-only Antigravity has no quota arc in either mode");
+        if (compactMode) textItem(surface, L"—");
+    }
+    constexpr std::array positions{0.f, .2f, .42f, .68f, 1.f};
+    constexpr std::array<uint32_t, 5> dark{0xf38ba8, 0xfab387, 0xf9e2af, 0xaee4a2, 0x94e3ae};
+    constexpr std::array<uint32_t, 5> light{0xc81e40, 0xbd3c18, 0xb45309, 0x27753b, 0x047857};
+    for (bool theme : {false, true}) {
+        const auto& colors = theme ? light : dark;
+        for (size_t i = 0; i < colors.size(); ++i) {
+            require(quotaGradient(theme, positions[i]) == colors[i], "specified gradient stop color");
+            if (i == 0) continue;
+            const auto midpoint = quotaGradient(theme, (positions[i] + positions[i - 1]) / 2);
+            for (int shift : {16, 8, 0}) {
+                const int channel = (midpoint >> shift) & 255;
+                const int sum = ((colors[i - 1] >> shift) & 255) + ((colors[i] >> shift) & 255);
+                require(std::abs(2 * channel - sum) <= 1, "continuous interpolation between gradient stops");
+            }
+        }
+#ifdef _WIN32
+        renderedInkContrast(theme);
+#elif defined(__APPLE__)
+        renderedMacArcs(theme);
+#endif
+    }
+}
+
+} // namespace qg::test

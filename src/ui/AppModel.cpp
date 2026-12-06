@@ -1,0 +1,241 @@
+#include "AppModel.h"
+#include "core/Scheduler.h"
+#include "providers/ProviderCommon.h"
+#include <utility>
+
+namespace qg {
+
+AppModel::AppModel(AppOptions opt)
+    : options(std::move(opt)), home(parentPath(options.config)), cache(joinPath(home, L"cache.json")),
+      config(loadConfigFile(options.config)),
+      appDue(appUpdate::initialDue(nowEpochSeconds(), config.lastAppUpdateUtc, config.appUpdateRetryUtc)) {
+    loadCacheFile(cache, config);
+    view.appUpdateAvailable = !options.isolated;
+}
+
+bool AppModel::saveConfigChecked() {
+    // An unrelated settings write during a drag must persist the committed opacity.
+    const int liveOpacity = config.opacity;
+    config.opacity = opacityAtPress.value_or(liveOpacity);
+    bool saved = false;
+    try {
+        saveConfigFile(options.config, config);
+        saved = true;
+    } catch (...) {
+        view.status = L"Could not save settings. Check folder permissions.";
+    }
+    config.opacity = liveOpacity;
+    return saved;
+}
+
+void AppModel::beginOpacity(float dipX) {
+    if (!opacityAtPress) opacityAtPress = config.opacity;
+    dragOpacity(dipX);
+}
+bool AppModel::dragOpacity(float dipX) {
+    const int next = opacityFromSliderDip(dipX);
+    if (!opacityAtPress || next == config.opacity) return false;
+    config.opacity = next;
+    return true;
+}
+void AppModel::finishOpacity(bool commit) {
+    if (!opacityAtPress) return;
+    const int original = *opacityAtPress;
+    opacityAtPress.reset();
+    if (!commit || !saveConfigChecked()) config.opacity = original;
+}
+void AppModel::saveCacheChecked() {
+    try {
+        saveCacheFile(cache, config);
+    } catch (...) {
+        view.status = L"Could not save the latest quotas.";
+    }
+}
+
+bool AppModel::insertAccountRow(const AccountSpec& account, bool* cancelReorder) {
+    if (config.findAccount(account) != config.rows.end()) return false;
+    if (cancelReorder) *cancelReorder = true;
+    view.reorder.clear();
+    config.rows.push_back({account, {}});
+    if (saveConfigChecked()) return true;
+    config.rows.pop_back();
+    return false;
+}
+void AppModel::removeAccountRow(int index) {
+    if (index < 0 || static_cast<size_t>(index) >= config.rows.size()) return;
+    view.reorder.clear();
+    auto& rows = config.rows;
+    auto removed = std::move(rows[index]);
+    auto next = rows.erase(rows.begin() + index);
+    if (saveConfigChecked()) saveCacheChecked();
+    else rows.insert(next, std::move(removed));
+}
+void AppModel::commitAccountReorder(uint64_t now) {
+    auto& drag = view.reorder;
+    if (!drag.dragging()) return;
+    int from = drag.lifted(), to = drag.target();
+    bool saved = true;
+    if (from != to) {
+        ReorderState::moveToSlot(config.rows, from, to);
+        saved = saveConfigChecked();
+        if (!saved) ReorderState::moveToSlot(config.rows, to, from);
+    }
+    drag.finish(saved, now);
+}
+
+std::optional<AddAccountResult> AppModel::prepareAddAccount(ProviderKind provider) {
+    if (view.signingIn) return {};
+    AccountSpec local{provider, defaultProfileDir(provider)};
+    if (provider != ProviderKind::Codex && config.hasProvider(provider)) return {};
+    if (options.isolated) {
+        view.status = L"Sign-in is unavailable in isolated mode.";
+        return {};
+    }
+    bool tryDefault = config.findAccount(local) == config.rows.end();
+    AddAccountResult task{std::move(local), home, tryDefault, {}, false, false, {}};
+    for (const auto& row : config.rows)
+        if (row.account.provider == provider) task.existing.emplace_back(row.account, row.quota.email);
+    view.status.clear();
+    view.signingInProvider = provider;
+    view.signingIn = true;
+    return task;
+}
+std::optional<AppUpdateTaskResult> AppModel::prepareAppUpdate(bool manual, int64_t now) {
+    if (options.isolated || view.updatingApp || (!manual && (!config.autoUpdateApp || now < appDue))) return {};
+    view.manualUpdateFeedback = manual;
+    view.appUpdateStatus.clear();
+    view.updatingApp = true;
+    return AppUpdateTaskResult{};
+}
+
+const AccountRow* AppModel::selectResetRow(Hit hit) {
+    resetTarget.reset();
+    if (view.face != Face::Gadget || hit.action != Action::Detail || hit.index < 0 ||
+        static_cast<size_t>(hit.index) >= config.rows.size()) return nullptr;
+    const auto& row = config.rows[hit.index];
+    if (row.account.provider != ProviderKind::Codex || row.quota.savedResets <= 0) return nullptr;
+    resetTarget = row.account;
+    resetEmail = row.quota.email;
+    resetAccountId = row.quota.codexAccountId;
+    return &row;
+}
+
+const AccountRow* AppModel::selectedResetRow() {
+    if (!resetTarget) return nullptr;
+    const auto row = config.findAccount(*resetTarget);
+    return row != config.rows.end() && row->quota.email == resetEmail &&
+           row->quota.codexAccountId == resetAccountId ? &*row : nullptr;
+}
+
+std::optional<ConsumeResetTask> AppModel::prepareReset(bool fetching) {
+    const auto* row = selectedResetRow();
+    resetTarget.reset();
+    if (!row || fetching || view.resetting || !canUseSavedReset(*row)) return {};
+    if (options.isolated) {
+        view.status = L"Saved resets are unavailable in isolated mode.";
+        return {};
+    }
+    view.status.clear();
+    view.resetting = row->account;
+    return ConsumeResetTask{row->account, home, resetAccountId};
+}
+
+WorkerEffects AppModel::accept(ConsumeResetTask& task, int64_t) {
+    view.resetting.reset();
+    if (config.findAccount(task.account) == config.rows.end()) return {};
+    view.status = utf8ToWide(task.error);
+    if (task.error.empty()) return {{&task.account, 1}, true};
+    return {};
+}
+
+bool mergeRefresh(WorkerResult& pending, const AccountSpec& account, bool manual) {
+    auto* fetch = std::get_if<FetchResult>(&pending);
+    if (!fetch || !(fetch->account == account)) return false;
+    if (manual && !fetch->manual) fetch->repeatManual = true;
+    return true;
+}
+
+WorkerEffects AppModel::acceptWorkerResult(WorkerResult& result, int64_t now) {
+    return std::visit([&](auto& task) { return accept(task, now); }, result);
+}
+WorkerEffects AppModel::accept(FetchResult& task, int64_t now) {
+    const auto row = config.findAccount(task.account);
+    if (row == config.rows.end()) return {};
+    auto& fresh = task.quota;
+    if (!fresh.windows.empty() || (!row->quota.email.empty() && !fresh.email.empty() &&
+                                  !sameAccountEmail(row->quota.email, fresh.email))) {
+        if (!fresh.fetchedEpoch && !fresh.windows.empty()) fresh.fetchedEpoch = now;
+        row->quota = std::move(fresh);
+        saveCacheChecked();
+    } else {
+        row->quota.error = fresh.error.empty() ? "Quota unavailable" : fresh.error;
+    }
+    if (task.repeatManual) return {{&task.account, 1}, true};
+    return {};
+}
+WorkerEffects AppModel::accept(AddAccountResult& task, int64_t) {
+    view.signingIn = false;
+    if (task.cancelled) view.status = L"Sign-in cancelled.";
+    else if (task.success) {
+        view.status.clear();
+        WorkerEffects effects;
+        if (insertAccountRow(task.account, &effects.cancelReorder)) effects.fetch = {&task.account, 1};
+        return effects;
+    } else view.status = task.error.empty() ? L"Sign-in failed. Check the installed CLI." : utf8ToWide(task.error);
+    return {};
+}
+WorkerEffects AppModel::accept(DiscoverResult& task, int64_t) {
+    bool changed = false;
+    std::erase_if(task.found, [&](const AccountSpec& account) {
+        return !insertAccountRow(account, &changed);
+    });
+    return {task.found, false, changed};
+}
+WorkerEffects AppModel::accept(AppUpdateTaskResult& task, int64_t now) {
+    using appUpdate::Result;
+    view.updatingApp = false;
+    if (task.result == Result::Failed) {
+        appDue = config.appUpdateRetryUtc = now + appUpdate::retryInterval;
+        view.appUpdateStatus = L"App check failed";
+    } else {
+        config.appUpdateRetryUtc = 0;
+        config.lastAppUpdateUtc = now;
+        appDue = now + appUpdate::interval;
+        if (task.result == Result::NotWritable)
+#ifdef _WIN32
+            view.appUpdateStatus = L"Run installer to update";
+#else
+            view.appUpdateStatus = L"Move to Applications to update";
+#endif
+        else if (task.result == Result::Installed) view.appUpdateStatus = L"Updated · Restarting…";
+        else view.appUpdateStatus = L"Up to date";
+    }
+    saveConfigChecked();
+    return {{}, false, false, task.result == Result::Installed};
+}
+
+bool AppModel::toggleSetting(bool& setting) {
+    setting = !setting;
+    if (saveConfigChecked()) return true;
+    setting = !setting;
+    return false;
+}
+bool AppModel::toggleStartup(bool (*setStartup)(bool), std::wstring_view failureMessage) {
+    const bool previous = config.launchAtStartup;
+    if (!options.isolated && !setStartup(!previous)) {
+        view.status = failureMessage;
+        return false;
+    }
+    if (toggleSetting(config.launchAtStartup)) return true;
+    if (!options.isolated) setStartup(previous);
+    return false;
+}
+bool AppModel::setTheme(Action action, bool rollbackOnFailure) {
+    auto previous = std::move(config.theme);
+    config.theme = action == Action::ThemeDark ? "dark" : action == Action::ThemeLight ? "light" : "auto";
+    if (saveConfigChecked()) return true;
+    if (rollbackOnFailure) config.theme = std::move(previous);
+    return false;
+}
+
+} // namespace qg

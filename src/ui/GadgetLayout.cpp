@@ -1,0 +1,434 @@
+#include "LayoutBuilder.h"
+#include "core/Scheduler.h"
+#include "providers/ProviderCommon.h"
+#include <algorithm>
+#include <cmath>
+#include <ctime>
+
+namespace qg {
+
+bool Rect::contains(float px, float py) const {
+    return px >= x && py >= y && px < x + w && py < y + h;
+}
+
+Hit Layout::hit(float x, float y) const {
+    for (auto it = regions.rbegin(); it != regions.rend(); ++it) {
+        if ((!it->clipped || viewport.contains(x, y)) && it->rect.contains(x, y))
+            return it->hit;
+    }
+    return {};
+}
+
+bool Layout::togglesOnDoubleClick(float x, float y, Face face) const {
+    if (face != Face::Gadget || !Rect{0, 0, width, height}.contains(x, y)) return false;
+    const auto action = hit(x, y).action;
+    return action == Action::Surface || action == Action::Detail;
+}
+
+namespace {
+std::tm localTime(int64_t epoch) {
+    std::tm local{};
+#ifdef _WIN32
+    if (epoch > 0) localtime_s(&local, &epoch);
+#else
+    const time_t seconds = epoch;
+    if (epoch > 0) localtime_r(&seconds, &local);
+#endif
+    return local;
+}
+std::wstring timeText(const std::tm& time, const wchar_t* format) {
+    wchar_t buffer[32]{};
+    if (time.tm_mday) std::wcsftime(buffer, std::size(buffer), format, &time);
+    return buffer;
+}
+std::wstring dateText(const std::tm& time) {
+    auto date = timeText(time, L"%b");
+    if (!date.empty()) {
+        date += L' ';
+        appendNumber(date, time.tm_mday);
+    }
+    return date;
+}
+std::wstring percent(const QuotaWindow& window) {
+    auto label = std::to_wstring(remainingPercent(window));
+    label += L'%';
+    return label;
+}
+
+struct PrimaryWindows {
+    const QuotaWindow* five{};
+    const QuotaWindow* week{};
+    const QuotaWindow* other{};
+    const QuotaWindow* single() const { return five ? five : week ? week : other; }
+};
+
+PrimaryWindows primaryWindows(const AccountRow& row) {
+    PrimaryWindows result;
+    for (const auto& window : row.quota.windows) {
+        if (row.account.provider == ProviderKind::Antigravity && quotaPool(window.name) != "Gemini") continue;
+        if (quotaPeriod(window.name) == QuotaPeriod::FiveHour)
+            result.five = &window;
+        else if (quotaPeriod(window.name) == QuotaPeriod::Weekly)
+            result.week = &window;
+        else if (!result.other)
+            result.other = &window;
+    }
+    return result;
+}
+
+struct GadgetBuilder : Builder {
+    const AppConfig& cfg;
+    const View& v;
+    GadgetBuilder(const AppConfig& config, const View& view) : Builder(view.light), cfg(config), v(view) {
+        out.glassOpacity = static_cast<float>(std::clamp(cfg.opacity, 0, 100)) / 100.0f;
+    }
+    void quotaPercent(Rect r, const QuotaWindow& w, Align align) {
+        auto& pct = text(r, percent(w), 12, Ink::Primary, true, align);
+        pct.mono = true;
+        pct.rgb = quotaGradient(v.light, static_cast<float>(remainingPercent(w)) / 100);
+    }
+    void radialValue(const QuotaWindow& w, std::wstring_view label, float y) {
+        if (!label.empty()) text({52, y, 18, 19}, label, 11, Ink::SecondaryText).mono = true;
+        quotaPercent({70, y, 35, 19}, w, Align::Right);
+        text({107, y, 38, 19}, formatCountdown(w.resetEpoch, v.now), 11, Ink::SecondaryText, false, Align::Right)
+            .mono = true;
+    }
+    void gaugeIcon(const AccountRow& row, const PrimaryWindows& windows, Rect gauge, float stroke, float icon) {
+        auto arc = [&](const QuotaWindow& w, float start, float sweep) {
+            auto& item = add(Mark::Arc, gauge);
+            item.radius = (gauge.w - stroke) / 2;
+            item.size = stroke;
+            item.angle = start;
+            item.sweep = sweep;
+            item.fraction = std::isfinite(w.usedPercent)
+                                ? static_cast<float>(std::clamp(100.0 - w.usedPercent, 0.0, 100.0) / 100)
+                                : 0;
+        };
+        if (windows.five && windows.week) {
+            arc(*windows.five, -140, 100);
+            arc(*windows.week, 190, -200);
+        } else if (const auto* single = windows.single()) {
+            arc(*single, -90, 360);
+        }
+        const float inset = (gauge.w - icon) / 2;
+        const Rect center{gauge.x + inset, gauge.y + inset, icon, icon};
+        if (v.resetting == row.account) add(Mark::Refresh, center, Ink::Accent).angle = v.spin;
+        else add(providerMark(row.account.provider), center);
+        if (row.quota.savedResets > 0) resetBadge(gauge, row.quota.savedResets);
+    }
+    void resetBadge(Rect gauge, int count) {
+        struct Style {
+            float right, bottom, height, overflowWidth, fontSize;
+        };
+        // The halo ends at the adjacent text column in each mode.
+        static constexpr Style styles[]{{39.5f, 39.5f, 14, 6, 9}, {27.5f, 28, 12, 5, 8}};
+        const bool compact = gauge.w == 26;
+        const auto& style = styles[compact];
+        const bool capped = count > 9;
+        const float radius = style.height / 2;
+        const float width = style.height + (capped ? style.overflowWidth : 0);
+        const float right = gauge.x + style.right;
+        const Rect pill{right - width, gauge.y + style.bottom - style.height, width, style.height};
+        const Rect halo{pill.x - 1.5f, pill.y - 1.5f, pill.w + 3, pill.h + 3};
+        if (compact && (halo.x < out.viewport.x || right + 1.5f > out.viewport.x + out.viewport.w)) return;
+        add(Mark::Box, halo, Ink::Glass, radius + 1.5f).opacity = *out.glassOpacity;
+        auto& fill = add(Mark::Box, pill, Ink::Accent, radius);
+        if (v.light) fill.rgb = 0x2563eb;
+        static constexpr wchar_t digits[] = L"0123456789+";
+        const std::wstring_view label{digits + (capped ? 9 : count), capped ? 2u : 1u};
+        text(pill, label, style.fontSize, v.light ? Ink::White : Ink::DarkInk, true, Align::Center).mono = true;
+    }
+    void normal() {
+        out.width = 156;
+        clipped = true;
+        constexpr float firstRow = 12.0f;
+        float y = firstRow;
+        for (size_t i = 0; i < cfg.rows.size(); ++i) {
+            if (i > 0) {
+                add(Mark::Box, {11, y + 5, 134, 1}, Ink::Divider).opacity = std::min(1.0f, *out.glassOpacity * 2);
+                y += 11;
+            }
+            const auto& row = cfg.rows[i];
+            const bool ag = row.account.provider == ProviderKind::Antigravity;
+            const auto windows = primaryWindows(row);
+            const float top = y;
+            const bool hovered = static_cast<int>(i) == v.hoveredRow;
+            const auto highlight = out.items.size();
+            if (hovered) box({5, top - 4, out.width - 10, 0}, Ink::Tonal, 9);
+            gaugeIcon(row, windows, {11, y, 38, 38}, 4, 16);
+            if (windows.five && windows.week) {
+                radialValue(*windows.five, L"5h", y);
+                radialValue(*windows.week, L"Wk", y + 19);
+            } else if (const auto* single = windows.single()) {
+                if (windows.other == single) {
+                    text({52, y, 93, 19}, quotaWindowLabel(single->name), 11, Ink::SecondaryText);
+                    radialValue(*single, {}, y + 19);
+                } else {
+                    radialValue(*single, windows.five ? L"5h" : L"Wk", y + 9.5f);
+                }
+            } else {
+                std::wstring_view status;
+                if (ag && !row.quota.windows.empty())
+                    status = L"Gemini unavailable";
+                else if (row.quota.fetchedEpoch || !row.quota.error.empty())
+                    status = L"Quota unavailable";
+                else
+                    status = L"Loading…";
+                text({52, y, 99, 38}, status, 11, Ink::SecondaryText);
+            }
+            y += 38;
+            if (ag) {
+                bool first = true;
+                forEachQuotaWindow(row.quota, [&](const QuotaWindow& w) {
+                    if (quotaPool(w.name) != "Claude") return;
+                    if (first) {
+                        y += 4;
+                        text({11, y, 40, 19}, L"Claude", 11, Ink::SecondaryText, true);
+                    }
+                    const auto kind = quotaPeriod(w.name);
+                    radialValue(w,
+                                kind == QuotaPeriod::FiveHour ? L"5h"
+                                : kind == QuotaPeriod::Weekly ? L"Wk"
+                                                              : L"",
+                                y);
+                    first = false;
+                    y += 19;
+                });
+            }
+            if (hovered) out.items[highlight].rect.h = y - top + 8;
+            const float hitTop = i == 0 ? top : top - 5.5f;
+            const float hitBottom = i + 1 == cfg.rows.size() ? y : y + 5.5f;
+            region({0, hitTop, out.width, hitBottom - hitTop}, Action::Detail, {}, static_cast<int>(i));
+        }
+        if (cfg.rows.empty()) {
+            text({6, y, out.width - 12, 28}, L"Add an account in Settings", 11, Ink::SecondaryText, false, Align::Center);
+            y += 28;
+        }
+        vertical(firstRow - 4, y + 12, v);
+    }
+    void compact() {
+        constexpr float pitch = 71;
+        const float content = cfg.rows.empty() ? 80.0f : pitch * static_cast<float>(cfg.rows.size());
+        out.width = std::min(content + 34, std::max(pitch + 34, v.maxWidth));
+        out.height = 40;
+        out.cornerRadius = out.height / 2;
+        out.viewport = {6, 0, out.width - 31, out.height};
+        out.maxScroll = content - (out.width - 34);
+        out.scroll = std::clamp(v.scroll, 0.0f, out.maxScroll);
+        clipped = true;
+        float x = 9 - out.scroll;
+        for (size_t i = 0; i < cfg.rows.size() && x < out.width - 25; ++i, x += pitch) {
+            if (x + pitch <= out.viewport.x) continue;
+            const auto& row = cfg.rows[i];
+            const auto windows = primaryWindows(row);
+            if (static_cast<int>(i) == v.hoveredRow) box({x - 3, 4, pitch - 2, 32}, Ink::Tonal, 14);
+            gaugeIcon(row, windows, {x, 7, 26, 26}, 2.8f, 13);
+            const Rect value{x + 29, 5, 36, out.height - 10};
+            if (const auto* primary = windows.week ? windows.week : windows.single())
+                quotaPercent(value, *primary, Align::Left);
+            else
+                text(value, L"—", 12, Ink::SecondaryText);
+            region({x, 0, pitch, out.height}, Action::Detail, {}, static_cast<int>(i));
+        }
+        if (cfg.rows.empty()) text({x, 0, 80, out.height}, L"No accounts", 11, Ink::SecondaryText);
+        clipped = false;
+        control({out.width - 25, 0, 22, out.height}, Mark::Expand, Action::ToggleCompact, L"Expand");
+    }
+};
+} // namespace
+
+std::wstring quotaWindowLabel(std::string_view name) {
+    const auto pool = quotaPool(name);
+    const auto period = quotaPeriod(name);
+    if (period == QuotaPeriod::Other) {
+        if (name.starts_with("Claude/GPT")) {
+            std::wstring legacy = L"Claude";
+            legacy += utf8ToWide(name.substr(10));
+            return legacy;
+        }
+        return utf8ToWide(name);
+    }
+    const auto label = period == QuotaPeriod::FiveHour ? L"5h" : L"Wk";
+    const auto split = name.rfind(' ');
+    if (split == name.npos) return label;
+    auto result = utf8ToWide(pool.empty() ? name.substr(0, split) : pool);
+    result += L' ';
+    result += label;
+    return result;
+}
+
+std::wstring formatAccountTooltip(const AccountRow& row, int64_t now) {
+    auto tip = utf8ToWide(providerName(row.account.provider));
+    const auto& quota = row.quota;
+    if (!quota.tier.empty()) {
+        tip += L" · ";
+        tip += utf8ToWide(quota.tier);
+    }
+    if (!quota.email.empty()) {
+        tip += L'\n';
+        tip += utf8ToWide(quota.email);
+    }
+    const auto today = localTime(now);
+    forEachQuotaWindow(quota, [&](const QuotaWindow& window) {
+        tip += L'\n';
+        tip += quotaWindowLabel(window.name);
+        tip += L" · ";
+        tip += percent(window);
+        const auto countdown = formatCountdown(window.resetEpoch, now);
+        if (countdown.empty()) return;
+        tip += L" · ";
+        if (countdown != L"due") tip += L"in ";
+        tip += countdown;
+        const auto reset = localTime(window.resetEpoch);
+        const bool sameDay = reset.tm_year == today.tm_year && reset.tm_yday == today.tm_yday;
+        const auto stamp = timeText(reset, L"%H:%M");
+        if (!stamp.empty()) {
+            tip += L" (";
+            if (!sameDay) {
+                const auto date = dateText(reset);
+                if (!date.empty()) {
+                    tip += date;
+                    tip += L' ';
+                }
+            }
+            tip += stamp;
+            tip += L')';
+        }
+    });
+    if (quota.savedResets > 0 || (quota.savedResets == 0 && row.account.provider == ProviderKind::Codex)) {
+        tip += L'\n';
+        appendNumber(tip, quota.savedResets);
+        tip += quota.savedResets == 1 ? L" saved reset" : L" saved resets";
+        const wchar_t* separator = L" · exp. ";
+        for (const auto expiry : quota.resetExpiries) {
+            const auto date = dateText(localTime(expiry));
+            if (date.empty()) continue;
+            tip += separator;
+            tip += date;
+            separator = L", ";
+        }
+    }
+    if (!quota.windows.empty() && isQuotaStale(quota, now)) tip += L"\nCached quota";
+    if (!quota.error.empty()) {
+        tip += L'\n';
+        tip += utf8ToWide(quota.error);
+    }
+    return tip;
+}
+
+std::string_view shortAccountLabel(const std::vector<AccountRow>& rows, size_t index) {
+    const auto& row = rows.at(index);
+    const std::string_view email = row.quota.email;
+    if (email.empty()) return providerName(row.account.provider);
+    const auto prefix = email.substr(0, email.find('@'));
+    const auto wide = utf8ToWide(prefix);
+    for (const auto& other : rows) {
+        const std::string_view otherEmail = other.quota.email;
+        if (&other != &row && equalAsciiFolded(wide, utf8ToWide(otherEmail.substr(0, otherEmail.find('@')))) &&
+            !sameAccountEmail(row.quota.email, other.quota.email))
+            return email;
+    }
+    return prefix;
+}
+
+std::wstring formatTraySummary(const std::vector<AccountRow>& rows, size_t maxChars) {
+    std::wstring result;
+    bool truncated = false;
+    const auto append = [&](std::wstring_view token, bool last) {
+        const auto remaining = maxChars - result.size();
+        if (token.size() <= remaining && (last || remaining - token.size() >= 2)) {
+            result += token;
+        } else {
+            if (!result.empty()) result += L' ';
+            if (maxChars) result += L'…';
+            truncated = true;
+        }
+    };
+    if (rows.empty()) append(L"QuotaGadget", true);
+    for (size_t i = 0; i < rows.size() && !truncated; ++i) {
+        const auto& row = rows[i];
+        std::wstring token;
+        if (i) token += L'\n';
+        token += utf8ToWide(providerName(row.account.provider));
+        if (!row.quota.email.empty() && std::ranges::any_of(rows, [&](const AccountRow& other) {
+                return &other != &row && other.account.provider == row.account.provider;
+            })) {
+            token += L" (";
+            token += utf8ToWide(shortAccountLabel(rows, i));
+            token += L')';
+        }
+        token += L" · ";
+        const bool lastRow = i + 1 == rows.size();
+        if (row.quota.windows.empty()) {
+            token += L'—';
+            append(token, lastRow);
+            continue;
+        }
+        size_t windowsLeft = row.quota.windows.size();
+        forEachQuotaWindow(row.quota, [&](const QuotaWindow& w) {
+            if (truncated) return;
+            token += quotaWindowLabel(w.name);
+            token += L' ';
+            token += percent(w);
+            --windowsLeft;
+            append(token, lastRow && !windowsLeft);
+            token = L" ";
+        });
+    }
+    return result;
+}
+
+MenuItems buildTrayContextMenu(bool visible, bool compact) {
+    return {{Action::Refresh, L"Refresh", Mark::Refresh},
+            {Action::ToggleCompact, compact ? L"Expand" : L"Compact", compact ? Mark::Expand : Mark::Collapse},
+            {Action::Settings, L"Settings", Mark::Gear},
+            {Action::Surface, {}},
+            {visible ? Action::Hide : Action::Show, visible ? L"Hide" : L"Show", visible ? Mark::Hide : Mark::Show},
+            {Action::Quit, L"Quit", Mark::Close, true}};
+}
+
+bool canUseSavedReset(const AccountRow& row) {
+    return row.account.provider == ProviderKind::Codex && row.quota.savedResets > 0 && row.quota.error.empty() &&
+           std::ranges::any_of(row.quota.windows, [](const auto& w) { return remainingPercent(w) < 100; });
+}
+
+MenuItems buildWidgetContextMenu(bool compact, const AccountRow* row, bool busy) {
+    auto items = buildTrayContextMenu(true, compact);
+    if (!row || row->account.provider != ProviderKind::Codex || row->quota.savedResets <= 0)
+        return items;
+    const bool enabled = !busy && canUseSavedReset(*row);
+    const auto count = std::to_wstring(row->quota.savedResets);
+    const bool available = row->quota.error.empty() && !row->quota.windows.empty();
+    const auto* disabledLabel = busy ? L"Refreshing…" : (available ? L"At 100%" : L"Unavailable");
+    items.insert(items.begin(), {{enabled ? Action::UseReset : Action::Surface,
+                                  enabled ? L"Use Reset (" + count + L")"
+                                          : std::wstring(disabledLabel) + L" (" + count + L" saved)", Mark::Reset},
+                                 {Action::Surface, {}}});
+    return items;
+}
+
+MenuItems buildResetConfirmation(const AccountRow& row) {
+    const auto& quota = row.quota;
+    std::wstring account = L"Codex";
+    for (const auto* part : {&quota.tier, &quota.email})
+        if (!part->empty()) account += L" · " + utf8ToWide(*part);
+    const auto expiry = std::ranges::min_element(quota.resetExpiries);
+    auto summary = expiry == quota.resetExpiries.end()
+                       ? L"Reset quota to 100%? (" + std::to_wstring(quota.savedResets) + L" saved)"
+                       : L"Reset to 100%? · exp. " + dateText(localTime(*expiry));
+    return {{Action::Surface, std::move(account)}, {Action::Surface, std::move(summary)},
+            {Action::Surface, {}}, {Action::ConfirmReset, L"Confirm Reset", Mark::Check},
+            {Action::CancelReset, L"Cancel", Mark::Close}};
+}
+
+Layout makeLayout(const AppConfig& config, const View& view) {
+    if (view.face == Face::Settings) return makeSettingsLayout(config, view);
+    GadgetBuilder builder(config, view);
+    if (config.compact)
+        builder.compact();
+    else
+        builder.normal();
+    return std::move(builder.out);
+}
+
+} // namespace qg
