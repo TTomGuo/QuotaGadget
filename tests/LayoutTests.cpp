@@ -299,7 +299,7 @@ void layoutTests() {
     require(back.action == Action::Done && back.tip == L"Back" && !hasAction(layout, Action::Hide), "Back header and quiet footer");
     const auto hasItem = [&](auto predicate) { return std::ranges::any_of(layout.items, predicate); };
     require(hasItem([](const Item& i) { return i.radius == 10 && i.ink == Ink::Tonal && i.rect.x == 14 &&
-                                              i.rect.w == 258 && i.rect.h == 5 * 34; }), "five grouped preference rows");
+                                              i.rect.w == 258 && i.rect.h == 108; }), "three compact preference rows");
     const auto slider = std::ranges::find_if(layout.regions,
                                      [](const Region& r) { return r.hit.action == Action::SetOpacity; });
     require(slider != layout.regions.end(), "Settings exposes the opacity slider");
@@ -312,9 +312,15 @@ void layoutTests() {
             "the slider has thumb-sized hit margins immediately below Theme");
     require(hasItem([](const Item& i) { return i.text == L"88%" && i.mono && i.align == Align::Right; }),
             "Settings shows the current opacity as a tabular percentage");
-    require(hasItem([&](const Item& i) { return i.text == L"Always on top" &&
-            layout.hit(i.rect.x + 1, i.rect.y + i.rect.h / 2).action == Action::AlwaysOnTop; }),
-            "Always on top label toggles the setting");
+    const auto savedAlwaysOnTop = cfg.alwaysOnTop;
+    for (bool enabled : {false, true}) {
+        cfg.alwaysOnTop = enabled;
+        layout = makeLayout(cfg, view);
+        require(hasItem([&](const Item& i) { return i.text == (enabled ? L"✓ Always on top" : L"Always on top") &&
+                layout.hit(i.rect.x + 1, i.rect.y + i.rect.h / 2).action == Action::AlwaysOnTop; }),
+                "full Always on top label toggles the setting in either state");
+    }
+    cfg.alwaysOnTop = savedAlwaysOnTop;
     const Hit remove = layout.hit(250, first);
     view.setPointer(remove);
     layout = makeLayout(cfg, view);

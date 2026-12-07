@@ -86,7 +86,6 @@ void checkArcPixels(const Layout& scene, Sample sample) {
             check(scene.items[top], angle, {}, "both 30-degree breaks between window arcs are transparent");
 }
 
-#ifdef _WIN32
 double luminance(uint32_t rgb) {
     auto linear = [&](int shift) {
         const double s = ((rgb >> shift) & 255) / 255.0;
@@ -99,6 +98,43 @@ double contrast(uint32_t first, uint32_t second) {
     return (light + .05) / (dark + .05);
 }
 
+template<class Render>
+void checkTogglePillContrast(bool light, Render render) {
+    AppConfig config;
+    config.alwaysOnTop = config.launchAtStartup = config.autoUpdateApp = true;
+    View view;
+    view.face = Face::Settings;
+    view.light = light;
+    constexpr std::array targets{Hit{Action::AlwaysOnTop, -1, {}}, Hit{Action::ToggleStartup, -1, {}},
+                                 Hit{Action::AutoUpdateApp, -1, {}}};
+    constexpr std::array labels{L"✓ Always on top", L"✓ Launch at login", L"✓ Auto"};
+    for (size_t i = 0; i < targets.size(); ++i) {
+        for (int state : {0, 1, 2}) {
+            view.setPointer(state ? targets[i] : Hit{}, state == 2 ? targets[i] : Hit{});
+            auto layout = makeLayout(config, view);
+            std::array<Rect, labels.size()> pills;
+            for (size_t j = 0; j < labels.size(); ++j) {
+                const auto& text = textItem(layout, labels[j]);
+                pills[j] = text.rect;
+                // Render flat ink swatches so glyph antialiasing doesn't skew the contrast measurement.
+                auto& swatch = layout.items[&text - layout.items.data()];
+                swatch.mark = Mark::Box;
+                swatch.rect = {text.rect.x + text.rect.w / 2 - 2, text.rect.y + text.rect.h / 2 - 2, 4, 4};
+            }
+            for (uint32_t backdrop : {0x000000u, 0xffffffu}) {
+                const auto pixel = render(layout, backdrop);
+                for (const auto& pill : pills) {
+                    const int y = static_cast<int>(2 * pill.y + pill.h);
+                    require(contrast(pixel(static_cast<int>(2 * pill.x) + 8, y),
+                                     pixel(static_cast<int>(2 * pill.x + pill.w), y)) >= 4.5,
+                            "active Settings pill ink meets 4.5:1 over tinted glass in all pointer states");
+                }
+            }
+        }
+    }
+}
+
+#ifdef _WIN32
 void renderedInkContrast(bool light) {
     const auto result = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     require(SUCCEEDED(result), "initialize COM for Radial contrast");
@@ -229,6 +265,17 @@ void renderedInkContrast(bool light) {
         require(contrast(glass, quotaGradient(light, static_cast<float>(p) / 100)) >= 4.5,
                 "percentage ink meets 4.5:1 on composited preview glass");
 
+    checkTogglePillContrast(light, [&](const Layout& settings, uint32_t backdrop) {
+        target->BeginDraw();
+        target->Clear(D2D1::ColorF(backdrop));
+        const auto drawn = renderer.draw(target.Get(), settings);
+        require(SUCCEEDED(target->EndDraw()) && SUCCEEDED(drawn), "draw active Settings pills");
+        return [&](int x, int y) {
+            const auto bgra = sample(x, y);
+            return (uint32_t(bgra[2]) << 16) | (uint32_t(bgra[1]) << 8) | bgra[0];
+        };
+    });
+
     view.face = Face::Gadget;
     config.rows.front().quota.windows = {{"5h", 14, 3600}, {"Week", 34, 86400}};
     constexpr int width = 195, height = 200, stride = width * 4;
@@ -255,6 +302,12 @@ void renderedMacArcs(bool light) {
     const auto width = static_cast<size_t>(scene.width * 2);
     const auto pixels = renderCard(scene);
     checkArcPixels(scene, [&](int x, int y) { return pixels.at(y * width + x); });
+    checkTogglePillContrast(light, [](const Layout& layout, uint32_t backdrop) {
+        return [pixels = renderCard(layout, opaque(backdrop)), stride = static_cast<int>(layout.width * 2)](int x, int y) {
+            const auto rgba = pixels.at(y * stride + x);
+            return (uint32_t(rgba[0]) << 16) | (uint32_t(rgba[1]) << 8) | rgba[2];
+        };
+    });
 }
 #endif
 template<class Measure>
@@ -335,12 +388,19 @@ void requireLayoutTextFit(Measure measure) {
     view.signingIn = false;
     for (bool light : {true, false}) {
         view.light = light;
-        for (bool launchAtStartup : {true, false}) {
-            cfg.launchAtStartup = launchAtStartup;
-            const auto startupSettings = checkedLayout();
-            const auto& label = textItem(startupSettings, L"Launch at login");
-            require(startupSettings.hit(label.rect.x, label.rect.y + label.rect.h / 2).action == Action::ToggleStartup,
+        for (unsigned toggles = 0; toggles < 8; ++toggles) {
+            cfg.alwaysOnTop = (toggles & 1) != 0;
+            cfg.launchAtStartup = (toggles & 2) != 0;
+            cfg.autoUpdateApp = (toggles & 4) != 0;
+            const auto toggled = checkedLayout();
+            const auto& startup = textItem(toggled, cfg.launchAtStartup ? L"✓ Launch at login" : L"Launch at login");
+            require(toggled.hit(startup.rect.x, startup.rect.y + startup.rect.h / 2).action == Action::ToggleStartup,
                     "Launch at login identifies the startup toggle in both themes and states");
+            textItem(toggled, cfg.alwaysOnTop ? L"✓ Always on top" : L"Always on top");
+            require(std::ranges::any_of(toggled.items, [&](const Item& item) {
+                return item.mark == Mark::Text && item.text == (cfg.autoUpdateApp ? L"✓ Auto" : L"Auto") &&
+                       toggled.hit(item.rect.x, item.rect.y + item.rect.h / 2).action == Action::AutoUpdateApp;
+            }), "footer Auto is distinct from theme Auto in both themes and states");
         }
     }
     const float checkSize = textItem(checkedLayout(), L"Check").size;

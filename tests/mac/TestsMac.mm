@@ -573,7 +573,8 @@ void macPresentationTests() {
     const auto settings = makeSettingsLayout(config, {});
     if (std::ranges::any_of(settings.items, [](const Item& i) { return i.text == L"Close"; }))
         throw std::runtime_error("redundant Close in macOS Settings");
-    for (const auto* label : {L"Settings", L"Theme", L"Opacity", L"Always on top", L"Launch at login", L"Auto-update", appVersionWide.data(), L"Check", L"Quit"})
+    for (const auto* label : {L"Settings", L"Theme", L"Opacity", L"✓ Always on top", L"Launch at login", L"✓ Auto",
+                              appVersionWide.data(), L"Check", L"Quit"})
         if (std::ranges::none_of(settings.items, [&](const Item& i){ return i.text == label; }))
             throw std::runtime_error("macOS Settings labels");
     for (bool compact : {false, true}) {

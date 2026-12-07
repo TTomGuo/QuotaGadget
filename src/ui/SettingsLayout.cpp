@@ -82,14 +82,18 @@ struct SettingsBuilder : Builder {
         box({x - radius, centerY - radius, 2 * radius, 2 * radius}, v.light ? Ink::White : Ink::LightInk, radius);
         region({94, y, 140, 34}, Action::SetOpacity);
     }
-    void preference(float y, const wchar_t* label, bool on, Action action) {
-        box({26, y, 234, 1}, Ink::Divider);
-        if (over(action)) add(Mark::Box, {17, y + 2, 252, 30}, Ink::Primary, 8).opacity = .05f;
-        text({26, y, 200, 34}, label);
-        box({240, y + 8, 31, 18}, on ? Ink::Accent : Ink::Track, 9);
-        const float width = down(action) ? 15.f : 12.f;
-        box({on ? 268 - width : 243.f, y + 11, width, 12}, on && !v.light ? Ink::DarkInk : Ink::White, 6);
-        region({14, y, 258, 34}, action);
+    void togglePill(Rect r, const wchar_t* label, bool on, Action action, float radius, std::wstring_view tip = {}) {
+        if (on) {
+            const float opacity = down(action) ? .28f : over(action) ? .22f : .16f;
+            add(Mark::Box, r, Ink::Accent, radius).opacity = v.light ? opacity - .02f : opacity;
+            // Keep 4.5:1 even on the pressed tint over the least favorable desktop backdrop.
+            text(r, label, 11, Ink::Primary, true, Align::Center).rgb = v.light ? 0x1a3789u : 0xc7ecfeu;
+        } else {
+            const auto idle = action == Action::AutoUpdateApp ? Ink::Tonal : Ink::Track;
+            add(Mark::Box, r, over(action) ? Ink::Elevated : idle, radius).opacity = down(action) ? .65f : 1.f;
+            text(r, label, 11, Ink::SecondaryText, false, Align::Center);
+        }
+        region(r, action, tip);
     }
     void statusRow(float y) {
         box({14, y, 258, 31}, Ink::Tonal, 8);
@@ -104,7 +108,7 @@ struct SettingsBuilder : Builder {
         text({44, y, 162, 31}, label, 11, Ink::SecondaryText);
         button({210, y + 3, 58, 25}, L"Cancel", Action::Cancel);
     }
-    void updatePill(float y) {
+    void updateControls(float y) {
         constexpr Action action = Action::UpdateApp;
         const auto& status = v.appUpdateStatus;
         const bool result = v.manualUpdateFeedback && !v.updatingApp;
@@ -113,8 +117,12 @@ struct SettingsBuilder : Builder {
                                                status == L"Move to Applications to update");
         const bool warning = retry || needsInstaller;
         const bool busy = v.manualUpdateFeedback && v.updatingApp;
-        const bool showDetail = result && (needsInstaller || status == L"Updated · Restarting…");
-        Rect r{64, y, showDetail ? 158.f : busy || result ? 96.f : 67.f, 24};
+        const bool showDetail = v.appUpdateAvailable && result && (needsInstaller || status == L"Updated · Restarting…");
+        if (!showDetail)
+            togglePill({62, y, 56, 24}, cfg.autoUpdateApp ? L"✓ Auto" : L"Auto", cfg.autoUpdateApp,
+                       Action::AutoUpdateApp, 12, L"Auto-update");
+        if (!v.appUpdateAvailable) return;
+        const Rect r{showDetail ? 62.f : 124.f, y, showDetail ? 158.f : busy || (result && !retry) ? 96.f : 67.f, 24};
         if (result) {
             auto& bg = add(Mark::Box, r, Ink::Primary, 12);
             bg.rgb = warning ? 0xf59e0b : 0x10b981;
@@ -126,14 +134,14 @@ struct SettingsBuilder : Builder {
             auto& glyph = add(Mark::Refresh, {r.x + 6, y, 16, 24}, Ink::Secondary);
             glyph.angle = busy ? v.spin : 0;
             if (retry) glyph.rgb = amber;
-            r.x += 25;
         }
         const auto label = busy ? L"Checking…" : !result ? L"Check" : retry ? L"Retry" :
             showDetail ? status.c_str() : status == L"Updated · Reopen app" ? L"✓ Updated" : L"✓ Up to date";
-        auto& title = text({r.x, y, r.w - (refresh ? 25 : 0), 24}, label, needsInstaller ? 10.f : 11.f,
+        const float inset = refresh ? 25.f : 0.f;
+        auto& title = text({r.x + inset, y, r.w - inset, r.h}, label, needsInstaller ? 10.f : 11.f,
                            Ink::SecondaryText, false, refresh ? Align::Left : Align::Center);
         if (result) title.rgb = warning ? amber : (v.light ? 0x059669 : 0x34d399);
-        if (!v.updatingApp) region({64, y, r.w, 24}, action, L"Check for updates");
+        if (!v.updatingApp) region(r, action, L"Check for updates");
     }
     void settings() {
         Rect back{14, 10, 28, 28};
@@ -166,15 +174,18 @@ struct SettingsBuilder : Builder {
             y += 37;
         }
         y += 12;
-        box({14, y, 258, 5 * 34}, Ink::Tonal, 10);
+        box({14, y, 258, 108}, Ink::Tonal, 10);
         themeRow(y);
         opacityRow(y += 34);
-        preference(y += 34, L"Always on top", cfg.alwaysOnTop, Action::AlwaysOnTop);
-        preference(y += 34, L"Launch at login", cfg.launchAtStartup, Action::ToggleStartup);
-        preference(y += 34, L"Auto-update", cfg.autoUpdateApp, Action::AutoUpdateApp);
-        y += 46;
-        text({16, y, 46, 24}, appVersionWide, 11, Ink::SecondaryText);
-        if (v.appUpdateAvailable) updatePill(y);
+        y += 34;
+        box({26, y, 234, 1}, Ink::Divider);
+        togglePill({22, y + 7, 117, 26}, cfg.alwaysOnTop ? L"✓ Always on top" : L"Always on top", cfg.alwaysOnTop,
+                   Action::AlwaysOnTop, 8);
+        togglePill({147, y + 7, 117, 26}, cfg.launchAtStartup ? L"✓ Launch at login" : L"Launch at login", cfg.launchAtStartup,
+                   Action::ToggleStartup, 8);
+        y += 52;
+        text({16, y, 42, 24}, appVersionWide, 11, Ink::SecondaryText);
+        updateControls(y);
         destructive({226, y, 44, 24}, Action::Quit);
         vertical(44, y + 38, v);
     }
