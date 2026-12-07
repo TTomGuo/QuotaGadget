@@ -7,6 +7,62 @@ $dist = if ($OutDir) { $ExecutionContext.SessionState.Path.GetUnresolvedProvider
         else { Join-Path $root 'dist' }
 $objDir = if ($OutDir) { Join-Path $dist 'obj' } else { Join-Path $root 'obj\cpp-release' }
 $previewDir = if ($RenderPreviews) { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($RenderPreviews) }
+# Keep these source checks in sync with build-mac.sh.
+function Assert-SourceArchitecture {
+    $rank = @{ core = 0; platform = 1; providers = 2; ui = 3; app = 4; mac = 4 }
+    $winHeaders = '(^|/)(windowsx?|winhttp|d2d1[^/]*|dwrite[^/]*|d3d11|dxgi[^/]*|dcomp|dwmapi|wincodec|wrl/[^/]+|shellapi|bcrypt|objbase)\.h$'
+    $macHeaders = '^(appkit|cocoa|foundation|coregraphics|coretext|imageio|security|servicemanagement|quartzcore|coreservices)(\.framework)?(/|$)'
+    foreach ($file in Get-ChildItem -LiteralPath $src -Recurse -File) {
+        if ($file.Extension -notin '.h', '.cpp', '.mm') { continue }
+        $relative = $file.FullName.Substring($src.Length + 1)
+        $layer = ($relative -split '\\', 2)[0]
+        $number = 0
+        foreach ($text in Get-Content -LiteralPath $file.FullName) {
+            ++$number
+            $line = $text -replace '//.*', ''
+            $location = "src\${relative}:${number}"
+            if ($line -cmatch '^\s*#\s*(?:include|import)\s*["<]([^">]+)[">]') {
+                $spelling = $Matches[1]
+                $header = ''
+                foreach ($part in ($spelling.ToLowerInvariant() -split '[/\\]')) {
+                    if ($part -eq '..') { $header = $header -replace '[^/]+/$', '' }
+                    elseif ($part -and $part -ne '.') { $header += "$part/" }
+                }
+                $header = $header.TrimEnd('/') -replace '^src/', ''
+                $target = ($header -split '/', 2)[0]
+                if ($rank.ContainsKey($layer) -and $rank.ContainsKey($target) -and $header.Contains('/') -and
+                    ($rank[$target] -gt $rank[$layer] -or ($rank[$target] -eq 4 -and $target -ne $layer))) {
+                    throw "${location}: forbidden layer dependency ($layer -> $target): $spelling"
+                }
+                if ($layer -eq 'core' -and $header -match $winHeaders) {
+                    throw "${location}: forbidden Win32/DirectX header in core: $spelling"
+                }
+                if ($rank.ContainsKey($layer) -and $rank[$layer] -lt 4 -and $header -match $macHeaders) {
+                    throw "${location}: forbidden macOS framework header in shared code: $spelling"
+                }
+            } elseif ($line -cmatch '\bvirtual\b') {
+                throw "${location}: forbidden virtual declaration"
+            }
+        }
+    }
+    Write-Host 'Source architecture lint passed'
+}
+
+function Assert-InboxImports([string]$exe) {
+    $report = & dumpbin.exe /nologo /imports $exe
+    if ($LASTEXITCODE) { throw "dumpbin /imports failed ($LASTEXITCODE)" }
+    $inbox = '^(ADVAPI32|bcrypt|d2d1|d3d11|dcomp|dwmapi|DWrite|dxgi|GDI32|KERNEL32|ole32|SHELL32|ucrtbase|USER32|windowscodecs|WINHTTP|api-ms-win-crt-[a-z0-9-]+)\.dll$'
+    # DLL names are on their own lines in the regular and delay-load import tables.
+    $dlls = @(foreach ($line in $report) {
+        if ($line -match '^\s*(\S.*?\.dll)\s*$') { $Matches[1] }
+    })
+    if (!$dlls) { throw 'dumpbin /imports reported no DLLs' }
+    $unexpected = @($dlls -notmatch $inbox)
+    if ($unexpected) { throw "Non-inbox DLL imports: $($unexpected -join ', ')" }
+    Write-Host "Windows inbox DLL check passed ($($dlls.Count) DLLs)"
+}
+
+Assert-SourceArchitecture
 [void](New-Item -ItemType Directory -Force $objDir, $dist)
 
 . "$PSScriptRoot\toolchain.ps1"
@@ -66,6 +122,7 @@ try {
     $exe = Join-Path $dist 'QuotaGadget.exe'
     & link.exe @link /SUBSYSTEM:WINDOWS "/OUT:$exe" @appObjects
     if ($LASTEXITCODE) { throw "Application link failed ($LASTEXITCODE)" }
+    Assert-InboxImports $exe
     $bytes = (Get-Item -LiteralPath $exe).Length
     Write-Host "$exe ($bytes bytes)"
     # Explorer caches icons by path, even after a build replaces the executable.

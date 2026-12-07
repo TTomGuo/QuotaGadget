@@ -93,7 +93,7 @@ To preview synthetic rows offline without live network or CLI calls on either pl
 
 ## Architecture
 
-One-way 4-layer C++20 core (`src/core` ← `src/platform` ← `src/providers` ← `src/ui`, with thin native hosts in `src/app` for Win32/Direct2D and `src/mac` for AppKit/CoreGraphics). See [ARCHITECTURE.md](ARCHITECTURE.md).
+`build/build-cpp.ps1` and `build/build-mac.sh` enforce the one-way dependency order (`src/core` ← `src/platform` ← `src/providers` ← `src/ui`, with leaf hosts `src/app` and `src/mac`) and forbid `virtual`; the Windows build also enforces inbox-only DLL imports.
 
 ---
 

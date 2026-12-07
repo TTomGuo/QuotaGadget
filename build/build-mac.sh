@@ -9,12 +9,56 @@ elif [[ $# != 0 ]]; then
     exit 2
 fi
 
+# Keep these source checks in sync with Assert-SourceArchitecture in build-cpp.ps1.
+LC_ALL=C find src -type f \( -name '*.[hH]' -o -name '*.[cC][pP][pP]' -o -name '*.[mM][mM]' \) -exec awk '
+    BEGIN { rank["core"]=0; rank["platform"]=1; rank["providers"]=2; rank["ui"]=3; rank["app"]=rank["mac"]=4 }
+    function fail(message) {
+        print FILENAME ":" FNR ": " message
+        failed = 1
+    }
+    # BSD awk requires escaped slash delimiters even inside bracket expressions.
+    function header_path(path, parts, count, i, header) {
+        gsub(/\\/, "/", path)
+        count = split(tolower(path), parts, "/")
+        for (i = 1; i <= count; ++i) {
+            if (parts[i] == "..") sub(/[^\/]+\/$/, "", header)
+            else if (parts[i] != "" && parts[i] != ".") header = header parts[i] "/"
+        }
+        sub(/\/$/, "", header)
+        sub(/^src\//, "", header)
+        return header
+    }
+    FNR == 1 {
+        split(FILENAME, path, "/")
+        layer = path[2]
+        sub(/^\357\273\277/, "")
+    }
+    {
+        sub(/\/\/.*/, "")
+        if (sub(/^[[:space:]]*#[[:space:]]*(include|import)[[:space:]]*["<]/, "") && sub(/[">].*$/, "")) {
+            header = header_path($0)
+            split(header, path, "/")
+            target = path[1]
+            if (layer in rank && target in rank && header ~ /\// &&
+                (rank[target] > rank[layer] || (rank[target] == 4 && target != layer)))
+                fail("forbidden layer dependency (" layer " -> " target "): " $0)
+            if (layer == "core" && header ~ /(^|\/)(windowsx?|winhttp|d2d1[^\/]*|dwrite[^\/]*|d3d11|dxgi[^\/]*|dcomp|dwmapi|wincodec|wrl\/[^\/]+|shellapi|bcrypt|objbase)\.h$/)
+                fail("forbidden Win32/DirectX header in core: " $0)
+            if (layer in rank && rank[layer] < 4 && header ~ /^(appkit|cocoa|foundation|coregraphics|coretext|imageio|security|servicemanagement|quartzcore|coreservices)(\.framework)?(\/|$)/)
+                fail("forbidden macOS framework header in shared code: " $0)
+        } else if ($0 ~ /(^|[^[:alnum:]_])virtual([^[:alnum:]_]|$)/) {
+            fail("forbidden virtual declaration")
+        }
+    }
+    END { if (failed) exit 1 }
+' {} + >&2
+echo 'Source architecture lint passed'
+
 export MACOSX_DEPLOYMENT_TARGET=13.0
 obj=obj/mac
 app=dist/QuotaGadget.app
 exe="$app/Contents/MacOS/QuotaGadget"
 assets="$app/Contents/Resources"
-mkdir -p "$obj" "$assets" "$app/Contents/MacOS"
 flags=(-std=c++20 -mmacosx-version-min=13.0 -O2 -Wall -Wextra -Werror -fobjc-arc -Isrc)
 frameworks=(-framework AppKit -framework CoreGraphics -framework CoreText -framework Foundation
             -framework ImageIO -framework Security -framework ServiceManagement)
@@ -23,6 +67,15 @@ shared=(src/core/*.cpp src/providers/*.cpp src/platform/FileSystem.cpp
         src/mac/{PlatformMac,ProcessMac,HttpMac,AppInstallMac,RendererMac,ViewsMac,OverlaysMac,MainMac,TasksMac}.mm)
 tests=(tests/{Tests,AppModelTests,ReorderTests,ProviderTests,LayoutTests,RadialLayoutTests,CoreTests,OverlayTests,AppUpdaterTests}.cpp
        tests/mac/*.mm)
+
+# The shared sources are compiled into a single, flat object directory per slice.
+# Compare case-insensitively for the default macOS filesystem.
+duplicates=$(printf '%s\n' "${shared[@]##*/}" | LC_ALL=C awk '{ sub(/\.[^.]+$/, ""); print tolower($0) }' | LC_ALL=C sort | uniq -d)
+if [[ -n "$duplicates" ]]; then
+    printf 'C++ source basenames must be unique in the shared object directory:\n%s\n' "$duplicates" >&2
+    exit 1
+fi
+mkdir -p "$obj" "$assets" "$app/Contents/MacOS"
 
 # Build both slices once. The tests link the same native slice as the shipped app.
 host=$(uname -m)

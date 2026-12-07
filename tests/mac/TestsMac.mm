@@ -2,6 +2,7 @@
 #import <QuartzCore/CALayer.h>
 #import "mac/MacApp.h"
 #include "../Preview.h"
+#include "../Test.h"
 #include "core/Core.h"
 #include <algorithm>
 #include <cmath>
@@ -510,7 +511,11 @@ void checkCardPixels() {
     AppConfig config;
     config.rows = {{{ProviderKind::Codex, {}}, {}}};
     config.rows.front().quota.windows = {{"Week", 0, 0}};
+    constexpr int64_t now = 1000;
     View state;
+    state.now = now;
+    config.rows.front().quota.fetchedEpoch = now;
+    require(!isQuotaStale(config.rows.front().quota, now), "opacity fixture requires fresh quota");
     constexpr PreviewPixel backdrop{182, 19, 207, 255};
     for (bool light : {false, true}) {
         state.light = light;

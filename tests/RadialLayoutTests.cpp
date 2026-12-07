@@ -141,6 +141,10 @@ void renderedInkContrast(bool light) {
         {{ProviderKind::Codex, {}}, {}}, {{ProviderKind::Claude, {}}, {}}, {{ProviderKind::Antigravity, {}}, {}}};
     config.rows.front().quota.windows = {{"Week", 0, 0}};
     config.rows.front().quota.savedResets = 1;
+    constexpr int64_t now = 1000;
+    view.now = now;
+    config.rows.front().quota.fetchedEpoch = now;
+    require(!isQuotaStale(config.rows.front().quota, now), "opacity fixture requires fresh quota");
     constexpr std::array surfaces{std::pair{Face::Gadget, false}, std::pair{Face::Gadget, true},
                                   std::pair{Face::Settings, false}};
     for (const auto& [face, compact] : surfaces) {
