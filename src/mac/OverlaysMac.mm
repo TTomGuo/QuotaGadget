@@ -94,7 +94,7 @@ NSPoint menuOrigin(NSPoint anchor, NSRect work, const Layout& menu, NSWindow* co
 }
 - (BOOL)fetchingRow:(const AccountRow*)row {
     return row && std::ranges::any_of(jobs, [&](const auto& job) {
-        return mergeRefresh(job->result, row->account, false);
+        return isFetchFor(job->result, row->account);
     });
 }
 - (void)showResetStatus {
@@ -110,11 +110,13 @@ NSPoint menuOrigin(NSPoint anchor, NSRect work, const Layout& menu, NSWindow* co
 }
 - (void)showResetConfirmation {
     const auto* row = model->selectedResetRow();
-    if (!row || !canUseSavedReset(*row) || model->view.resetting || [self fetchingRow:row]) {
+    const auto* target = model->confirmResetRow([self fetchingRow:row]);
+    if (!target) {
         [self hideQuickMenu];
+        [self showResetStatus];
         return;
     }
-    menuLayout = makeMacPopupMenuLayout(buildResetConfirmation(*row), model->view.light);
+    menuLayout = makeMacPopupMenuLayout(buildResetConfirmation(*target), model->view.light);
     menuLayout.glass = false;
     const NSRect old = menuPanel.frame, work = menuPanel.screen.visibleFrame;
     const auto origin = menuOrigin(NSMakePoint(NSMinX(old), NSMaxY(old)), work, menuLayout,

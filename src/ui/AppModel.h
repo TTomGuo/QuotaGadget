@@ -32,6 +32,7 @@ struct AppModel {
     WorkerEffects acceptWorkerResult(WorkerResult&, int64_t now);
     const AccountRow* selectResetRow(Hit);
     const AccountRow* selectedResetRow();
+    const AccountRow* confirmResetRow(bool fetching);
     std::optional<ConsumeResetTask> prepareReset(bool fetching);
 
     bool toggleSetting(bool&);
@@ -46,6 +47,7 @@ private:
     std::optional<AccountSpec> resetTarget;
     std::string resetEmail;
     std::string resetAccountId;
+    std::wstring_view resetBlockedReason(const AccountRow* row, bool fetching) const;
     WorkerEffects accept(ConsumeResetTask&, int64_t);
     WorkerEffects accept(FetchResult&, int64_t now);
     WorkerEffects accept(AddAccountResult&, int64_t);

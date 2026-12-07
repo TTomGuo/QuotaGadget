@@ -127,10 +127,38 @@ const AccountRow* AppModel::selectedResetRow() {
            row->quota.codexAccountId == resetAccountId ? &*row : nullptr;
 }
 
+std::wstring_view AppModel::resetBlockedReason(const AccountRow* row, bool fetching) const {
+    if (view.resetting) return L"A saved reset is already in progress.";
+    if (!row) return L"Account changed — open the menu again.";
+    if (fetching) return L"Still refreshing — try again in a moment.";
+    if (!canUseSavedReset(*row)) {
+        const auto& quota = row->quota;
+        if (quota.savedResets > 0 && quota.error.empty() && !quota.windows.empty())
+            return L"Quota is already at 100%.";
+        return L"Saved reset is no longer available.";
+    }
+    return {};
+}
+
+const AccountRow* AppModel::confirmResetRow(bool fetching) {
+    if (!resetTarget) return nullptr;
+    const auto* row = selectedResetRow();
+    if (const auto reason = resetBlockedReason(row, fetching); !reason.empty()) {
+        resetTarget.reset();
+        view.status = reason;
+        return nullptr;
+    }
+    return row;
+}
+
 std::optional<ConsumeResetTask> AppModel::prepareReset(bool fetching) {
+    if (!resetTarget) return {};
     const auto* row = selectedResetRow();
     resetTarget.reset();
-    if (!row || fetching || view.resetting || !canUseSavedReset(*row)) return {};
+    if (const auto reason = resetBlockedReason(row, fetching); !reason.empty()) {
+        view.status = reason;
+        return {};
+    }
     if (options.isolated) {
         view.status = L"Saved resets are unavailable in isolated mode.";
         return {};
@@ -146,13 +174,6 @@ WorkerEffects AppModel::accept(ConsumeResetTask& task, int64_t) {
     view.status = utf8ToWide(task.error);
     if (task.error.empty()) return {{&task.account, 1}, true};
     return {};
-}
-
-bool mergeRefresh(WorkerResult& pending, const AccountSpec& account, bool manual) {
-    auto* fetch = std::get_if<FetchResult>(&pending);
-    if (!fetch || !(fetch->account == account)) return false;
-    if (manual && !fetch->manual) fetch->repeatManual = true;
-    return true;
 }
 
 WorkerEffects AppModel::acceptWorkerResult(WorkerResult& result, int64_t now) {

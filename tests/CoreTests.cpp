@@ -530,10 +530,12 @@ void typedWorker() {
     const auto home = joinPath(temporaryDirectory(), L"quota-worker-" + randomPathId());
     const AccountSpec invalid{ProviderKind::Codex, joinPath(home, L"outside")};
     queue.start(window, FetchResult{invalid, home, false, false, {}});
-    require(queue.fetching() && queue.mergeRefresh(invalid, true), "Merge refresh while queued");
+    require(queue.fetching() && queue.fetching(invalid) && !queue.fetching({invalid.provider, home}) &&
+                queue.mergeRefresh(invalid, true), "query and merge a refresh while queued");
     auto message = queue.finish(receiveWorkerMessage(window));
     auto* result = message ? std::get_if<FetchResult>(&*message) : nullptr;
-    require(result && result->repeatManual && result->quota.error == "Invalid profile" && queue.empty(),
+    require(result && result->repeatManual && result->quota.error == "Invalid profile" && queue.empty() &&
+                !queue.fetching(invalid),
             "Finished fetch result lands in typed variant");
     require(!queue.finish(0), "Unknown completion is ignored");
 

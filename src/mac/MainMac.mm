@@ -201,6 +201,7 @@ using namespace qg;
     case Action::ConfirmReset: {
         if (auto task = model->prepareReset([self fetchingRow:model->selectedResetRow()]))
             [self startJob:std::move(*task)];
+        else [self showResetStatus];
         return;
     }
     case Action::Refresh: [self refresh:YES]; break;

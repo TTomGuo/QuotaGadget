@@ -66,6 +66,20 @@ void executeWorkerTask(WorkerResult& result, CancelToken stop) {
     std::visit([&](auto& task) { executeTask(task, stop); }, result);
 }
 
+bool isFetchFor(const WorkerResult& pending, const AccountSpec& account) noexcept {
+    const auto* fetch = std::get_if<FetchResult>(&pending);
+    return fetch && fetch->account == account;
+}
+
+bool mergeRefresh(WorkerResult& pending, const AccountSpec& account, bool manual) {
+    if (!isFetchFor(pending, account)) return false;
+    if (manual) {
+        auto& fetch = std::get<FetchResult>(pending);
+        if (!fetch.manual) fetch.repeatManual = true;
+    }
+    return true;
+}
+
 #ifdef _WIN32
 struct WorkerQueue::Job {
     HWND window;
@@ -113,6 +127,10 @@ bool WorkerQueue::mergeRefresh(const AccountSpec& account, bool manual) {
 bool WorkerQueue::fetching() const {
     return std::ranges::any_of(jobs,
                        [](const auto& job) { return std::holds_alternative<FetchResult>(job.payload); });
+}
+
+bool WorkerQueue::fetching(const AccountSpec& account) const {
+    return std::ranges::any_of(jobs, [&](const auto& job) { return isFetchFor(job.payload, account); });
 }
 
 void WorkerQueue::cancelSignIn() noexcept {

@@ -103,7 +103,7 @@ void GadgetWindow::widgetMenu(POINT point) {
     POINT client = point;
     ScreenToClient(hwnd, &client);
     const auto* row = model.selectResetRow(layout.hit(dips(client.x), dips(client.y)));
-    const bool busy = model.view.resetting || (row && jobs.mergeRefresh(row->account, false));
+    const bool busy = model.view.resetting || (row && jobs.fetching(row->account));
     std::optional<RECT> compactCard;
     if (model.config.compact && !GetWindowRect(hwnd, &compactCard.emplace())) return;
     menu.show(hwnd, point, false, model.view.light, buildWidgetContextMenu(model.config.compact, row, busy), compactCard);
@@ -122,8 +122,18 @@ void GadgetWindow::releasePointer() {
     }
 }
 void GadgetWindow::clearTip() {
+    resetStatusAnchor.reset();
     tooltip.hide();
     updatePointer({});
+}
+
+void GadgetWindow::showResetStatus() {
+    if (model.view.status.empty() || !IsWindowVisible(hwnd)) return;
+    POINT anchor{};
+    if (!GetCursorPos(&anchor)) return;
+    const auto placement = model.config.compact ? TooltipPlacement::HorizontalBar : TooltipPlacement::SideWing;
+    tooltip.show(hwnd, anchor, dpi, model.view.light, model.view.status, placement);
+    resetStatusAnchor = anchor;
 }
 
 void GadgetWindow::updatePointer(Hit target) {
@@ -181,6 +191,13 @@ bool GadgetWindow::movable(Action action) const {
 void GadgetWindow::mouseMove(LPARAM lp) {
     if (!captured) {
         if (menu.visible()) return;
+        if (resetStatusAnchor) {
+            POINT p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+            // Even showing the Normal hover bar can dismiss the shared tooltip.
+            if (ClientToScreen(hwnd, &p) && std::abs(dips(p.x - resetStatusAnchor->x)) <= 4 &&
+                std::abs(dips(p.y - resetStatusAnchor->y)) <= 4) return;
+            resetStatusAnchor.reset();
+        }
         model.view.hovered = true;
         cancelHoverCheck();
         if (showsHoverControls()) updateHoverBar();
@@ -255,22 +272,26 @@ void GadgetWindow::activate(const Hit& button) {
     switch (button.action) {
     case Action::UseReset: {
         const auto* row = model.selectedResetRow();
-        if (row && canUseSavedReset(*row) && !model.view.resetting && !jobs.mergeRefresh(row->account, false))
-            menu.replace(buildResetConfirmation(*row));
-        else menu.hide();
+        if (const auto* target = model.confirmResetRow(row && jobs.fetching(row->account)))
+            menu.replace(buildResetConfirmation(*target));
+        else {
+            menu.hide();
+            showResetStatus();
+        }
         return;
     }
     case Action::ConfirmReset: {
         const auto* row = model.selectedResetRow();
-        if (auto task = model.prepareReset(row && jobs.mergeRefresh(row->account, false))) {
+        if (auto task = model.prepareReset(row && jobs.fetching(row->account))) {
             try {
                 jobs.start(hwnd, std::move(*task));
-                SetTimer(hwnd, spinTimer, 33, nullptr);
             } catch (...) {
                 model.view.resetting.reset();
                 throw;
             }
-        }
+            SetTimer(hwnd, spinTimer, 33, nullptr);
+            arrange();
+        } else showResetStatus();
         return;
     }
     case Action::Refresh:

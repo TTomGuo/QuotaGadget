@@ -13,6 +13,25 @@ struct Fixture : FileFixture {
     AccountSpec owned{ProviderKind::Codex, joinPath(joinPath(home, L"profiles"), randomPathId())};
 };
 
+void fetchQuery() {
+    Fixture f;
+    const AccountSpec otherProfile{f.owned.provider, joinPath(f.owned.profileDir, L"other")};
+    const AccountSpec otherProvider{ProviderKind::Claude, f.owned.profileDir};
+    for (bool manual : {false, true}) {
+        for (bool repeat : {false, true}) {
+            const WorkerResult pending = FetchResult{f.owned, f.home, manual, repeat, {}};
+            const auto& fetch = std::get<FetchResult>(pending);
+            require(isFetchFor(pending, f.owned) && !isFetchFor(pending, otherProfile) &&
+                        !isFetchFor(pending, otherProvider) && fetch.repeatManual == repeat,
+                    "only the same provider and profile match, without changing refresh coalescing");
+        }
+    }
+    const WorkerResult others[]{AddAccountResult{f.owned, f.home, false, {}, false, false, {}},
+                                DiscoverResult{{f.owned}}, AppUpdateTaskResult{}, ConsumeResetTask{f.owned, f.home, {}}};
+    for (const auto& pending : others)
+        require(!isFetchFor(pending, f.owned), "other jobs do not count as quota fetches");
+}
+
 void mergeFetches() {
     Fixture f;
     AppModel model(f.options);
@@ -104,6 +123,72 @@ void savedResetSelection() {
     model.selectResetRow({Action::Detail, 0, {}});
     rows.erase(rows.begin());
     require(!model.prepareReset(false), "removed account cannot be reset");
+}
+
+void resetDiagnostics() {
+    Fixture f;
+    enum class Change { None, Full, Error, NoCredits, NoWindows, Removed, Email, Workspace };
+    for (auto change : {Change::None, Change::Full, Change::Error, Change::NoCredits,
+                        Change::NoWindows, Change::Removed, Change::Email, Change::Workspace}) {
+        for (unsigned flags = 0; flags < 8; ++flags) {
+            for (bool confirm : {false, true}) {
+                const bool busy = (flags & 1) != 0, fetching = (flags & 2) != 0, isolated = (flags & 4) != 0;
+                AppModel model(f.options);
+                model.options.isolated = isolated;
+                model.config.rows = {{f.owned, {}}};
+                auto& row = model.config.rows.front();
+                row.quota.savedResets = 2;
+                row.quota.windows = {{"5h", 0, 0}, {"Week", 14, 0}};
+                row.quota.email = "fixture@example.test";
+                row.quota.codexAccountId = "acct_fixture";
+                require(model.selectResetRow({Action::Detail, 0, {}}) == &row, "select valid reset fixture");
+                if (confirm)
+                    require(model.confirmResetRow(false) == &row, "opening confirmation leaves the target armed");
+                model.view.status = L"Previous feedback.";
+                if (busy) model.view.resetting = f.local;
+                switch (change) {
+                case Change::None: break;
+                case Change::Full: row.quota.windows.back().usedPercent = 0; break;
+                case Change::Error: row.quota.error = "Fixture unavailable"; break;
+                case Change::NoCredits: row.quota.savedResets = 0; break;
+                case Change::NoWindows: row.quota.windows.clear(); break;
+                case Change::Removed: model.config.rows.clear(); break;
+                case Change::Email: row.quota.email = "changed@example.test"; break;
+                case Change::Workspace: row.quota.codexAccountId = "acct_changed"; break;
+                }
+                std::wstring_view expected;
+                if (busy) expected = L"A saved reset is already in progress.";
+                else if (change == Change::Removed || change == Change::Email || change == Change::Workspace)
+                    expected = L"Account changed — open the menu again.";
+                else if (fetching) expected = L"Still refreshing — try again in a moment.";
+                else if (change == Change::Full) expected = L"Quota is already at 100%.";
+                else if (change != Change::None) expected = L"Saved reset is no longer available.";
+                else if (confirm && isolated) expected = L"Saved resets are unavailable in isolated mode.";
+
+                if (confirm) {
+                    auto task = model.prepareReset(fetching);
+                    require(task.has_value() == expected.empty() && model.view.status == expected,
+                            "Confirm dispatches once or explains why reset is blocked");
+                    require((model.view.resetting == f.local) == busy &&
+                                (model.view.resetting == f.owned) == task.has_value(),
+                            "Confirm never changes the active reset on rejection");
+                } else {
+                    const auto* target = model.confirmResetRow(fetching);
+                    if (expected.empty()) {
+                        require(target == &row && model.selectedResetRow() == &row && !model.view.resetting &&
+                                    model.view.status == L"Previous feedback.",
+                                "Use Reset only opens confirmation, including in isolated mode");
+                        continue;
+                    }
+                    require(!target && model.view.status == expected && (model.view.resetting == f.local) == busy,
+                            "Use Reset explains the block without starting or replacing a reset");
+                }
+                require(!model.selectedResetRow() && !model.confirmResetRow(false) && !model.prepareReset(false) &&
+                            model.view.status == expected,
+                        "stale or duplicate actions leave feedback untouched after disarming the target");
+            }
+        }
+    }
 }
 
 void accountChanges() {
@@ -273,6 +358,8 @@ void appUpdates() {
 
 void appModelTests() {
     savedResetSelection();
+    resetDiagnostics();
+    fetchQuery();
     mergeFetches();
     accountChanges();
     opacityGesture();

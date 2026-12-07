@@ -45,6 +45,7 @@ private:
     RECT atPress{};
     std::optional<POINT> anchorOrigin;
     std::optional<POINT> placedOrigin;
+    std::optional<POINT> resetStatusAnchor;
     bool captured = false;
     bool moved = false;
     bool animating = false;
@@ -65,6 +66,7 @@ private:
     void widgetMenu(POINT screenPoint);
     void close();
     void clearTip();
+    void showResetStatus();
     void updatePointer(Hit target);
     void hover(LPARAM, const Hit&);
     void activate(const Hit&);

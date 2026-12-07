@@ -474,7 +474,7 @@ void checkResetMenu() {
         target.quota.error = "Fixture unavailable";
         checkDisabled(L"Unavailable (2 saved)");
         target.quota.error.clear();
-        const auto checkDismissal = [&](auto dismiss, bool confirm = false) {
+        const auto confirmMenu = [&] {
             auto menu = open();
             const auto panel = app->menuPanel;
             checkMenuRows(app->menuLayout, buildWidgetContextMenu(compact, &target));
@@ -489,12 +489,24 @@ void checkResetMenu() {
                 std::ranges::none_of(app->menuLayout.items, [](const Item& i) {
                     return i.text == L"Codex · second@example.test";
                 })) throw std::runtime_error("Use Reset must confirm the selected account inside the same panel");
-            dismiss(menu);
-            const auto& status = app->model->view.status;
-            if (app->menuPanel.visible || !app->jobs.empty() || app->model->view.resetting ||
-                (confirm ? status != L"Saved resets are unavailable in isolated mode." : !status.empty()))
-                throw std::runtime_error("only Confirm may reach the isolated reset guard");
+            return menu;
+        };
+        const auto checkClosed = [&](std::wstring_view expected) {
+            require(!app->menuPanel.visible && app->jobs.empty() && !app->model->view.resetting &&
+                        target.quota.savedResets == 2 && app->model->view.status == expected &&
+                        app->tooltip.visible == !expected.empty(),
+                    "dismissal or rejection closes the menu without spending a credit and only rejection shows status");
+            if (!expected.empty()) {
+                auto tip = (DrawingView*)app->tooltip.contentView;
+                require(std::ranges::any_of(tip->drawing->items, [&](const Item& item) {
+                            return item.mark == Mark::Text && item.text == expected;
+                        }), "visible reset tooltip shows the exact status message");
+            }
             app->model->view.status.clear();
+        };
+        const auto checkDismissal = [&](auto dismiss) {
+            dismiss(confirmMenu());
+            checkClosed({});
         };
         checkDismissal([&](NSView* menu) { click(menu, actionPoint(app->menuLayout, Action::CancelReset)); });
         checkDismissal(escape);
@@ -503,7 +515,19 @@ void checkResetMenu() {
             above = true;
         }
         checkDismissal([&](NSView*) { [NSApp sendEvent:mouse(card, NSMakePoint(1, 1), NSEventTypeOtherMouseDown)]; });
-        checkDismissal([&](NSView* menu) { click(menu, actionPoint(app->menuLayout, Action::ConfirmReset)); }, true);
+        auto menu = confirmMenu();
+        click(menu, actionPoint(app->menuLayout, Action::ConfirmReset));
+        checkClosed(L"Saved resets are unavailable in isolated mode.");
+        for (const auto action : {Action::UseReset, Action::ConfirmReset}) {
+            auto menu = action == Action::UseReset ? open() : confirmMenu();
+            auto fetch = std::make_shared<MacJob>(FetchResult{target.account, app->model->home, false, false, {}});
+            app->jobs.push_back(fetch);
+            click(menu, actionPoint(app->menuLayout, action));
+            require(app->jobs.size() == 1 && app->jobs.back() == fetch && !std::get<FetchResult>(fetch->result).repeatManual,
+                    "racing reset does not change the queued fetch or start work");
+            app->jobs.pop_back();
+            checkClosed(L"Still refreshing — try again in a moment.");
+        }
     }
 }
 

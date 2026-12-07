@@ -325,18 +325,78 @@ void resetMenuFixture(const std::wstring& home, const AccountSpec& account) {
                         menu.items[1].label == L"Reset quota to 100%? (2 saved)" && card.jobs.empty(),
                     "Use Reset changes the same popup to confirmation for the hit account");
         };
+        const auto didNotConsume = [&] {
+            return card.jobs.empty() && target.quota.savedResets == 2 &&
+                   (fileExists(calls) ? readFileBytes(calls) : std::string{}) == before;
+        };
         const auto checkDismissal = [&](auto dismiss) {
             confirmMenu();
             dismiss();
-            require(!menu.visible() && card.jobs.empty() && (fileExists(calls) ? readFileBytes(calls) : std::string{}) == before,
-                    "dismissal closes the menu without invoking the mock app-server");
+            require(!menu.visible() && didNotConsume() && card.model.view.status.empty() && !card.tooltip.visible(),
+                    "dismissal closes the menu without spending a credit or showing status");
         };
         checkDismissal([&] { menuClick(Action::CancelReset); });
         checkDismissal([&] { SendMessageW(resetPopup, WM_KEYDOWN, VK_ESCAPE, 0); });
         above = true;
         checkDismissal([&] { SendMessageW(resetPopup, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(-10, -10)); });
+
+        ShowWindow(popup.hwnd, SW_SHOWNOACTIVATE);
+        for (const auto action : {Action::UseReset, Action::ConfirmReset}) {
+            for (const auto reason : {L"Quota is already at 100%.", L"A saved reset is already in progress.",
+                                      L"Saved resets are unavailable in isolated mode."}) {
+                const std::wstring_view expected = reason;
+                const bool full = expected == L"Quota is already at 100%.";
+                const bool busy = expected == L"A saved reset is already in progress.";
+                const bool isolated = !full && !busy;
+                if (isolated && action == Action::UseReset) continue;
+                if (action == Action::UseReset) open();
+                else confirmMenu();
+                if (full) target.quota.windows.back().usedPercent = 0;
+                if (busy) card.model.view.resetting = rows.front().account;
+                card.model.options.isolated = isolated;
+                POINT cursor{};
+                require(GetCursorPos(&cursor) && SetWindowPos(popup.hwnd, nullptr,
+                            std::min(cursor.x, monitor.rcWork.left) - card.pixels(card.layout.width) - 64, cursor.y,
+                            0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE),
+                        "put the visible tooltip owner off-screen without moving the user's cursor");
+                menuClick(action);
+                require(!menu.visible() && didNotConsume() && card.model.view.resetting.has_value() == busy &&
+                            card.model.view.status == expected && card.tooltip.visible() && card.resetStatusAnchor,
+                        "racing reset action closes the menu and shows its reason without spending a credit");
+
+                POINT anchor = *card.resetStatusAnchor;
+                require(ScreenToClient(popup.hwnd, &anchor), "read the reset status anchor in client coordinates");
+                const auto statusPoint = [&](int dx, int dy) { return MAKELPARAM(anchor.x + dx, anchor.y + dy); };
+                const int slop = card.dpi * 4 / 96;
+                for (int dx : {-slop, 0, slop}) {
+                    for (int dy : {-slop, 0, slop}) {
+                        SendMessageW(popup.hwnd, WM_MOUSEMOVE, 0, statusPoint(dx, dy));
+                        require(card.tooltip.visible() && card.resetStatusAnchor,
+                                "synthetic mouse moves within the four-DIP box keep reset feedback visible");
+                    }
+                }
+                SendMessageW(popup.hwnd, WM_MOUSEHOVER, 0, statusPoint(0, 0));
+                require(card.tooltip.visible(), "a queued hover does not replace reset feedback");
+                SendMessageW(popup.hwnd, WM_MOUSEMOVE, 0, action == Action::UseReset
+                                 ? statusPoint(slop + 1, 0) : statusPoint(0, -slop - 1));
+                require(!card.tooltip.visible() && !card.resetStatusAnchor && card.model.view.status == expected,
+                        "moving past four DIP in either axis restores normal hover");
+                SendMessageW(popup.hwnd, WM_MOUSEHOVER, 0, rowPoint);
+                require(card.tooltip.visible(), "normal account detail can show again after moving");
+                target.quota.windows.back().usedPercent = 12;
+                card.model.view.resetting.reset();
+                card.model.options.isolated = false;
+                card.model.view.status.clear();
+                card.clearTip();
+                card.hideHoverBar();
+            }
+        }
+        ShowWindow(popup.hwnd, SW_HIDE);
         confirmMenu();
         menuClick(Action::ConfirmReset);
+        require(std::ranges::any_of(card.layout.items, [](const Item& item) {
+                    return item.mark == Mark::Refresh && item.ink == Ink::Accent;
+                }), "Confirm lays out the accent spinner before the first timer tick");
         const auto deadline = steadyMillis() + 15000;
         while (!card.jobs.empty() && steadyMillis() < deadline) {
             MSG finished{};

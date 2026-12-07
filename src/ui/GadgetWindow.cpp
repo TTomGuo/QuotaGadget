@@ -193,7 +193,7 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
         mouseMove(lp);
         return 0;
     case WM_MOUSEHOVER:
-        if (!menu.visible()) hover(lp, hit(lp));
+        if (!menu.visible() && !resetStatusAnchor) hover(lp, hit(lp));
         return 0;
     case WM_MOUSELEAVE:
         clearTip();
@@ -363,11 +363,7 @@ void GadgetWindow::done(LPARAM message) {
         model.view.spin = 0;
     }
     arrange();
-    if (std::holds_alternative<ConsumeResetTask>(*result) && !model.view.status.empty() && IsWindowVisible(hwnd)) {
-        POINT anchor{};
-        GetCursorPos(&anchor);
-        tooltip.show(hwnd, anchor, dpi, model.view.light, model.view.status, TooltipPlacement::SideWing);
-    }
+    if (std::holds_alternative<ConsumeResetTask>(*result)) showResetStatus();
     updateTray();
 }
 

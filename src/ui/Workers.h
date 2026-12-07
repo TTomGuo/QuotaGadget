@@ -47,6 +47,7 @@ struct AppUpdateTaskResult {
 using WorkerResult = std::variant<FetchResult, AddAccountResult, DiscoverResult, AppUpdateTaskResult, ConsumeResetTask>;
 
 void executeWorkerTask(WorkerResult&, CancelToken);
+bool isFetchFor(const WorkerResult& pending, const AccountSpec& account) noexcept;
 bool mergeRefresh(WorkerResult&, const AccountSpec&, bool manual);
 
 #ifdef _WIN32
@@ -61,6 +62,7 @@ public:
     void start(HWND window, WorkerResult task);
     bool mergeRefresh(const AccountSpec& account, bool manual);
     bool fetching() const;
+    bool fetching(const AccountSpec& account) const;
     bool empty() const noexcept { return jobs.empty(); }
     void cancelSignIn() noexcept;
     void cancelAll() noexcept;
