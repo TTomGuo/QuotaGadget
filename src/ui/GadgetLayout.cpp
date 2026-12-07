@@ -126,6 +126,13 @@ std::wstring percent(const QuotaWindow& window) {
     return label;
 }
 
+std::wstring formatFreshnessAge(int64_t age) {
+    if (age < 60) return L"just now";
+    if (age < 3600) return std::to_wstring(age / 60) + L"m ago";
+    if (age < 86400) return std::to_wstring(age / 3600) + L"h ago";
+    return std::to_wstring(age / 86400) + L"d ago";
+}
+
 struct PrimaryWindows {
     const QuotaWindow* five{};
     const QuotaWindow* week{};
@@ -187,6 +194,20 @@ struct GadgetBuilder : Builder {
         else add(providerMark(row.account.provider), center);
         if (row.quota.savedResets > 0) resetBadge(gauge, row.quota.savedResets);
     }
+    bool haloFits(Rect halo) const {
+        return halo.x >= out.viewport.x && halo.x + halo.w <= out.viewport.x + out.viewport.w;
+    }
+    void claudeWarning(Rect gauge, const AccountQuota& quota) {
+        int remaining = 100;
+        for (const auto& w : quota.windows)
+            if (quotaPool(w.name) == "Claude") remaining = std::min(remaining, remainingPercent(w));
+        if (remaining > 20) return;
+        const Rect dot{gauge.x + 20.5f, gauge.y + 20.5f, 6, 6};
+        const Rect halo{dot.x - 1.5f, dot.y - 1.5f, 9, 9};
+        if (!haloFits(halo)) return;
+        add(Mark::Box, halo, Ink::Glass, 4.5f).opacity = *out.glassOpacity;
+        add(Mark::Box, dot, Ink::Primary, 3).rgb = quotaGradient(v.light, remaining / 100.f);
+    }
     void resetBadge(Rect gauge, int count) {
         struct Style {
             float right, bottom, height, overflowWidth, fontSize;
@@ -201,7 +222,7 @@ struct GadgetBuilder : Builder {
         const float right = gauge.x + style.right;
         const Rect pill{right - width, gauge.y + style.bottom - style.height, width, style.height};
         const Rect halo{pill.x - 1.5f, pill.y - 1.5f, pill.w + 3, pill.h + 3};
-        if (compact && (halo.x < out.viewport.x || right + 1.5f > out.viewport.x + out.viewport.w)) return;
+        if (compact && !haloFits(halo)) return;
         add(Mark::Box, halo, Ink::Glass, radius + 1.5f).opacity = *out.glassOpacity;
         auto& fill = add(Mark::Box, pill, Ink::Accent, radius);
         if (v.light) fill.rgb = 0x2563eb;
@@ -249,12 +270,13 @@ struct GadgetBuilder : Builder {
             }
             y += 38;
             if (ag) {
+                const float subTop = y + 4;
                 bool first = true;
                 forEachQuotaWindow(row.quota, [&](const QuotaWindow& w) {
                     if (quotaPool(w.name) != "Claude") return;
                     if (first) {
-                        y += 4;
-                        text({11, y, 40, 19}, L"Claude", 11, Ink::SecondaryText, true);
+                        y = subTop;
+                        text({18, y, 33, 19}, L"Claude", 10.5f, Ink::SecondaryText, true);
                     }
                     const auto kind = quotaPeriod(w.name);
                     radialValue(w,
@@ -265,6 +287,7 @@ struct GadgetBuilder : Builder {
                     first = false;
                     y += 19;
                 });
+                if (!first) add(Mark::Box, {12, subTop + 3, 2, y - subTop - 6}, Ink::Secondary, 1).opacity = .45f;
             }
             if (hovered) out.items[highlight].rect.h = y - top + 8;
             const float hitTop = i == 0 ? top : top - 5.5f;
@@ -295,9 +318,14 @@ struct GadgetBuilder : Builder {
             const auto& row = cfg.rows[i];
             const auto windows = primaryWindows(row);
             if (static_cast<int>(i) == v.hoveredRow) box({x - 3, 4, pitch - 2, 32}, Ink::Tonal, 14);
-            gaugeIcon(row, windows, {x, 7, 26, 26}, 2.8f, 13);
+            const Rect gauge{x, 7, 26, 26};
+            gaugeIcon(row, windows, gauge, 2.8f, 13);
+            if (row.account.provider == ProviderKind::Antigravity) claudeWarning(gauge, row.quota);
             const Rect value{x + 29, 5, 36, out.height - 10};
-            if (const auto* primary = windows.week ? windows.week : windows.single())
+            const auto* primary = windows.single();
+            if (windows.five && windows.week && remainingPercent(*windows.week) <= remainingPercent(*windows.five))
+                primary = windows.week;
+            if (primary)
                 quotaPercent(value, *primary, Align::Left);
             else
                 text(value, L"—", 12, Ink::SecondaryText);
@@ -388,7 +416,14 @@ std::wstring formatAccountTooltip(const AccountRow& row, int64_t now) {
             separator = L", ";
         }
     }
-    if (!quota.windows.empty() && isQuotaStale(quota, now)) tip += L"\nCached quota";
+    if (!quota.windows.empty()) {
+        const bool stale = isQuotaStale(quota, now);
+        if (stale) tip += L"\nCached quota";
+        if (quota.fetchedEpoch > 0 && now >= quota.fetchedEpoch) {
+            tip += stale ? L" · " : L"\nUpdated ";
+            tip += formatFreshnessAge(now - quota.fetchedEpoch);
+        }
+    }
     if (!quota.error.empty()) {
         tip += L'\n';
         tip += utf8ToWide(quota.error);

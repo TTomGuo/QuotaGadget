@@ -300,7 +300,10 @@ void GadgetWindow::activate(const Hit& button) {
     case Action::ToggleCompact:
         if (!IsWindowVisible(hwnd)) visibility(true);
         if (model.toggleSetting(config.compact)) {
-            if (view.face == Face::Settings) stopReorder();
+            if (view.face == Face::Settings) {
+                stopReorder();
+                model.clearUndoRemove(true);
+            }
             view.setFace(Face::Gadget);
         }
         break;
@@ -310,6 +313,7 @@ void GadgetWindow::activate(const Hit& button) {
         break;
     case Action::Done:
         stopReorder();
+        model.clearUndoRemove(true);
         view.setFace(Face::Gadget);
         break;
     case Action::Hide:
@@ -324,6 +328,10 @@ void GadgetWindow::activate(const Hit& button) {
     case Action::Remove:
         stopReorder();
         model.removeAccountRow(button.index);
+        break;
+    case Action::UndoRemove:
+        stopReorder();
+        model.undoRemoveAccount();
         break;
     case Action::AddCodex:
         add(ProviderKind::Codex);

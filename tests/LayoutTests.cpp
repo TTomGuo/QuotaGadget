@@ -290,10 +290,30 @@ void layoutTests() {
             "singleton add availability");
     cfg.rows.push_back({{ProviderKind::Claude, {}}, {}});
     const auto withClaude = makeLayout(cfg, view);
-    require(!hasAction(withClaude, Action::AddClaude) && hasAction(withClaude, Action::AddCodex) &&
-                std::ranges::any_of(withClaude.items,
-                            [](const Item& item) { return item.text == L"✓ Claude" && item.ink == Ink::Secondary; }),
-            "Settings shows a checked, disabled Claude button while another Codex account can be added");
+    for (std::wstring_view label : {L"✓ Claude", L"✓ Antigravity", L"+ Codex"}) {
+        const bool enabled = label == L"+ Codex";
+        const auto item = std::ranges::find(withClaude.items, label, &Item::text);
+        require(item != withClaude.items.end() && item->bold == enabled &&
+                    item->ink == (enabled ? Ink::Primary : Ink::SecondaryText) &&
+                    std::ranges::any_of(withClaude.items, [&](const Item& bg) {
+                        return bg.mark == Mark::Box && bg.rect == item->rect &&
+                               bg.ink == (enabled ? Ink::Tonal : Ink::Track) && bg.opacity == (enabled ? 1.f : .7f);
+                    }) && withClaude.hit(item->rect.x + 5, item->rect.y + 10).action ==
+                              (enabled ? Action::AddCodex : Action::Surface),
+                "only the enabled add pill has strong ink and an action");
+    }
+    require(!hasAction(layout, Action::UndoRemove), "idle Settings has no Undo button");
+    view.canUndoRemove = true;
+    view.status = L"Removed example.";
+    const auto undoLayout = makeLayout(cfg, view);
+    const auto undo = std::ranges::find(undoLayout.items, L"Undo", &Item::text);
+    const auto status = std::ranges::find(undoLayout.items, view.status, &Item::text);
+    require(undo != undoLayout.items.end() && status != undoLayout.items.end() &&
+                undo->rect == Rect{210, status->rect.y + 3, 58, 25} && status->rect.w == 184 &&
+                undoLayout.hit(239, undo->rect.y + 12).action == Action::UndoRemove,
+            "Undo has its own hit target beside the removal message");
+    view.canUndoRemove = false;
+    view.status.clear();
     cfg.rows.pop_back();
     const Hit back = layout.hit(28, 24);
     require(back.action == Action::Done && back.tip == L"Back" && !hasAction(layout, Action::Hide), "Back header and quiet footer");
@@ -367,7 +387,7 @@ void layoutTests() {
     require(tip.find(L"2 saved resets · exp. ") != tip.npos && tip.find(L"5h · 22% · in ") != tip.npos &&
                 tip.find(L" (") != tip.npos,
             "saved reset history and exact local times are present");
-    require(tip.find(L"Cached quota") != tip.npos, "stale data is identified in the account tooltip");
+    require(tip.ends_with(L"\nCached quota · 15m ago"), "stale data is identified in the account tooltip");
     savedResetBadgeTests();
     contextMenuTests();
     hoverBarLayoutTests();

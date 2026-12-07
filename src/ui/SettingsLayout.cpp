@@ -14,12 +14,12 @@ struct SettingsBuilder : Builder {
     bool over(Action a, int i = -1) const { return v.hoveredAction == a && v.hoveredIndex == i; }
     bool down(Action a, int i = -1) const { return v.pressedAction == a && v.pressedIndex == i; }
     void pill(Rect r, Action a, bool enabled) {
-        add(Mark::Box, r, enabled && over(a) ? Ink::Elevated : Ink::Tonal, r.h / 2).opacity =
-            enabled && down(a) ? .65f : 1.f;
+        add(Mark::Box, r, !enabled ? Ink::Track : over(a) ? Ink::Elevated : Ink::Tonal, r.h / 2).opacity =
+            !enabled ? .7f : down(a) ? .65f : 1.f;
     }
     void button(Rect r, const wchar_t* label, Action a, bool enabled = true) {
         pill(r, a, enabled);
-        text(r, label, 11, enabled ? Ink::Primary : Ink::Secondary, true, Align::Center);
+        text(r, label, 11, enabled ? Ink::Primary : Ink::SecondaryText, enabled, Align::Center);
         if (enabled) region(r, a);
     }
     void destructive(Rect r, Action a, int index = -1) {
@@ -98,7 +98,8 @@ struct SettingsBuilder : Builder {
     void statusRow(float y) {
         box({14, y, 258, 31}, Ink::Tonal, 8);
         if (!v.signingIn) {
-            text({22, y, 242, 31}, v.status, 11, Ink::SecondaryText);
+            text({22, y, v.canUndoRemove ? 184.f : 242.f, 31}, v.status, 11, Ink::SecondaryText);
+            if (v.canUndoRemove) button({210, y + 3, 58, 25}, L"Undo", Action::UndoRemove);
             return;
         }
         add(Mark::Refresh, {19, y, 20, 31}, Ink::Secondary).angle = v.spin;
@@ -138,8 +139,9 @@ struct SettingsBuilder : Builder {
         const auto label = busy ? L"Checking…" : !result ? L"Check" : retry ? L"Retry" :
             showDetail ? status.c_str() : status == L"Updated · Reopen app" ? L"✓ Updated" : L"✓ Up to date";
         const float inset = refresh ? 25.f : 0.f;
+        const bool idleCheck = !result && !v.updatingApp;
         auto& title = text({r.x + inset, y, r.w - inset, r.h}, label, needsInstaller ? 10.f : 11.f,
-                           Ink::SecondaryText, false, refresh ? Align::Left : Align::Center);
+                           idleCheck ? Ink::Primary : Ink::SecondaryText, idleCheck, refresh ? Align::Left : Align::Center);
         if (result) title.rgb = warning ? amber : (v.light ? 0x059669 : 0x34d399);
         if (!v.updatingApp) region(r, action, L"Check for updates");
     }
@@ -169,7 +171,7 @@ struct SettingsBuilder : Builder {
         const bool hasAg = cfg.hasProvider(ProviderKind::Antigravity);
         button({190, y, 82, 27}, hasAg ? L"✓ Antigravity" : L"+ Antigravity", Action::AddAntigravity, !v.signingIn && !hasAg);
         y += 27;
-        if (v.signingIn || !v.status.empty()) {
+        if (v.signingIn || v.canUndoRemove || !v.status.empty()) {
             statusRow(y + 6);
             y += 37;
         }

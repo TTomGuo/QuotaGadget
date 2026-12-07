@@ -26,6 +26,8 @@ struct AppModel {
     void saveCacheChecked();
     bool insertAccountRow(const AccountSpec&, bool* cancelReorder = nullptr);
     void removeAccountRow(int index);
+    bool undoRemoveAccount();
+    void clearUndoRemove(bool clearStatus = false);
     void commitAccountReorder(uint64_t now);
     std::optional<AddAccountResult> prepareAddAccount(ProviderKind);
     std::optional<AppUpdateTaskResult> prepareAppUpdate(bool manual, int64_t now);
@@ -43,6 +45,8 @@ struct AppModel {
     bool toggleStartup(bool (*setStartup)(bool), std::wstring_view failureMessage);
 
 private:
+    struct RemovedAccount { AccountRow row; size_t index{}; };
+    std::optional<RemovedAccount> lastRemoved;
     std::optional<int> opacityAtPress;
     std::optional<AccountSpec> resetTarget;
     std::string resetEmail;

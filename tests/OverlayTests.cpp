@@ -118,8 +118,23 @@ void accountTooltipTests() {
     require(tip.starts_with(L"Codex · Pro\nsample@example.test") && tip.find(L"5h · 86%") != tip.npos &&
                 tip.find(L"in 4h48m") != tip.npos && tip.find(L"Wk · 66%") != tip.npos &&
                 tip.find(L"in 6d22h") != tip.npos && tip.find(L" (") != tip.npos &&
-                tip.find(L"1 saved reset") != tip.npos && tip.find(L"Cached quota") != tip.npos,
+                tip.find(L"1 saved reset") != tip.npos && tip.ends_with(L"\nCached quota · 15m ago"),
             "Compact tooltip includes identity, remaining percentages and reset information");
+
+    const auto freshness = [&](int64_t fetched, std::wstring_view expected) {
+        auto row = codex;
+        row.quota.fetchedEpoch = fetched;
+        const auto detail = formatAccountTooltip(row, now);
+        require(detail.substr(detail.rfind(L'\n') + 1) == expected, "freshness reflects the timestamp and stale threshold");
+    };
+    freshness(now - 59, L"Updated just now");
+    freshness(now - 60, L"Updated 1m ago");
+    freshness(now - 900, L"Updated 15m ago");
+    freshness(now - 3599, L"Cached quota · 59m ago");
+    freshness(now - 3600, L"Cached quota · 1h ago");
+    freshness(now - 86400, L"Cached quota · 1d ago");
+    freshness(0, L"Cached quota");
+    freshness(now + 1, L"1 saved reset");
 
     const auto localDecember = [](int day) {
         std::tm date{};
@@ -138,7 +153,7 @@ void accountTooltipTests() {
     earlyDate.quota.savedResets = 1;
     earlyDate.quota.resetExpiries = {dec2};
     const auto earlyTip = formatAccountTooltip(earlyDate, dec1);
-    require(earlyTip.find(L"(Dec 2 01:22)") != earlyTip.npos && earlyTip.ends_with(L"exp. Dec 2") &&
+    require(earlyTip.find(L"(Dec 2 01:22)") != earlyTip.npos && earlyTip.ends_with(L"exp. Dec 2\nUpdated just now") &&
                 earlyTip.find(L"  ") == earlyTip.npos,
             "Single-digit reset dates and expiries have no padding spaces");
 

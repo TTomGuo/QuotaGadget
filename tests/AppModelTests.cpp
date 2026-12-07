@@ -216,7 +216,7 @@ void accountChanges() {
     require(model.config.rows.front().account == f.owned && !model.view.reorder.dragging(),
           "failed reorder restores the original slots and releases the drag");
     model.removeAccountRow(0);
-    require(model.config.rows.size() == 2 && model.config.rows.front().account == f.owned,
+    require(model.config.rows.size() == 2 && model.config.rows.front().account == f.owned && !model.view.canUndoRemove,
           "failed removal restores the row at its original slot");
     const AccountSpec another{ProviderKind::Claude, joinPath(joinPath(f.home, L"profiles"), randomPathId())};
     require(!model.insertAccountRow(another) && model.config.rows.size() == 2,
@@ -239,6 +239,48 @@ void accountChanges() {
     require(model.toggleSetting(model.config.compact) && AppModel(f.options).config.compact &&
               loadConfigFile(f.options.config).rows.size() == 1,
           "successful removal and setting change survive a reload");
+}
+
+void undoRemoval() {
+    Fixture f;
+    AppModel model(f.options);
+    auto& rows = model.config.rows;
+    rows = {{f.local, {}}, {f.owned, {}}, {{ProviderKind::Claude, defaultProfileDir(ProviderKind::Claude)}, {}}};
+    rows[1].quota.email = "alex@example.test";
+    rows[1].quota.windows = {{"5h", 42, 8200}};
+    rows[1].quota.fetchedEpoch = 4600;
+    rows[1].quota.codexAccountId = "fixture-workspace"; // Not serialized.
+    require(model.saveConfigChecked(), "save fixture settings");
+    model.saveCacheChecked();
+    const auto accounts = readFileBytes(f.options.config), cache = readFileBytes(model.cache);
+    model.removeAccountRow(1);
+    require(model.view.canUndoRemove && model.view.status == L"Removed alex." &&
+                loadConfigFile(f.options.config).rows.size() == 2 && Json::parse(readFileBytes(model.cache)).items().empty(),
+            "removal offers one labeled undo and persists immediately");
+    require(model.undoRemoveAccount() && !model.view.canUndoRemove && model.view.status.empty() &&
+                rows.at(1).account == f.owned && rows[1].quota.codexAccountId == "fixture-workspace" &&
+                readFileBytes(f.options.config) == accounts && readFileBytes(model.cache) == cache && !model.undoRemoveAccount(),
+            "undo restores the original slot, live identity, config and quota cache exactly once");
+
+    model.removeAccountRow(1);
+    model.options.config = joinPath(f.home, L"blocked");
+    createDirectories(model.options.config);
+    require(!model.undoRemoveAccount() && rows.size() == 2 && model.config.findAccount(f.owned) == rows.end() &&
+                !model.view.canUndoRemove && model.view.status.starts_with(L"Could not save settings") &&
+                Json::parse(readFileBytes(model.cache)).items().empty(), "failed undo rolls back and retains the save error");
+    model.options.config = f.options.config;
+    require(model.insertAccountRow(f.owned), "re-add fixture");
+    model.removeAccountRow(2);
+    model.view.reorder.begin(2, 0);
+    model.view.reorder.move(60, 0, 100);
+    model.commitAccountReorder(101);
+    require(!model.undoRemoveAccount() && model.view.status.empty(), "committed reorder discards undo and its banner");
+    model.removeAccountRow(0);
+    require(model.insertAccountRow(f.owned) && !model.undoRemoveAccount() && model.view.status.empty(),
+            "adding a different row discards undo");
+    model.removeAccountRow(1);
+    require(model.prepareAddAccount(ProviderKind::Claude) && !model.undoRemoveAccount() && model.view.status.empty(),
+            "beginning sign-in discards pending undo before a worker completes");
 }
 
 void opacityGesture() {
@@ -362,6 +404,7 @@ void appModelTests() {
     fetchQuery();
     mergeFetches();
     accountChanges();
+    undoRemoval();
     opacityGesture();
     signIn();
     appUpdates();

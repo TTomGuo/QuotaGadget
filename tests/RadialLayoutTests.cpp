@@ -490,6 +490,12 @@ void radialLayoutTests() {
             if (item.text == label && item.rect.y == y) return item.rect.x;
         return -1.0f;
     };
+    const auto& claude = textItem(layout, L"Claude");
+    require(claude.rect.x == 18 && claude.rect.w == 33 && claude.size == 10.5f && claude.bold &&
+                claude.ink == Ink::SecondaryText && std::ranges::any_of(layout.items, [&](const Item& item) {
+                    return item.mark == Mark::Box && item.ink == Ink::Secondary && item.opacity == .45f &&
+                           item.radius == 1 && item.rect == Rect{12, claude.rect.y + 3, 2, 32};
+                }), "the indented Claude group has a rail spanning both sub-rows");
     const auto first5h = labelX(textItem(layout, L"86%").rect.y, L"5h");
     require(first5h >= 0 && first5h == labelX(textItem(layout, L"74%").rect.y, L"5h") &&
                 first5h == labelX(textItem(layout, L"100%").rect.y, L"Wk") &&
@@ -585,24 +591,48 @@ void radialLayoutTests() {
                 "compact items flow horizontally and reuse complete account tooltips");
     }
     const auto& compactWeek = textItem(compact, L"38%");
-    const auto& gemini = textItem(compact, L"100%");
+    const auto& gemini = textItem(compact, L"74%");
     require(gemini.rect.x == microArcs[2].rect.x + 29 && gemini.rect.y == 5 && gemini.rect.w == 36 &&
                 gemini.rect.h == 30 && gemini.size == 12 && gemini.bold && gemini.mono && gemini.align == Align::Left &&
-                gemini.rgb == quotaGradient(view.light, 1) &&
+                gemini.rgb == quotaGradient(view.light, .74f) &&
                 std::ranges::count_if(compact.items, [&](const Item& item) {
                     return item.mark == Mark::Text && item.rect.x == gemini.rect.x;
                 }) == 1,
-            "Compact Antigravity shows one centered 12-point bold mono Gemini weekly percentage");
+            "Compact Antigravity shows one centered 12-point bold mono Gemini bottleneck percentage");
     require(compactWeek.rect.x == microArcs.front().rect.x + 29 && compactWeek.bold && compactWeek.mono &&
                 compactWeek.rgb == week.rgb && textItem(compact, L"0%").rgb == lastPercent.rgb &&
                 textItem(compact, L"—").ink == Ink::SecondaryText &&
                 std::ranges::none_of(compact.items,
                              [](const Item& item) {
-                                 return item.text == L"86%" || item.text == L"74%" || item.text == L"1%" ||
+                                 return item.text == L"86%" || item.text == L"100%" || item.text == L"1%" ||
                                         item.text == L"88%" || item.mark == Mark::Gear;
                              }),
-            "compact selects weekly when available, falls back to a single window, and shows unavailable data as "
-            "a dash");
+            "compact shows the lower primary percentage, a single window, or a dash");
+    AppConfig warningCfg;
+    warningCfg.compact = true;
+    warningCfg.rows = cfg.rows;
+    auto& pools = warningCfg.rows[2].quota.windows;
+    pools[1].usedPercent = pools[3].usedPercent; // Tied Gemini windows have the same displayed percent and ink.
+    pools[0].usedPercent = 79;
+    const Rect dot{microArcs[2].rect.x + 20.5f, 27.5f, 6, 6}, halo{dot.x - 1.5f, 26, 9, 9};
+    for (int remaining : {1, 20, 21}) {
+        pools[2].usedPercent = 100 - remaining;
+        const auto pill = makeLayout(warningCfg, view);
+        const auto fill = std::ranges::find(pill.items, dot, &Item::rect);
+        const auto cutout = std::ranges::find(pill.items, halo, &Item::rect);
+        require(textItem(pill, L"74%").rgb == gemini.rgb && (fill != pill.items.end()) == (remaining <= 20) &&
+                    (cutout != pill.items.end()) == (remaining <= 20), "Claude warning threshold leaves tied Gemini value intact");
+        if (remaining <= 20)
+            require(cutout < fill && cutout->ink == Ink::Glass && cutout->radius == 4.5f &&
+                        cutout->opacity == pill.glassOpacity && fill->radius == 3 &&
+                        fill->rgb == quotaGradient(view.light, remaining / 100.f), "warning dot reflects the lowest Claude pool");
+    }
+    pools[0].usedPercent = 99;
+    auto clippedView = view;
+    clippedView.maxWidth = halo.x + 4 + 47;
+    const auto clippedDot = makeLayout(warningCfg, clippedView);
+    require(std::ranges::none_of(clippedDot.items, [&](const Item& i) { return i.rect == halo || i.rect == dot; }),
+            "partially clipped warning is omitted as a unit");
     const Hit refresh{Action::Refresh, -1, L"Refresh"}, expand{Action::ToggleCompact, -1, L"Expand"};
     const auto checkControls = [&](const Layout& pill) {
         const float seam = pill.width - 47;

@@ -39,6 +39,7 @@ enum class Action {
     ReorderAccount,
     Detail,
     Remove,
+    UndoRemove,
     AddCodex,
     AddClaude,
     AddAntigravity,
@@ -76,6 +77,7 @@ struct View {
     void setFace(Face next);
     ProviderKind signingInProvider = ProviderKind::Codex;
     std::optional<AccountSpec> resetting;
+    bool canUndoRemove = false;
     bool manualUpdateFeedback = false;
     std::wstring status;
     std::wstring appUpdateStatus;

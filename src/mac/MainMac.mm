@@ -210,12 +210,16 @@ using namespace qg;
         [[fallthrough]];
     case Action::Settings:
     case Action::Done:
+        if (hit.action != Action::Settings && model->view.face == Face::Settings) model->clearUndoRemove(true);
         model->view.setFace(hit.action == Action::Settings ? Face::Settings : Face::Gadget);
         model->view.reorder.clear();
         if (!cardPanel.visible) [self setCardVisible:YES];
         break;
     case Action::Remove:
         model->removeAccountRow(hit.index);
+        break;
+    case Action::UndoRemove:
+        model->undoRemoveAccount();
         break;
     case Action::AddCodex: [self add:ProviderKind::Codex]; break;
     case Action::AddClaude: [self add:ProviderKind::Claude]; break;

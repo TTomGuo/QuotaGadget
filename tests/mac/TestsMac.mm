@@ -343,7 +343,13 @@ void checkWidgetControls() {
     click(surface, actionPoint(app->layout, Action::AlwaysOnTop));
     if (panel.level != NSNormalWindowLevel || app->model->config.alwaysOnTop || loadConfigFile(fixture.path).alwaysOnTop)
         throw std::runtime_error("Settings Always on top must persist and lower the panel");
+    click(surface, actionPoint(app->layout, Action::Remove));
+    click(surface, actionPoint(app->layout, Action::UndoRemove));
+    require(loadConfigFile(fixture.path).rows.size() == 1 && !app->model->view.canUndoRemove,
+            "native Undo restores the removed account");
+    click(surface, actionPoint(app->layout, Action::Remove));
     click(surface, actionPoint(app->layout, Action::Done));
+    require(!app->model->view.canUndoRemove && app->model->view.status.empty(), "Done discards the removal banner");
     if (app->model->view.face != Face::Gadget || !app->jobs.empty() || effect.alphaValue != 0 ||
         surface.alphaValue != 1 || panel.hasShadow)
         throw std::runtime_error("Settings Done hit target and isolated work suppression");
@@ -650,7 +656,7 @@ void macPresentationTests() {
     const auto quotaTip = makeMacTooltipLayout(formatAccountTooltip(antigravity, now), false, 800, 600);
     constexpr std::wstring_view quotaLines[]{L"Gemini 5h · 92%", L"Gemini Wk · 98%",
                                              L"Claude 5h · 75%", L"Claude Wk · 61%"};
-    if (quotaTip.items.size() != 2 + std::size(quotaLines))
+    if (quotaTip.items.size() != 3 + std::size(quotaLines) || quotaTip.items.back().text != L"Updated just now")
         throw std::runtime_error("Antigravity tooltip must show all four quota windows");
     for (size_t i = 0; i < std::size(quotaLines); ++i) {
         const auto& line = quotaTip.items[i + 2];

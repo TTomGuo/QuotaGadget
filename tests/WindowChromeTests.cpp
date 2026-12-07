@@ -274,6 +274,23 @@ void windowChrome() {
     }
     require(card.jobs.empty() && row.quota.error == "Invalid profile", "the native refresh worker finished locally");
     checkSpin(0);
+
+    card.activate({Action::Settings, -1, {}});
+    const auto clickSettings = [&](Action action) {
+        const auto region = std::ranges::find_if(card.layout.regions, [=](const Region& r) { return r.hit.action == action; });
+        require(region != card.layout.regions.end(), "expected Settings action is visible");
+        const auto r = region->rect;
+        const auto pos = MAKELPARAM(card.pixels(r.x + r.w / 2), card.pixels(r.y + r.h / 2));
+        SendMessageW(popup.hwnd, WM_LBUTTONDOWN, MK_LBUTTON, pos);
+        SendMessageW(popup.hwnd, WM_LBUTTONUP, 0, pos);
+    };
+    clickSettings(Action::Remove);
+    clickSettings(Action::UndoRemove);
+    require(card.model.config.rows.size() == 1 && !card.model.view.canUndoRemove, "native Undo restores the row");
+    clickSettings(Action::Remove);
+    card.activate({Action::ToggleCompact, -1, {}});
+    require(card.model.view.face == Face::Gadget && !card.model.view.canUndoRemove && card.model.view.status.empty(),
+            "leaving Settings via Compact forgets Undo");
 }
 
 void resetMenuFixture(const std::wstring& home, const AccountSpec& account) {

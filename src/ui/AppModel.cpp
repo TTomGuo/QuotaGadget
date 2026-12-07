@@ -1,6 +1,7 @@
 #include "AppModel.h"
 #include "core/Types.h"
 #include "providers/ProviderCommon.h"
+#include <algorithm>
 #include <utility>
 
 namespace qg {
@@ -54,6 +55,7 @@ void AppModel::saveCacheChecked() {
 
 bool AppModel::insertAccountRow(const AccountSpec& account, bool* cancelReorder) {
     if (config.findAccount(account) != config.rows.end()) return false;
+    clearUndoRemove(true);
     if (cancelReorder) *cancelReorder = true;
     view.reorder.clear();
     config.rows.push_back({account, {}});
@@ -65,10 +67,40 @@ void AppModel::removeAccountRow(int index) {
     if (index < 0 || static_cast<size_t>(index) >= config.rows.size()) return;
     view.reorder.clear();
     auto& rows = config.rows;
+    clearUndoRemove();
+    const auto label = utf8ToWide(shortAccountLabel(rows, static_cast<size_t>(index)));
     auto removed = std::move(rows[index]);
     auto next = rows.erase(rows.begin() + index);
-    if (saveConfigChecked()) saveCacheChecked();
-    else rows.insert(next, std::move(removed));
+    if (!saveConfigChecked()) {
+        rows.insert(next, std::move(removed));
+        return;
+    }
+    saveCacheChecked();
+    lastRemoved = RemovedAccount{std::move(removed), static_cast<size_t>(index)};
+    view.canUndoRemove = true;
+    view.status = L"Removed " + label + L".";
+}
+void AppModel::clearUndoRemove(bool clearStatus) {
+    if (clearStatus && view.canUndoRemove) view.status.clear();
+    lastRemoved.reset();
+    view.canUndoRemove = false;
+}
+bool AppModel::undoRemoveAccount() {
+    auto& rows = config.rows;
+    if (!lastRemoved || config.findAccount(lastRemoved->row.account) != rows.end()) {
+        clearUndoRemove(true);
+        return false;
+    }
+    const auto restored = rows.insert(rows.begin() + std::min(lastRemoved->index, rows.size()), std::move(lastRemoved->row));
+    view.reorder.clear();
+    if (!saveConfigChecked()) {
+        rows.erase(restored);
+        clearUndoRemove();
+        return false;
+    }
+    saveCacheChecked();
+    clearUndoRemove(true);
+    return true;
 }
 void AppModel::commitAccountReorder(uint64_t now) {
     auto& drag = view.reorder;
@@ -78,7 +110,8 @@ void AppModel::commitAccountReorder(uint64_t now) {
     if (from != to) {
         ReorderState::moveToSlot(config.rows, from, to);
         saved = saveConfigChecked();
-        if (!saved) ReorderState::moveToSlot(config.rows, to, from);
+        if (saved) clearUndoRemove(true);
+        else ReorderState::moveToSlot(config.rows, to, from);
     }
     drag.finish(saved, now);
 }
@@ -87,6 +120,7 @@ std::optional<AddAccountResult> AppModel::prepareAddAccount(ProviderKind provide
     if (view.signingIn) return {};
     AccountSpec local{provider, defaultProfileDir(provider)};
     if (provider != ProviderKind::Codex && config.hasProvider(provider)) return {};
+    clearUndoRemove(true);
     if (options.isolated) {
         view.status = L"Sign-in is unavailable in isolated mode.";
         return {};
