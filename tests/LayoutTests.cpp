@@ -297,7 +297,7 @@ void layoutTests() {
                     item->ink == (enabled ? Ink::Primary : Ink::SecondaryText) &&
                     std::ranges::any_of(withClaude.items, [&](const Item& bg) {
                         return bg.mark == Mark::Box && bg.rect == item->rect &&
-                               bg.ink == (enabled ? Ink::Tonal : Ink::Track) && bg.opacity == (enabled ? 1.f : .7f);
+                               bg.ink == Ink::Tonal && bg.opacity == (enabled ? 1.f : .45f);
                     }) && withClaude.hit(item->rect.x + 5, item->rect.y + 10).action ==
                               (enabled ? Action::AddCodex : Action::Surface),
                 "only the enabled add pill has strong ink and an action");

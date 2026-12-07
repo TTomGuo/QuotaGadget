@@ -276,7 +276,7 @@ struct GadgetBuilder : Builder {
                     if (quotaPool(w.name) != "Claude") return;
                     if (first) {
                         y = subTop;
-                        text({18, y, 33, 19}, L"Claude", 10.5f, Ink::SecondaryText, true);
+                        text({15, y, 34, 19}, L"Claude", 10.0f, Ink::SecondaryText);
                     }
                     const auto kind = quotaPeriod(w.name);
                     radialValue(w,
@@ -287,7 +287,7 @@ struct GadgetBuilder : Builder {
                     first = false;
                     y += 19;
                 });
-                if (!first) add(Mark::Box, {12, subTop + 3, 2, y - subTop - 6}, Ink::Secondary, 1).opacity = .45f;
+                if (!first) add(Mark::Box, {11, subTop + 3, 2, y - subTop - 6}, Ink::Secondary, 1).opacity = .45f;
             }
             if (hovered) out.items[highlight].rect.h = y - top + 8;
             const float hitTop = i == 0 ? top : top - 5.5f;

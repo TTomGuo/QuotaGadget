@@ -491,10 +491,10 @@ void radialLayoutTests() {
         return -1.0f;
     };
     const auto& claude = textItem(layout, L"Claude");
-    require(claude.rect.x == 18 && claude.rect.w == 33 && claude.size == 10.5f && claude.bold &&
+    require(claude.rect.x == 15 && claude.rect.w == 34 && claude.size == 10.0f && !claude.bold &&
                 claude.ink == Ink::SecondaryText && std::ranges::any_of(layout.items, [&](const Item& item) {
                     return item.mark == Mark::Box && item.ink == Ink::Secondary && item.opacity == .45f &&
-                           item.radius == 1 && item.rect == Rect{12, claude.rect.y + 3, 2, 32};
+                           item.radius == 1 && item.rect == Rect{11, claude.rect.y + 3, 2, 32};
                 }), "the indented Claude group has a rail spanning both sub-rows");
     const auto first5h = labelX(textItem(layout, L"86%").rect.y, L"5h");
     require(first5h >= 0 && first5h == labelX(textItem(layout, L"74%").rect.y, L"5h") &&
