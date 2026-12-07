@@ -166,16 +166,11 @@ struct SettingsBuilder : Builder {
             y += 37;
         }
         y += 12;
-#ifdef __APPLE__
-        constexpr auto startupLabel = L"Launch at login";
-#else
-        constexpr auto startupLabel = L"Start with Windows";
-#endif
         box({14, y, 258, 5 * 34}, Ink::Tonal, 10);
         themeRow(y);
         opacityRow(y += 34);
         preference(y += 34, L"Always on top", cfg.alwaysOnTop, Action::AlwaysOnTop);
-        preference(y += 34, startupLabel, cfg.launchAtStartup, Action::ToggleStartup);
+        preference(y += 34, L"Launch at login", cfg.launchAtStartup, Action::ToggleStartup);
         preference(y += 34, L"Auto-update", cfg.autoUpdateApp, Action::AutoUpdateApp);
         y += 46;
         text({16, y, 46, 24}, appVersionWide, 11, Ink::SecondaryText);

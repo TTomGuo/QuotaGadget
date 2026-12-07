@@ -333,6 +333,16 @@ void requireLayoutTextFit(Measure measure) {
                           [](const Item& item) { return item.text == L"first.middle.last"; }) == 2,
             "both providers display the shared local part");
     view.signingIn = false;
+    for (bool light : {true, false}) {
+        view.light = light;
+        for (bool launchAtStartup : {true, false}) {
+            cfg.launchAtStartup = launchAtStartup;
+            const auto startupSettings = checkedLayout();
+            const auto& label = textItem(startupSettings, L"Launch at login");
+            require(startupSettings.hit(label.rect.x, label.rect.y + label.rect.h / 2).action == Action::ToggleStartup,
+                    "Launch at login identifies the startup toggle in both themes and states");
+        }
+    }
     const float checkSize = textItem(checkedLayout(), L"Check").size;
     view.appUpdateStatus = L"Move to Applications to update";
     require(textItem(checkedLayout(), L"Check").size == checkSize, "background guidance keeps the idle Check label size");
