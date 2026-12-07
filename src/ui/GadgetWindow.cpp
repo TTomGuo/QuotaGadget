@@ -70,7 +70,7 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
             animationFrame(steadyMillis());
         else if (wp == spinTimer) {
             model.view.spin = std::fmod(model.view.spin + 12.f, 360.0f);
-            if (model.view.resetting || model.view.face == Face::Settings) arrange();
+            if (model.config.compact || model.view.resetting || model.view.face == Face::Settings) arrange();
             else if (hoverBar.visible()) updateHoverBar();
         } else if (wp == hoverTimer) {
             if (hoverCheckPending) {

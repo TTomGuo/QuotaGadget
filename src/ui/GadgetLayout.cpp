@@ -278,17 +278,19 @@ struct GadgetBuilder : Builder {
         vertical(firstRow - 4, y + 12, v);
     }
     void compact() {
-        constexpr float pitch = 71;
+        constexpr float pitch = 71, left = 9, clipLeft = 6, buttonWidth = 22, right = 3;
+        constexpr float controlsWidth = 2 * buttonWidth + right, chrome = left + controlsWidth;
         const float content = cfg.rows.empty() ? 80.0f : pitch * static_cast<float>(cfg.rows.size());
-        out.width = std::min(content + 34, std::max(pitch + 34, v.maxWidth));
+        out.width = std::min(content + chrome, std::max(pitch + chrome, v.maxWidth));
         out.height = 40;
         out.cornerRadius = out.height / 2;
-        out.viewport = {6, 0, out.width - 31, out.height};
-        out.maxScroll = content - (out.width - 34);
+        const float controlsX = out.width - controlsWidth;
+        out.viewport = {clipLeft, 0, controlsX - clipLeft, out.height};
+        out.maxScroll = content - (out.width - chrome);
         out.scroll = std::clamp(v.scroll, 0.0f, out.maxScroll);
         clipped = true;
-        float x = 9 - out.scroll;
-        for (size_t i = 0; i < cfg.rows.size() && x < out.width - 25; ++i, x += pitch) {
+        float x = left - out.scroll;
+        for (size_t i = 0; i < cfg.rows.size() && x < controlsX; ++i, x += pitch) {
             if (x + pitch <= out.viewport.x) continue;
             const auto& row = cfg.rows[i];
             const auto windows = primaryWindows(row);
@@ -303,7 +305,14 @@ struct GadgetBuilder : Builder {
         }
         if (cfg.rows.empty()) text({x, 0, 80, out.height}, L"No accounts", 11, Ink::SecondaryText);
         clipped = false;
-        control({out.width - 25, 0, 22, out.height}, Mark::Expand, Action::ToggleCompact, L"Expand");
+        const auto inlineControl = [&](float buttonX, Mark mark, Action action, const wchar_t* tip, float angle = 0) {
+            if (v.hoveredAction == action)
+                add(Mark::Box, {buttonX + 1, 9, 20, 22}, v.light ? Ink::Tonal : Ink::Elevated, 7).opacity =
+                    v.pressedAction == action ? .65f : 1.f;
+            control({buttonX, 0, buttonWidth, out.height}, mark, action, tip, angle);
+        };
+        inlineControl(controlsX, Mark::Refresh, Action::Refresh, L"Refresh", v.spin);
+        inlineControl(controlsX + buttonWidth, Mark::Expand, Action::ToggleCompact, L"Expand");
     }
 };
 } // namespace

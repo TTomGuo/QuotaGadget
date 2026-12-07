@@ -227,6 +227,53 @@ void windowChrome() {
                 "z-order recovery and show do not activate the fixture");
         ShowWindow(popup.hwnd, SW_HIDE);
     }
+
+    // A non-default Claude profile fails locally, so the native click can launch a real worker without credentials.
+    auto& row = card.model.config.rows.front();
+    row.account = {ProviderKind::Claude, joinPath(fixture.home, L"invalid-claude-profile")};
+    card.model.config.compact = true;
+    card.model.view.spin = 348;
+    card.arrange(true);
+    const auto at = [&](float x) { return MAKELPARAM(card.pixels(x), card.pixels(21)); };
+    const auto inlineRefresh = at(card.layout.width - 36), inlineExpand = at(card.layout.width - 14);
+    require(card.hit(inlineRefresh) == Hit{Action::Refresh, -1, L"Refresh"} &&
+                card.hit(inlineExpand) == Hit{Action::ToggleCompact, -1, L"Expand"},
+            "Compact has separate native Refresh and Expand hits and tips");
+    SendMessageW(popup.hwnd, WM_MOUSEHOVER, 0, at(25));
+    for (auto target : {inlineRefresh, inlineExpand, inlineRefresh}) {
+        SendMessageW(popup.hwnd, WM_MOUSEMOVE, 0, target);
+        require(card.tooltip.visible() && !card.hoverBar.visible() && card.model.view.hoveredRow == -1 &&
+                    card.model.view.hoveredAction == card.hit(target).action,
+                "Compact control hover replaces the account tip without opening the floating bar");
+    }
+    card.model.options.isolated = false;
+    SendMessageW(popup.hwnd, WM_LBUTTONDOWN, MK_LBUTTON, inlineRefresh);
+    SendMessageW(popup.hwnd, WM_LBUTTONUP, 0, inlineRefresh);
+    card.model.options.isolated = true;
+    SendMessageW(popup.hwnd, WM_LBUTTONDBLCLK, MK_LBUTTON, inlineRefresh);
+    require(card.jobs.fetching(row.account) && card.model.config.compact && !card.tooltip.visible(),
+            "Compact Refresh starts a quota fetch, clears the tooltip and does not expand on double-click");
+    const auto checkSpin = [&](float angle) {
+        const auto glyph = std::ranges::find_if(card.layout.items, [](const Item& item) {
+            return item.mark == Mark::Refresh && item.ink == Ink::Secondary;
+        });
+        require(card.model.view.spin == angle && glyph != card.layout.items.end() && glyph->angle == angle,
+                "Compact Refresh tracks each native animation tick");
+    };
+    checkSpin(348);
+    for (float angle : {0.f, 12.f, 24.f}) {
+        SendMessageW(popup.hwnd, WM_TIMER, GadgetWindow::spinTimer, 0);
+        checkSpin(angle);
+    }
+    const auto deadline = steadyMillis() + 2000;
+    while (!card.jobs.empty() && steadyMillis() < deadline) {
+        MSG finished{};
+        if (PeekMessageW(&finished, popup.hwnd, WorkerQueue::finishedMessage, WorkerQueue::finishedMessage, PM_REMOVE))
+            DispatchMessageW(&finished);
+        else MsgWaitForMultipleObjects(0, nullptr, FALSE, 50, QS_POSTMESSAGE);
+    }
+    require(card.jobs.empty() && row.quota.error == "Invalid profile", "the native refresh worker finished locally");
+    checkSpin(0);
 }
 
 void resetMenuFixture(const std::wstring& home, const AccountSpec& account) {

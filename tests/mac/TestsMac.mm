@@ -16,11 +16,21 @@
 - (NSEvent*)currentEvent { return self.statusEvent ?: [super currentEvent]; }
 @end
 
+@interface WidgetTestMacApp : MacApp
+@property(nonatomic) NSUInteger manualRefreshes;
+@end
+@implementation WidgetTestMacApp
+- (void)refresh:(BOOL)manual {
+    if (manual) ++_manualRefreshes;
+    [super refresh:manual];
+}
+@end
+
 namespace qg::test {
 int runAll();
 namespace {
 struct WidgetFixture {
-    MacApp* app = [MacApp new];
+    WidgetTestMacApp* app = [WidgetTestMacApp new];
     std::wstring path = joinPath(joinPath(temporaryDirectory(), L"quota-ui-" + randomPathId()), L"accounts.json");
     WidgetFixture(bool noTray = false, bool startup = false) {
         app->model.emplace(AppOptions{path, true, noTray, startup});
@@ -106,7 +116,7 @@ void checkMenuRows(const Layout& popup, const MenuItems& items) {
             throw std::runtime_error("menu vector icon missing, incorrect or drawn on a header");
     }
 }
-void checkToolbarPointer(MacApp* app) {
+void checkToolbarPointer(WidgetTestMacApp* app) {
     auto card = (NSView*)app->card;
     auto bar = (NSView*)app->bar;
     const auto detail = actionPoint(app->layout, Action::Detail);
@@ -146,10 +156,25 @@ void checkToolbarPointer(MacApp* app) {
     click(bar, compact);
     if (!app->model->config.compact || app->barPanel.visible)
         throw std::runtime_error("toolbar single click must switch to Compact and hide the toolbar");
+    const auto refresh = actionPoint(app->layout, Action::Refresh);
     const auto expand = actionPoint(app->layout, Action::ToggleCompact);
+    hover(card, actionPoint(app->layout, Action::Detail));
+    if (!app->tooltip.visible || card.toolTip || app->barPanel.visible)
+        throw std::runtime_error("Compact account detail must show only the custom tooltip");
+    hover(card, refresh);
+    if (![card.toolTip isEqualToString:@"Refresh"] || app->tooltip.visible || app->barPanel.visible ||
+        NSCursor.currentCursor != NSCursor.pointingHandCursor)
+        throw std::runtime_error("Compact Refresh must replace the account tooltip and use the pointing hand");
+    for (NSInteger count : {1, 2}) {
+        const auto calls = app.manualRefreshes;
+        click(card, refresh, count);
+        if (!app->model->config.compact || app.manualRefreshes != calls + 1 || !app->jobs.empty())
+            throw std::runtime_error("Compact Refresh must dispatch a manual refresh without expanding or bypassing isolation");
+    }
     hover(card, expand);
-    if (NSCursor.currentCursor != NSCursor.pointingHandCursor)
-        throw std::runtime_error("Compact expand must use the pointing hand");
+    if (![card.toolTip isEqualToString:@"Expand"] || app->tooltip.visible || app->barPanel.visible ||
+        NSCursor.currentCursor != NSCursor.pointingHandCursor)
+        throw std::runtime_error("Compact Expand must show only its own tooltip and use the pointing hand");
     click(card, expand);
     if (app->model->config.compact) throw std::runtime_error("Compact expand single click was ignored");
 }

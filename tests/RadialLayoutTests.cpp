@@ -555,6 +555,7 @@ void radialLayoutTests() {
     cfg.compact = true;
     view.scroll = 0;
     view.hovered = false;
+    view.spin = 72;
     const auto compact = makeLayout(cfg, view);
     require(compact.height == 40 && compact.cornerRadius == 20 && compact.maxScroll == 0 && compact.cards.empty(),
             "compact is a single frameless capsule with no reorder slots");
@@ -598,21 +599,64 @@ void radialLayoutTests() {
                 std::ranges::none_of(compact.items,
                              [](const Item& item) {
                                  return item.text == L"86%" || item.text == L"74%" || item.text == L"1%" ||
-                                        item.text == L"88%" || item.mark == Mark::Refresh || item.mark == Mark::Gear;
+                                        item.text == L"88%" || item.mark == Mark::Gear;
                              }),
             "compact selects weekly when available, falls back to a single window, and shows unavailable data as "
             "a dash");
-    require(compact.hit(compact.width - 14, 21).action == Action::ToggleCompact &&
-                compact.hit(compact.width - 14, 21).tip == L"Expand" &&
-                !compact.togglesOnDoubleClick(compact.width - 14, 21, view.face) &&
-                compact.togglesOnDoubleClick(25, 21, view.face),
-            "Expand and the compact body can return to normal");
+    const Hit refresh{Action::Refresh, -1, L"Refresh"}, expand{Action::ToggleCompact, -1, L"Expand"};
+    const auto checkControls = [&](const Layout& pill) {
+        const float seam = pill.width - 47;
+        require(pill.viewport.x + pill.viewport.w == seam &&
+                    pill.hit(seam, 21) == refresh && pill.hit(seam + 11, 21) == refresh &&
+                    pill.hit(seam + 21.75f, 21) == refresh && pill.hit(seam + 22, 21) == expand &&
+                    pill.hit(seam + 33, 21) == expand && pill.hit(pill.width - 3, 21).action == Action::Surface &&
+                    !pill.togglesOnDoubleClick(seam + 11, 21, view.face) &&
+                    !pill.togglesOnDoubleClick(seam + 33, 21, view.face),
+                "Compact control hit and tooltip boundaries match the end of the account viewport");
+    };
+    checkControls(compact);
+    require(compact.togglesOnDoubleClick(25, 21, view.face), "the Compact body double-click returns to Normal");
+    for (const auto mark : {Mark::Refresh, Mark::Expand}) {
+        const auto button = std::ranges::find_if(compact.items, [=](const Item& item) { return item.mark == mark; });
+        const bool refreshMark = mark == Mark::Refresh;
+        require(std::ranges::count(compact.items, mark, &Item::mark) == 1 && !button->clipped &&
+                    button->ink == Ink::Secondary && button->angle == (refreshMark ? view.spin : 0) &&
+                    button->rect == Rect{compact.width - (refreshMark ? 47 : 25), 0, 22, 40},
+                "one unclipped, secondary glyph per Compact control; only Refresh rotates");
+    }
+    require(std::ranges::none_of(compact.items, [](const Item& item) { return item.mark == Mark::Box && !item.clipped; }),
+            "Compact controls have no resting highlight");
+    for (bool light : {false, true}) {
+        for (const auto target : {refresh, expand}) {
+            for (const auto down : {Hit{}, target}) {
+                auto pointer = view;
+                pointer.light = light;
+                pointer.setPointer(target, down);
+                const auto pill = makeLayout(cfg, pointer);
+                const auto highlight = [](const Item& item) { return item.mark == Mark::Box && !item.clipped; };
+                const auto pillBox = std::ranges::find_if(pill.items, highlight);
+                require(std::ranges::count_if(pill.items, highlight) == 1 &&
+                            pillBox->rect == Rect{pill.width - (target == refresh ? 46 : 24), 9, 20, 22} &&
+                            pillBox->radius == 7 && pillBox->ink == (light ? Ink::Tonal : Ink::Elevated) &&
+                            pillBox->opacity == (target == down ? .65f : 1.f),
+                        "only the targeted Compact control paints a light/dark hover or pressed pill");
+            }
+        }
+    }
+    auto scrolling = view;
+    for (float maxWidth : {90.f, 127.f, 130.f, 192.5f, 999.f}) {
+        scrolling.maxWidth = maxWidth;
+        for (float scroll : {-1.f, 17.f, 9999.f}) {
+            scrolling.scroll = scroll;
+            checkControls(makeLayout(cfg, scrolling));
+        }
+    }
     view.maxWidth = 130;
     view.scroll = 9999;
     const auto hscroll = makeLayout(cfg, view);
     require(hscroll.width == 130 && hscroll.scroll == hscroll.maxScroll && hscroll.hit(50, 21).index == 3 &&
-                hscroll.hit(116, 21).action == Action::ToggleCompact,
-            "overflow scroll keeps Expand within reach");
+                hscroll.hit(94, 21) == refresh && hscroll.hit(116, 21) == expand,
+            "overflow scroll keeps the final account and both controls within reach");
 
     cfg.compact = false;
     cfg.rows = {cfg.rows[2]};
