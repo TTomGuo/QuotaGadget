@@ -301,8 +301,13 @@ struct GadgetBuilder : Builder {
         vertical(firstRow - 4, y + 12, v);
     }
     void compact() {
+#ifdef _WIN32
+        constexpr float pitch = 71, left = 9, clipLeft = 6, buttonWidth = 22, right = 3;
+        constexpr float controlsWidth = 3 * buttonWidth + right, chrome = left + controlsWidth;
+#else
         constexpr float pitch = 71, left = 9, clipLeft = 6, buttonWidth = 22, right = 3;
         constexpr float controlsWidth = 2 * buttonWidth + right, chrome = left + controlsWidth;
+#endif
         const float content = cfg.rows.empty() ? 80.0f : pitch * static_cast<float>(cfg.rows.size());
         out.width = std::min(content + chrome, std::max(pitch + chrome, v.maxWidth));
         out.height = 40;
@@ -340,7 +345,15 @@ struct GadgetBuilder : Builder {
             control({buttonX, 0, buttonWidth, out.height}, mark, action, tip, angle);
         };
         inlineControl(controlsX, Mark::Refresh, Action::Refresh, L"Refresh", v.spin);
+#ifdef _WIN32
+        if (cfg.taskbar)
+            inlineControl(controlsX + buttonWidth, Mark::Collapse, Action::ModeCompact, L"Compact");
+        else
+            inlineControl(controlsX + buttonWidth, Mark::Taskbar, Action::ModeTaskbar, L"Taskbar");
+        inlineControl(controlsX + 2 * buttonWidth, Mark::Expand, Action::ModeNormal, L"Expand");
+#else
         inlineControl(controlsX + buttonWidth, Mark::Expand, Action::ToggleCompact, L"Expand");
+#endif
     }
 };
 } // namespace
@@ -493,13 +506,34 @@ std::wstring formatTraySummary(const std::vector<AccountRow>& rows, size_t maxCh
     return result;
 }
 
-MenuItems buildTrayContextMenu(bool visible, bool compact) {
+MenuItems buildTrayContextMenu(bool visible, bool compact, bool taskbar) {
+#ifdef _WIN32
+    MenuItems items{{Action::Refresh, L"Refresh", Mark::Refresh}};
+    if (taskbar) {
+        items.push_back({Action::ModeNormal, L"Expand", Mark::Expand});
+        items.push_back({Action::ModeCompact, L"Compact", Mark::Collapse});
+    } else if (compact) {
+        items.push_back({Action::ModeNormal, L"Expand", Mark::Expand});
+        items.push_back({Action::ModeTaskbar, L"Taskbar", Mark::Taskbar});
+    } else {
+        items.push_back({Action::ModeCompact, L"Compact", Mark::Collapse});
+        items.push_back({Action::ModeTaskbar, L"Taskbar", Mark::Taskbar});
+    }
+    items.push_back({Action::Settings, L"Settings", Mark::Gear});
+    items.push_back({Action::Surface, {}});
+    items.push_back({visible ? Action::Hide : Action::Show, visible ? L"Hide" : L"Show",
+                     visible ? Mark::Hide : Mark::Show});
+    items.push_back({Action::Quit, L"Quit", Mark::Close, true});
+    return items;
+#else
+    (void)taskbar;
     return {{Action::Refresh, L"Refresh", Mark::Refresh},
             {Action::ToggleCompact, compact ? L"Expand" : L"Compact", compact ? Mark::Expand : Mark::Collapse},
             {Action::Settings, L"Settings", Mark::Gear},
             {Action::Surface, {}},
             {visible ? Action::Hide : Action::Show, visible ? L"Hide" : L"Show", visible ? Mark::Hide : Mark::Show},
             {Action::Quit, L"Quit", Mark::Close, true}};
+#endif
 }
 
 bool canUseSavedReset(const AccountRow& row) {
@@ -507,8 +541,8 @@ bool canUseSavedReset(const AccountRow& row) {
            std::ranges::any_of(row.quota.windows, [](const auto& w) { return remainingPercent(w) < 100; });
 }
 
-MenuItems buildWidgetContextMenu(bool compact, const AccountRow* row, bool busy) {
-    auto items = buildTrayContextMenu(true, compact);
+MenuItems buildWidgetContextMenu(bool compact, const AccountRow* row, bool busy, bool taskbar) {
+    auto items = buildTrayContextMenu(true, compact, taskbar);
     if (!row || row->account.provider != ProviderKind::Codex || row->quota.savedResets <= 0)
         return items;
     const bool enabled = !busy && canUseSavedReset(*row);
@@ -539,7 +573,7 @@ MenuItems buildResetConfirmation(const AccountRow& row) {
 Layout makeLayout(const AppConfig& config, const View& view) {
     if (view.face == Face::Settings) return makeSettingsLayout(config, view);
     GadgetBuilder builder(config, view);
-    if (config.compact)
+    if (config.compact || config.taskbar)
         builder.compact();
     else
         builder.normal();

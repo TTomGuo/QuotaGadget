@@ -18,7 +18,7 @@ void popupMouseActions() {
     PopupMenuWindow menu;
     // Send real HWND messages without taking the foreground away from the user's application.
     const HWND popup = createFramelessPopup(owner.hwnd, L"QuotaGadget.Test.Menu", PopupMenuWindow::proc<PopupMenuWindow>, 0,
-                                            {0, 0, 180, 170}, &menu);
+                                            {0, 0, 180, 200}, &menu);
     require(popup != nullptr, "create hidden popup for message dispatch");
     menu.owner = owner.hwnd;
     const auto open = [&](bool tray) {
@@ -33,7 +33,7 @@ void popupMouseActions() {
     };
     open(false);
     const auto row = [](int y) { return MAKELPARAM(20, y); };
-    const auto refresh = row(20), settings = row(80), divider = row(93), quit = row(150);
+    const auto refresh = row(20), settings = row(108), divider = row(121), quit = row(178);
     SendMessageW(popup, WM_MOUSEMOVE, 0, settings);
     require(GetCursor() == LoadCursorW(nullptr, IDC_HAND), "menu action uses hand during capture");
     SendMessageW(popup, WM_MOUSEMOVE, 0, divider);
@@ -60,8 +60,8 @@ void popupMouseActions() {
     SendMessageW(popup, WM_LBUTTONUP, 0, settings);
     require(!menu.visible() && selection() == Action::Settings, "matching click selects Settings");
     open(true);
-    SendMessageW(popup, WM_LBUTTONDOWN, MK_LBUTTON, row(119));
-    SendMessageW(popup, WM_LBUTTONUP, 0, row(119));
+    SendMessageW(popup, WM_LBUTTONDOWN, MK_LBUTTON, row(147));
+    SendMessageW(popup, WM_LBUTTONUP, 0, row(147));
     require(!menu.visible() && selection() == Action::Show, "tray context menu dispatches Show for a hidden owner");
 
     AccountRow account{{ProviderKind::Codex, L"acct_fixture"}, {}};
@@ -95,10 +95,11 @@ void popupMouseActions() {
 void popupMenuLayout() {
     Surface surface;
     for (bool light : {false, true}) {
-        for (bool compact : {false, true}) {
-            const auto widget = buildWidgetContextMenu(compact);
+        for (const auto style : {DisplayStyle::Normal, DisplayStyle::Compact, DisplayStyle::Taskbar}) {
+            const auto widget =
+                buildWidgetContextMenu(style == DisplayStyle::Compact, nullptr, false, style == DisplayStyle::Taskbar);
             auto layout = makePopupMenuLayout(surface, widget, light, 192, 0);
-            require(layout.light == light && layout.cornerRadius == 11 && layout.width == 148 && layout.height == 159,
+            require(layout.light == light && layout.cornerRadius == 11 && layout.width == 148 && layout.height == 187,
                     "popup dimensions and theme");
             const auto& highlight = layout.items.front();
             require(highlight.mark == Mark::Box && highlight.radius == 7 && highlight.rect.contains(15, 20) &&
@@ -145,17 +146,17 @@ void popupMenuNavigation() {
     require(rect.bottom == 1014, "tray placement preserves the gap when it fits");
 
     const auto items = buildWidgetContextMenu(false);
-    require(stepMenuIndex(items, -1, VK_DOWN) == 0 && stepMenuIndex(items, -1, VK_UP) == 5,
+    require(stepMenuIndex(items, -1, VK_DOWN) == 0 && stepMenuIndex(items, -1, VK_UP) == 6,
             "initial keyboard navigation starts at the nearest end");
-    require(stepMenuIndex(items, 2, VK_DOWN) == 4 && stepMenuIndex(items, 4, VK_UP) == 2 &&
-                stepMenuIndex(items, 5, VK_DOWN) == 0 && stepMenuIndex(items, 0, VK_UP) == 5,
+    require(stepMenuIndex(items, 3, VK_DOWN) == 5 && stepMenuIndex(items, 5, VK_UP) == 3 &&
+                stepMenuIndex(items, 6, VK_DOWN) == 0 && stepMenuIndex(items, 0, VK_UP) == 6,
             "arrows skip the divider and wrap");
-    require(stepMenuIndex(items, 4, VK_HOME) == 0 && stepMenuIndex(items, 0, VK_END) == 5,
+    require(stepMenuIndex(items, 5, VK_HOME) == 0 && stepMenuIndex(items, 0, VK_END) == 6,
             "Home and End jump to first and last actions");
     auto gaps = items;
     gaps.front().label.clear();
     gaps.back().label.clear();
-    require(stepMenuIndex(gaps, 4, VK_HOME) == 1 && stepMenuIndex(gaps, 1, VK_END) == 4,
+    require(stepMenuIndex(gaps, 5, VK_HOME) == 1 && stepMenuIndex(gaps, 1, VK_END) == 5,
             "Home and End ignore separators at either end");
 }
 

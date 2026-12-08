@@ -113,6 +113,9 @@ Layout makeHoverBarLayout(bool light, bool below, bool compact, float spin, Acti
     };
     control(Mark::Refresh, Action::Refresh, L"Refresh", spin);
     control(compact ? Mark::Expand : Mark::Collapse, Action::ToggleCompact, compact ? L"Expand" : L"Compact");
+#ifdef _WIN32
+    control(Mark::Taskbar, Action::ModeTaskbar, L"Taskbar");
+#endif
     control(Mark::Gear, Action::Settings, L"Settings");
     return std::move(bar.out);
 }

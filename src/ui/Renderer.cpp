@@ -30,6 +30,10 @@ void drawGlyph(ID2D1RenderTarget* target, ID2D1Factory* factory, ID2D1SolidColor
         const float rise = e.mark == Mark::Collapse ? 2.4f : -2.4f;
         line(-4, rise, 0, -rise);
         line(0, -rise, 4, rise);
+    } else if (e.mark == Mark::Taskbar) {
+        target->DrawRoundedRectangle(rounded({x - 5.5f, y - 4.2f, 11.0f, 8.4f}, 1.6f), brush, 1.35f, stroke);
+        line(-5.1f, 1.3f, 5.1f, 1.3f, 1.25f);
+        line(-3.4f, 2.75f, -0.4f, 2.75f, 1.5f);
     } else if (e.mark == Mark::Grip) {
         for (int i = -1; i <= 1; ++i)
             for (float dx : {-2.0f, 2.0f})

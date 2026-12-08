@@ -1,0 +1,127 @@
+#include "Taskbar.h"
+#ifdef _WIN32
+#include <dwmapi.h>
+#include <algorithm>
+#include <cmath>
+
+namespace qg {
+
+bool isTaskbarVisibleOnMonitor(RECT bar, RECT monitor) {
+    const LONG barHeight = bar.bottom - bar.top;
+    const LONG overlapW = std::min(bar.right, monitor.right) - std::max(bar.left, monitor.left);
+    const LONG overlapH = std::min(bar.bottom, monitor.bottom) - std::max(bar.top, monitor.top);
+    return overlapW > 0 && overlapH >= std::max<LONG>(1, barHeight / 2);
+}
+
+TaskbarBounds getTaskbarBounds() {
+    UINT systemDpi = GetDpiForSystem();
+    if (systemDpi == 0) systemDpi = 96;
+
+    HWND tray = FindWindowW(L"Shell_TrayWnd", nullptr);
+    RECT bar{};
+    if (tray && GetWindowRect(tray, &bar) && bar.right > bar.left && bar.bottom > bar.top) {
+        HMONITOR monitor = MonitorFromWindow(tray, MONITOR_DEFAULTTONEAREST);
+        MONITORINFO info{sizeof(info), {}, {}, 0};
+        const bool hasMonitor = monitor && GetMonitorInfoW(monitor, &info) != FALSE;
+        UINT dpi = GetDpiForWindow(tray);
+        if (dpi == 0) dpi = systemDpi;
+        const RECT monRect = hasMonitor ? info.rcMonitor : bar;
+        const bool visible = IsWindowVisible(tray) != FALSE && isTaskbarVisibleOnMonitor(bar, monRect);
+        return {bar, monRect, dpi, tray, visible};
+    }
+
+    // Fallback when Shell_TrayWnd is inaccessible (e.g. headless test environments).
+    HMONITOR primary = MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY);
+    MONITORINFO pInfo{sizeof(pInfo), {}, {}, 0};
+    const bool hasPrimary = primary && GetMonitorInfoW(primary, &pInfo) != FALSE;
+    const RECT mon = hasPrimary ? pInfo.rcMonitor : RECT{0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
+    const RECT work = hasPrimary ? pInfo.rcWork : mon;
+
+    RECT fallbackBar{};
+    if (mon.bottom > work.bottom) {
+        fallbackBar = {mon.left, work.bottom, mon.right, mon.bottom};
+    } else {
+        const LONG barHeight = static_cast<LONG>(std::lround(48.0 * systemDpi / 96.0));
+        fallbackBar = {mon.left, mon.bottom - barHeight, mon.right, mon.bottom};
+    }
+    return {fallbackBar, mon, systemDpi, nullptr, true};
+}
+
+POINT resolveTaskbarPosition(UINT dpi, RECT bar, LONG widthPx, LONG heightPx, bool parentRelative,
+                             std::optional<double> offsetDip) {
+    const LONG margin = static_cast<LONG>(std::lround(static_cast<double>(taskbarLeftMargin) * dpi / 96.0));
+    const LONG barWidth = bar.right - bar.left;
+    const LONG barHeight = bar.bottom - bar.top;
+    const LONG desired = offsetDip ? static_cast<LONG>(std::lround(*offsetDip * dpi / 96.0)) : margin;
+    const LONG maxOffset = std::max(margin, barWidth - widthPx - margin);
+    const LONG offsetX = std::clamp(desired, margin, maxOffset);
+    const LONG offsetY = (barHeight - heightPx) / 2;
+    return parentRelative ? POINT{offsetX, offsetY} : POINT{bar.left + offsetX, bar.top + offsetY};
+}
+
+RECT placeTaskbarPopupRect(RECT work, RECT anchor, SIZE size, LONG gap) {
+    size.cx = std::min(size.cx, work.right - work.left);
+    size.cy = std::min(size.cy, work.bottom - work.top);
+    const LONG x = std::clamp(anchor.left, work.left, work.right - size.cx);
+    LONG y = anchor.bottom + gap;
+    if (y + size.cy > work.bottom) y = anchor.top - gap - size.cy;
+    y = std::clamp(y, work.top, work.bottom - size.cy);
+    return {x, y, x + size.cx, y + size.cy};
+}
+
+bool isWindowCloaked(HWND hwnd) {
+    int cloaked = 0;
+    return SUCCEEDED(DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked != 0;
+}
+
+bool isIgnoredShellClass(std::wstring_view cls) {
+    return cls == L"Progman" ||
+           cls == L"WorkerW" ||
+           cls == L"Shell_TrayWnd" ||
+           cls == L"Shell_SecondaryTrayWnd" ||
+           cls == L"Windows.UI.Core.CoreWindow" ||
+           cls == L"XamlExplorerHostIslandWindow" ||
+           cls == L"TopLevelWindowForOverflowXamlIsland" ||
+           cls == L"NotifyIconOverflowWindow" ||
+           cls == L"#32768";
+}
+
+bool rectCoversMonitor(RECT window, RECT monitor) {
+    return window.left <= monitor.left &&
+           window.top <= monitor.top &&
+           window.right >= monitor.right &&
+           window.bottom >= monitor.bottom;
+}
+
+bool isFullscreenCoveringMonitor(RECT monitor, HWND ownHwnd, HWND trayHwnd) {
+    if (!GetShellWindow()) return false;
+    HWND fg = GetForegroundWindow();
+    if (!fg || fg == ownHwnd || fg == trayHwnd) return false;
+    if (!IsWindowVisible(fg) || isWindowCloaked(fg)) return false;
+    RECT rect{};
+    if (!GetWindowRect(fg, &rect)) return false;
+    if (!rectCoversMonitor(rect, monitor)) return false;
+
+    wchar_t buf[64]{};
+    const int len = GetClassNameW(fg, buf, static_cast<int>(std::size(buf)));
+    if (len > 0 && isIgnoredShellClass(std::wstring_view(buf, static_cast<size_t>(len))))
+        return false;
+    return true;
+}
+
+bool hasSiblingAbove(HWND childHwnd) {
+    return childHwnd != nullptr && GetWindow(childHwnd, GW_HWNDPREV) != nullptr;
+}
+
+bool isWindowBelow(HWND hwnd, HWND other) {
+    if (!hwnd || !other || hwnd == other) return false;
+    HWND cursor = GetWindow(hwnd, GW_HWNDPREV);
+    for (int i = 0; i < 64 && cursor; ++i) {
+        if (cursor == other) return true;
+        cursor = GetWindow(cursor, GW_HWNDPREV);
+    }
+    return false;
+}
+
+} // namespace qg
+#endif

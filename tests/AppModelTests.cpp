@@ -223,6 +223,9 @@ void accountChanges() {
           "failed insert leaves no in-memory row");
     require(!model.toggleSetting(model.config.compact) && !model.config.compact && !model.view.status.empty(),
           "failed setting save restores the previous value and reports the failure");
+    require(!model.setDisplayStyle(DisplayStyle::Taskbar) &&
+              model.config.displayStyle() == DisplayStyle::Normal && !model.config.taskbar,
+          "failed display style save restores the previous style");
     require(!model.toggleSetting(model.config.autoUpdateApp) && model.config.autoUpdateApp,
           "failed auto-update preference save restores the app preference");
     static std::vector<bool> startupRequests;
@@ -236,9 +239,12 @@ void accountChanges() {
           "failed startup preference save restores the native startup registration");
     model.options.config = f.options.config;
     model.removeAccountRow(1);
-    require(model.toggleSetting(model.config.compact) && AppModel(f.options).config.compact &&
+    require(model.setDisplayStyle(DisplayStyle::Taskbar) &&
+              AppModel(f.options).config.displayStyle() == DisplayStyle::Taskbar &&
+              model.setDisplayStyle(DisplayStyle::Compact) &&
+              AppModel(f.options).config.compact && !AppModel(f.options).config.taskbar &&
               loadConfigFile(f.options.config).rows.size() == 1,
-          "successful removal and setting change survive a reload");
+          "successful removal and display style changes survive a reload");
 }
 
 void undoRemoval() {

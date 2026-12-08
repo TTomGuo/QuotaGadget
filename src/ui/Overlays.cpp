@@ -64,7 +64,7 @@ LRESULT TooltipWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
 }
 
 void TooltipWindow::show(HWND owner, POINT anchor, UINT dpi, bool light, std::wstring_view text,
-                         TooltipPlacement placement) {
+                         TooltipPlacement placement, HWND anchorWindow) {
     if (text.empty()) {
         hide();
         return;
@@ -77,11 +77,12 @@ void TooltipWindow::show(HWND owner, POINT anchor, UINT dpi, bool light, std::ws
 
     MONITORINFO monitor;
     monitor.cbSize = sizeof(monitor);
+    const HWND targetWindow = anchorWindow ? anchorWindow : owner;
     const bool pointer = placement == TooltipPlacement::Pointer;
     const auto display = pointer ? MonitorFromPoint(anchor, MONITOR_DEFAULTTONEAREST)
-                                 : MonitorFromWindow(owner, MONITOR_DEFAULTTONEAREST);
+                                 : MonitorFromWindow(targetWindow, MONITOR_DEFAULTTONEAREST);
     RECT bounds;
-    if (!GetWindowRect(owner, &bounds) || !GetMonitorInfoW(display, &monitor)) return;
+    if (!GetWindowRect(targetWindow, &bounds) || !GetMonitorInfoW(display, &monitor)) return;
     const auto& work = monitor.rcWork;
     if (showing && light == lightTheme && dpi == shownDpi && text == shownText && placement == shownPlacement &&
         EqualRect(&bounds, &shownOwner) && EqualRect(&work, &shownWork))

@@ -24,6 +24,7 @@ class Surface {
     HBITMAP bitmap{};
     HGDIOBJ oldBitmap{};
     UINT width{}, height{};
+    bool fixedLayered = false;
     bool layered = false;
 
     void releaseBuffers();
@@ -32,10 +33,11 @@ class Surface {
     HRESULT buffers(HWND hwnd, UINT w, UINT h, float dpi);
 
 public:
+    explicit Surface(bool forceLayered = false) : fixedLayered(forceLayered), layered(forceLayered) {}
     ~Surface();
     void detachWindow() {
         releaseDevice();
-        layered = false;
+        layered = fixedLayered;
     }
     DWRITE_TEXT_METRICS measureText(const Item& item, float maxWidth) {
         return renderer.measureText(item, maxWidth);

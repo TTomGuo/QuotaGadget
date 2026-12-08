@@ -86,9 +86,12 @@ AppConfig parseConfigJson(std::string_view text) {
     }
     c.left = coordinate(root["left"]);
     c.top = coordinate(root["top"]);
+    c.taskbarOffset = coordinate(root["taskbarOffset"]);
     c.alwaysOnTop = root["alwaysOnTop"].flag(true);
     c.launchAtStartup = root[startupKey].flag();
     c.compact = root["collapsed"].flag(root["compact"].flag());
+    c.taskbar = root["taskbar"].flag();
+    if (c.taskbar) c.compact = false;
     const double opacity = root["opacity"].number(c.opacity);
     c.opacity = static_cast<int>(std::lround(std::clamp(opacity, 0.0, 100.0)));
     c.hidden = root["hidden"].flag();
@@ -118,11 +121,14 @@ Json serializeConfigJson(const AppConfig& c) {
     root.set("accounts", std::move(accounts));
     root.set("left", c.left ? Json::num(*c.left) : Json{});
     root.set("top", c.top ? Json::num(*c.top) : Json{});
+    if (c.taskbarOffset || root["taskbarOffset"].kind != Json::Null)
+        root.set("taskbarOffset", c.taskbarOffset ? Json::num(*c.taskbarOffset) : Json{});
     root.setFlag("alwaysOnTop", c.alwaysOnTop);
     root.setFlag(startupKey, c.launchAtStartup);
     root.setFlag("collapsed", c.compact);
     root.setNumber("opacity", c.opacity);
     if (root["compact"].kind != Json::Null) root.setFlag("compact", c.compact);
+    if (c.taskbar || root["taskbar"].kind != Json::Null) root.setFlag("taskbar", c.taskbar);
     root.setFlag("hidden", c.hidden);
     root.setString("theme", c.theme);
     root.setFlag("autoUpdate", c.autoUpdateApp);

@@ -3,6 +3,7 @@
 #include "Workers.h"
 #include "AppModel.h"
 #include "platform/System.h"
+#include "platform/Taskbar.h"
 
 namespace qg {
 
@@ -11,6 +12,7 @@ namespace test { void windowChrome(); }
 class GadgetWindow {
 public:
     explicit GadgetWindow(AppOptions);
+    ~GadgetWindow();
     bool open(HINSTANCE, const wchar_t* windowClass);
     static constexpr UINT showWidgetMessage = WM_APP + 7;
     bool relaunchOnExit = false;
@@ -26,17 +28,27 @@ private:
     static constexpr UINT_PTR reorderTimer = 4;
     static constexpr UINT_PTR appUpdateTimer = 5;
     static constexpr UINT_PTR hoverTimer = 6;
+    static constexpr UINT_PTR taskbarTimer = 7;
 
     AppModel model;
     HWND hwnd{};
+    HWND taskbarHwnd{};
+    HWND attachedTray{};
+    HWND failedAttachTray{};
     UINT taskbar = RegisterWindowMessageW(L"TaskbarCreated");
     TrayIcon tray;
     bool lightTray = false;
     bool closing = false;
     bool raisingTopmost = false;
     bool firstLaunch = false;
+    bool attachedToTaskbar = false;
+    bool autoHidden = false;
+    bool taskbarTimerActive = false;
+    bool suppressDpiMove = false;
     Layout layout;
     Surface surface;
+    Surface taskbarSurface{true};
+    std::wstring taskbarClassName;
     TooltipWindow tooltip;
     HoverBarWindow hoverBar{tooltip};
     PopupMenuWindow menu;
@@ -46,18 +58,30 @@ private:
     std::optional<POINT> anchorOrigin;
     std::optional<POINT> placedOrigin;
     std::optional<POINT> resetStatusAnchor;
+    std::optional<RECT> taskbarSettingsAnchor;
+    std::optional<POINT> savedFloatingOrigin;
     bool captured = false;
     bool moved = false;
     bool animating = false;
     bool hoverCheckPending = false;
     float grabOffset = 0;
     UINT dpi = 96;
+    UINT taskbarDpi = 96;
     WorkerQueue jobs;
 
+    bool isTaskbarActive() const;
+    HWND activeHwnd() const;
+    UINT activeDpi() const;
+    bool widgetVisible() const;
     int pixels(float dip) const;
     float dips(int px) const;
     Hit hit(LPARAM) const;
     void arrange(bool transition = false);
+    void ensureTaskbarWindow(const TaskbarBounds& tb);
+    void destroyTaskbarWindow();
+    void stopTaskbarMode();
+    void restoreSavedFloatingOrigin();
+    void syncTaskbar(bool forcePaint = false, const TaskbarBounds* precomputed = nullptr);
     void theme();
     void updateTray();
     void visibility(bool);
@@ -91,6 +115,7 @@ private:
     void checkAppUpdate(bool manual);
     void done(LPARAM);
     LRESULT message(UINT, WPARAM, LPARAM);
+    LRESULT taskbarMessage(HWND, UINT, WPARAM, LPARAM);
     static LRESULT CALLBACK proc(HWND, UINT, WPARAM, LPARAM) noexcept;
 };
 

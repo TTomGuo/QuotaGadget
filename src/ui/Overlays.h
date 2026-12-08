@@ -23,7 +23,7 @@ Layout makeTooltipLayout(Surface&, std::wstring_view, bool light, float maxWidth
 class TooltipWindow : public PopupHost {
 public:
     void show(HWND owner, POINT anchor, UINT dpi, bool light, std::wstring_view text,
-              TooltipPlacement placement = TooltipPlacement::Pointer);
+              TooltipPlacement placement = TooltipPlacement::Pointer, HWND anchorWindow = nullptr);
     void hide();
 
 private:

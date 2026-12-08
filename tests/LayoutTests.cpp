@@ -18,30 +18,56 @@ void contextMenuTests() {
     row.quota.windows = {{"Week", 25, 0}};
     row.quota.savedResets = 2;
     row.quota.email = "long-confirmation-header@example.test";
-    for (bool compact : {false, true}) {
-        const auto tray = buildTrayContextMenu(true, compact);
+    for (const auto style : {DisplayStyle::Normal, DisplayStyle::Compact, DisplayStyle::Taskbar}) {
+        const bool compact = style == DisplayStyle::Compact;
+        const bool taskbar = style == DisplayStyle::Taskbar;
+        const auto tray = buildTrayContextMenu(true, compact, taskbar);
+#ifdef _WIN32
+        MenuItems expected{{Action::Refresh, L"Refresh", Mark::Refresh}};
+        if (taskbar) {
+            expected.push_back({Action::ModeNormal, L"Expand", Mark::Expand});
+            expected.push_back({Action::ModeCompact, L"Compact", Mark::Collapse});
+        } else if (compact) {
+            expected.push_back({Action::ModeNormal, L"Expand", Mark::Expand});
+            expected.push_back({Action::ModeTaskbar, L"Taskbar", Mark::Taskbar});
+        } else {
+            expected.push_back({Action::ModeCompact, L"Compact", Mark::Collapse});
+            expected.push_back({Action::ModeTaskbar, L"Taskbar", Mark::Taskbar});
+        }
+        expected.push_back({Action::Settings, L"Settings", Mark::Gear});
+        expected.push_back({Action::Surface, {}});
+        expected.push_back({Action::Hide, L"Hide", Mark::Hide});
+        expected.push_back({Action::Quit, L"Quit", Mark::Close, true});
+        const size_t visibilityIndex = 5;
+        const size_t dividerIndex = 4;
+#else
+        if (taskbar) continue;
         const MenuItems expected{{Action::Refresh, L"Refresh", Mark::Refresh},
                                  {Action::ToggleCompact, compact ? L"Expand" : L"Compact",
                                   compact ? Mark::Expand : Mark::Collapse},
                                  {Action::Settings, L"Settings", Mark::Gear}, {Action::Surface, {}},
                                  {Action::Hide, L"Hide", Mark::Hide}, {Action::Quit, L"Quit", Mark::Close, true}};
-        require(tray == expected, "visible tray offers the next layout and Hide in base order");
-        auto hidden = buildTrayContextMenu(false, compact);
-        require(hidden.at(4).action == Action::Show && hidden[4].label == L"Show" && hidden[4].icon == Mark::Show,
+        const size_t visibilityIndex = 4;
+        const size_t dividerIndex = 3;
+#endif
+        require(tray == expected, "visible tray offers the other display styles and Hide in base order");
+        auto hidden = buildTrayContextMenu(false, compact, taskbar);
+        require(hidden.at(visibilityIndex).action == Action::Show && hidden[visibilityIndex].label == L"Show" &&
+                    hidden[visibilityIndex].icon == Mark::Show,
                 "hidden tray offers Show with an open eye");
-        hidden[4] = tray[4];
+        hidden[visibilityIndex] = tray[visibilityIndex];
         require(tray == hidden, "visibility changes only the Show/Hide entry");
         for (auto provider : {ProviderKind::Codex, ProviderKind::Claude, ProviderKind::Antigravity}) {
             auto account = row;
             account.account.provider = provider;
-            const auto widget = buildWidgetContextMenu(compact, &account);
+            const auto widget = buildWidgetContextMenu(compact, &account, false, taskbar);
             const bool reset = provider == ProviderKind::Codex;
             require(widget.size() == tray.size() + (reset ? 2 : 0) &&
                         std::equal(tray.begin(), tray.end(), widget.begin() + (reset ? 2 : 0)),
                     "all account menus keep the tray labels, actions, icons and order");
             if (reset)
                 require(widget[0].label == L"Use Reset (2)" && widget[0].icon == Mark::Reset &&
-                            widget[0].action == Action::UseReset && widget[1] == expected[3],
+                            widget[0].action == Action::UseReset && widget[1] == expected[dividerIndex],
                         "an available Codex reset precedes a divider and the base menu");
         }
     }
@@ -205,20 +231,28 @@ void hoverBarLayoutTests() {
         const auto bar = makeHoverBarLayout(below, below, false, 57, Action::ToggleCompact);
         const float pillY = below ? 4.0f : 0.0f;
         const auto& pill = bar.items.front();
-        require(bar.width == 76 && bar.height == 26 && !bar.glass && bar.light == below &&
+        require(bar.width == hoverBarWidth && bar.height == 26 && !bar.glass && bar.light == below &&
                     pill.mark == Mark::Box && pill.ink == Ink::Glass && pill.radius == 11 &&
-                    pill.rect == Rect{0, pillY, 76, 22},
-                "the 76 by 26 window leaves four transparent DIPs on the card side of the pill");
+                    pill.rect == Rect{0, pillY, hoverBarWidth, 22},
+                "the hover bar leaves four transparent DIPs on the card side of the pill");
         const auto refresh = bar.hit(16, pillY + 11), compact = bar.hit(38, pillY + 11),
-                   settings = bar.hit(60, pillY + 11);
+                   settings = bar.hit(hoverBarWidth - 16, pillY + 11);
+#ifdef _WIN32
+        const auto taskbarBtn = bar.hit(60, pillY + 11);
+        require(taskbarBtn.action == Action::ModeTaskbar && taskbarBtn.tip == L"Taskbar",
+                "the Windows hover bar exposes a Taskbar dock action");
+        constexpr size_t expectedItems = 6;
+#else
+        constexpr size_t expectedItems = 5;
+#endif
         require(refresh.action == Action::Refresh && refresh.tip == L"Refresh" &&
                     compact.action == Action::ToggleCompact && compact.tip == L"Compact" &&
                     settings.action == Action::Settings && settings.tip == L"Settings" &&
                     bar.hit(38, below ? 2.0f : 24.0f).action == Action::Surface,
-                "the three controls have labeled hit targets and the touch strip has no action");
+                "the hover bar controls have labeled hit targets and the touch strip has no action");
         const auto& refreshGlyph = bar.items.at(1);
         const auto& highlight = bar.items.at(2);
-        require(bar.items.size() == 5 && refreshGlyph.mark == Mark::Refresh && refreshGlyph.angle == 57 &&
+        require(bar.items.size() == expectedItems && refreshGlyph.mark == Mark::Refresh && refreshGlyph.angle == 57 &&
                     highlight.mark == Mark::Box && highlight.ink == (bar.light ? Ink::Tonal : Ink::Elevated) &&
                     highlight.opacity == 1 && highlight.radius == 7 && highlight.rect == Rect{28, pillY + 2, 20, 18},
                 "only the hovered control has a highlight and the refresh glyph uses the live spin angle");
@@ -320,6 +354,9 @@ void layoutTests() {
     const auto hasItem = [&](auto predicate) { return std::ranges::any_of(layout.items, predicate); };
     require(hasItem([](const Item& i) { return i.radius == 10 && i.ink == Ink::Tonal && i.rect.x == 14 &&
                                               i.rect.w == 258 && i.rect.h == 108; }), "three compact preference rows");
+    require(!hasAction(layout, Action::ModeNormal) && !hasAction(layout, Action::ModeCompact) &&
+                !hasAction(layout, Action::ModeTaskbar),
+            "Settings omits display style toggles in favor of panel buttons and context menus");
     const auto slider = std::ranges::find_if(layout.regions,
                                      [](const Region& r) { return r.hit.action == Action::SetOpacity; });
     require(slider != layout.regions.end(), "Settings exposes the opacity slider");

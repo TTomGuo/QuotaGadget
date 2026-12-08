@@ -7,7 +7,7 @@
 namespace qg {
 
 void GadgetWindow::ensureTopmost() {
-    if (!hwnd || closing || raisingTopmost || !model.config.alwaysOnTop || !IsWindowVisible(hwnd) ||
+    if (!hwnd || closing || raisingTopmost || isTaskbarActive() || !model.config.alwaysOnTop || !IsWindowVisible(hwnd) ||
         menu.visible() || hoverBar.visible()) return;
     // SetWindowPos can synchronously send WM_WINDOWPOSCHANGED even without WM_WINDOWPOSCHANGING.
     raisingTopmost = true;
@@ -20,6 +20,7 @@ void GadgetWindow::close() {
     if (closing) return;
     closing = true;
     stopReorder();
+    stopTaskbarMode();
     for (UINT_PTR id : {pollTimer, clockTimer, spinTimer, appUpdateTimer}) KillTimer(hwnd, id);
     jobs.cancelAll();
     menu.hide();
@@ -31,9 +32,11 @@ void GadgetWindow::close() {
 
 LRESULT GadgetWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
     if (taskbar && msg == taskbar) {
+        failedAttachTray = nullptr;
         tray.reset();
         updateTray();
-        ensureTopmost();
+        if (isTaskbarActive()) syncTaskbar(true);
+        else ensureTopmost();
         return 0;
     }
     switch (msg) {
@@ -70,15 +73,22 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
             animationFrame(steadyMillis());
         else if (wp == spinTimer) {
             model.view.spin = std::fmod(model.view.spin + 12.f, 360.0f);
-            if (model.config.compact || model.view.resetting || model.view.face == Face::Settings) arrange();
+            if (model.config.compact || model.config.taskbar || model.view.resetting || model.view.face == Face::Settings) arrange();
             else if (hoverBar.visible()) updateHoverBar();
         } else if (wp == hoverTimer) {
             if (hoverCheckPending) {
                 cancelHoverCheck();
                 if (!captured && !hoverWindow()) hideHoverBar();
             }
+        } else if (wp == taskbarTimer) {
+            if (isTaskbarActive()) syncTaskbar();
         } else if (wp == clockTimer) {
-            if (IsWindowVisible(hwnd)) {
+            if (isTaskbarActive()) {
+                if (!model.config.hidden)
+                    arrange();
+                else
+                    model.view.now = nowEpochSeconds();
+            } else if (IsWindowVisible(hwnd)) {
                 arrange();
                 ensureTopmost();
             } else {
@@ -98,17 +108,18 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
             if (captured) cancelDrag();
             placedOrigin.reset();
             arrange(true); // Force a composition commit even when the size is unchanged.
-            ensureTopmost();
+            if (!isTaskbarActive()) ensureTopmost();
         }
         return msg == WM_POWERBROADCAST ? TRUE : 0;
     case WM_SETTINGCHANGE:
     case WM_THEMECHANGED:
         theme();
-        arrange();
+        arrange(isTaskbarActive());
         updateTray();
         return 0;
     case WM_DPICHANGED: {
         dpi = HIWORD(wp);
+        if (suppressDpiMove) return 0;
         if (!captured) {
             auto* suggested = reinterpret_cast<RECT*>(lp);
             SetWindowPos(hwnd, nullptr, suggested->left, suggested->top, 0, 0,
@@ -131,7 +142,7 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
         }
         break;
     case WM_MOUSEHWHEEL:
-        if (model.view.face != Face::Gadget || !model.config.compact) return 0;
+        if (model.view.face != Face::Gadget || (!model.config.compact && !model.config.taskbar)) return 0;
         [[fallthrough]];
     case WM_MOUSEWHEEL: {
         if (layout.maxScroll <= 0) return 0;
@@ -222,7 +233,7 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case trayEvent:
         if (lp == WM_LBUTTONUP)
-            visibility(!IsWindowVisible(hwnd));
+            visibility(!widgetVisible());
         else if (lp == WM_RBUTTONUP)
             trayMenu();
         return 0;
@@ -240,6 +251,7 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
         close();
         return 0;
     case WM_DESTROY: {
+        stopTaskbarMode();
         tray.remove(hwnd);
         PostQuitMessage(0);
         return 0;
@@ -247,16 +259,128 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
     }
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
+
+LRESULT GadgetWindow::taskbarMessage(HWND window, UINT msg, WPARAM wp, LPARAM lp) {
+    switch (msg) {
+    case WM_ERASEBKGND:
+        return 1;
+    case WM_PAINT: {
+        PAINTSTRUCT ps{};
+        BeginPaint(window, &ps);
+        taskbarSurface.paint(window, layout, taskbarDpi);
+        EndPaint(window, &ps);
+        return 0;
+    }
+    case WM_MOUSEACTIVATE:
+        return MA_NOACTIVATE;
+    case WM_SETCURSOR:
+        if (reinterpret_cast<HWND>(wp) == window && LOWORD(lp) == HTCLIENT) {
+            POINT p{};
+            GetCursorPos(&p);
+            ScreenToClient(window, &p);
+            const auto a = layout.hit(dips(p.x), dips(p.y)).action;
+            SetCursor(LoadCursorW(nullptr, a == Action::Surface || a == Action::Detail ? IDC_ARROW : IDC_HAND));
+            return TRUE;
+        }
+        break;
+    case WM_MOUSEHWHEEL:
+    case WM_MOUSEWHEEL: {
+        if (layout.maxScroll <= 0) return 0;
+        const float direction = msg == WM_MOUSEHWHEEL ? 1.0f : -1.0f;
+        const auto next = std::clamp(model.view.scroll + direction * 36.0f * GET_WHEEL_DELTA_WPARAM(wp) / WHEEL_DELTA,
+                                     0.0f, layout.maxScroll);
+        if (next == model.view.scroll) return 0;
+        model.view.scroll = next;
+        arrange();
+        POINT p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+        ScreenToClient(window, &p);
+        const auto point = MAKELPARAM(p.x, p.y);
+        if (!captured && Rect{0, 0, layout.width, layout.height}.contains(dips(p.x), dips(p.y)))
+            mouseMove(point);
+        else if (captured)
+            updatePointer(hit(point));
+        else
+            clearTip();
+        return 0;
+    }
+    case WM_LBUTTONDOWN:
+        clearTip();
+        start = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+        ClientToScreen(window, &start);
+        pressed = hit(lp);
+        captured = true;
+        moved = false;
+        GetWindowRect(window, &atPress);
+        SetCapture(window);
+        updatePointer(pressed);
+        return 0;
+    case WM_MOUSEMOVE:
+        mouseMove(lp);
+        return 0;
+    case WM_MOUSEHOVER:
+        if (!menu.visible() && !resetStatusAnchor) hover(lp, hit(lp));
+        return 0;
+    case WM_MOUSELEAVE:
+        clearTip();
+        model.view.hovered = false;
+        return 0;
+    case WM_LBUTTONUP:
+        mouseUp(lp);
+        return 0;
+    case WM_LBUTTONDBLCLK:
+        if (layout.togglesOnDoubleClick(dips(GET_X_LPARAM(lp)), dips(GET_Y_LPARAM(lp)), model.view.face))
+            activate({Action::ModeNormal, -1, {}});
+        return 0;
+    case WM_RBUTTONDOWN:
+        clearTip();
+        break;
+    case WM_CONTEXTMENU:
+        if (!captured) {
+            POINT point{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+            if (point.x == -1 && point.y == -1) {
+                RECT bounds{};
+                GetWindowRect(window, &bounds);
+                point = {bounds.left + pixels(12), bounds.top + pixels(12)};
+            }
+            widgetMenu(point);
+        }
+        return 0;
+    case WM_CANCELMODE:
+    case WM_CAPTURECHANGED:
+        if (captured) {
+            cancelDrag();
+            arrange();
+        }
+        return 0;
+    case WM_DPICHANGED:
+        taskbarDpi = HIWORD(wp);
+        arrange(true);
+        return 0;
+    case WM_CLOSE:
+        close();
+        return 0;
+    case WM_DESTROY:
+        taskbarSurface.detachWindow();
+        if (window == taskbarHwnd) {
+            taskbarHwnd = nullptr;
+            attachedToTaskbar = false;
+            attachedTray = nullptr;
+        }
+        return 0;
+    }
+    return DefWindowProcW(window, msg, wp, lp);
+}
+
 LRESULT CALLBACK GadgetWindow::proc(HWND window, UINT msg, WPARAM wp, LPARAM lp) noexcept {
     auto self = reinterpret_cast<GadgetWindow*>(GetWindowLongPtrW(window, GWLP_USERDATA));
     if (msg == WM_NCCREATE) {
         self = static_cast<GadgetWindow*>(reinterpret_cast<CREATESTRUCTW*>(lp)->lpCreateParams);
-        self->hwnd = window;
+        if (!self->hwnd) self->hwnd = window;
         SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
     }
     if (!self) return DefWindowProcW(window, msg, wp, lp);
     try {
-        return self->message(msg, wp, lp);
+        return window == self->hwnd ? self->message(msg, wp, lp) : self->taskbarMessage(window, msg, wp, lp);
     } catch (...) {
         self->model.view.status = L"Could not complete this operation.";
         return 0;
@@ -265,6 +389,9 @@ LRESULT CALLBACK GadgetWindow::proc(HWND window, UINT msg, WPARAM wp, LPARAM lp)
 
 GadgetWindow::GadgetWindow(AppOptions opt)
     : model(std::move(opt)), firstLaunch(!fileExists(model.options.config)) {}
+GadgetWindow::~GadgetWindow() {
+    stopTaskbarMode();
+}
 bool GadgetWindow::open(HINSTANCE module, const wchar_t* windowClass) {
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
@@ -275,6 +402,11 @@ bool GadgetWindow::open(HINSTANCE module, const wchar_t* windowClass) {
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     wc.hIcon = LoadIconW(module, MAKEINTRESOURCEW(101));
     if (!RegisterClassExW(&wc)) return false;
+    taskbarClassName = std::wstring(windowClass) + L".Taskbar";
+    WNDCLASSEXW tbWc = wc;
+    tbWc.lpszClassName = taskbarClassName.c_str();
+    tbWc.hIcon = nullptr;
+    if (!RegisterClassExW(&tbWc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return false;
     dpi = GetDpiForSystem();
     auto position = [&](std::optional<double> v, int fallback) {
         return v ? static_cast<int>(std::clamp(*v * dpi / 96.0, -1000000.0, 1000000.0)) : fallback;
@@ -289,17 +421,18 @@ bool GadgetWindow::open(HINSTANCE module, const wchar_t* windowClass) {
         return false;
     dpi = GetDpiForWindow(hwnd);
     theme();
-    arrange();
     updateTray();
-    if (!(model.options.startup && model.config.launchAtStartup && model.config.hidden && tray)) {
+    const bool startHidden = model.options.startup && model.config.launchAtStartup && model.config.hidden && tray;
+    if (!startHidden && model.config.hidden && !model.options.startup) {
+        model.config.hidden = false;
+        model.saveConfigChecked();
+    }
+    arrange();
+    if (!startHidden && !isTaskbarActive()) {
         ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         ensureTopmost();
-        if (model.config.hidden && !model.options.startup) {
-            model.config.hidden = false;
-            model.saveConfigChecked();
-        }
+        UpdateWindow(hwnd);
     }
-    UpdateWindow(hwnd);
     SetTimer(hwnd, pollTimer, 300000, nullptr);
     SetTimer(hwnd, clockTimer, 30000, nullptr);
     scheduleAppUpdate();

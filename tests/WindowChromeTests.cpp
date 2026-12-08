@@ -44,7 +44,7 @@ void windowChrome() {
     while (toolbar && !bar.ownsPointWindow(toolbar)) toolbar = GetWindow(toolbar, GW_HWNDPREV);
     require(toolbar && bar.visible(), "create native toolbar for a hidden test owner");
     const auto point = [dpi](int x) { return MAKELPARAM(MulDiv(x, dpi, 96), MulDiv(12, dpi, 96)); };
-    const auto settings = point(60), refresh = point(16);
+    const auto settings = point(82), taskbarBtn = point(60), refresh = point(16);
     const auto selection = [&] {
         MSG msg{};
         return PeekMessageW(&msg, popup.hwnd, HoverBarWindow::selected, HoverBarWindow::selected, PM_REMOVE)
@@ -62,6 +62,9 @@ void windowChrome() {
     SendMessageW(toolbar, WM_MOUSELEAVE, 0, 0);
     SendMessageW(toolbar, WM_LBUTTONUP, 0, settings);
     require(selection() == Action::Surface, "toolbar rejects unpaired, dragged-off and cancelled releases");
+    SendMessageW(toolbar, WM_LBUTTONDOWN, MK_LBUTTON, taskbarBtn);
+    SendMessageW(toolbar, WM_LBUTTONUP, 0, taskbarBtn);
+    require(selection() == Action::ModeTaskbar, "toolbar posts the matching Taskbar click");
     SendMessageW(toolbar, WM_LBUTTONDOWN, MK_LBUTTON, settings);
     SendMessageW(toolbar, WM_LBUTTONUP, 0, settings);
     require(selection() == Action::Settings, "toolbar posts the matching Settings click");
@@ -235,12 +238,14 @@ void windowChrome() {
     card.model.view.spin = 348;
     card.arrange(true);
     const auto at = [&](float x) { return MAKELPARAM(card.pixels(x), card.pixels(21)); };
-    const auto inlineRefresh = at(card.layout.width - 36), inlineExpand = at(card.layout.width - 14);
+    const auto inlineRefresh = at(card.layout.width - 58), inlineTaskbar = at(card.layout.width - 36),
+               inlineExpand = at(card.layout.width - 14);
     require(card.hit(inlineRefresh) == Hit{Action::Refresh, -1, L"Refresh"} &&
-                card.hit(inlineExpand) == Hit{Action::ToggleCompact, -1, L"Expand"},
-            "Compact has separate native Refresh and Expand hits and tips");
+                card.hit(inlineTaskbar) == Hit{Action::ModeTaskbar, -1, L"Taskbar"} &&
+                card.hit(inlineExpand) == Hit{Action::ModeNormal, -1, L"Expand"},
+            "Compact has separate native Refresh, Taskbar and Expand hits and tips");
     SendMessageW(popup.hwnd, WM_MOUSEHOVER, 0, at(25));
-    for (auto target : {inlineRefresh, inlineExpand, inlineRefresh}) {
+    for (auto target : {inlineRefresh, inlineTaskbar, inlineExpand, inlineRefresh}) {
         SendMessageW(popup.hwnd, WM_MOUSEMOVE, 0, target);
         require(card.tooltip.visible() && !card.hoverBar.visible() && card.model.view.hoveredRow == -1 &&
                     card.model.view.hoveredAction == card.hit(target).action,
@@ -291,6 +296,134 @@ void windowChrome() {
     card.activate({Action::ToggleCompact, -1, {}});
     require(card.model.view.face == Face::Gadget && !card.model.view.canUndoRemove && card.model.view.status.empty(),
             "leaving Settings via Compact forgets Undo");
+
+    // Taskbar geometry, horizontal offset clamping, fullscreen shell filters, dragging and mode switching.
+    {
+        const RECT bar4k{0, 2064, 3840, 2160};
+        const POINT screenPos = resolveTaskbarPosition(192, bar4k, 680, 80, false);
+        const POINT relPos = resolveTaskbarPosition(192, bar4k, 680, 80, true);
+        require(screenPos.x == 8 && screenPos.y == 2064 + (96 - 80) / 2 &&
+                    relPos.x == 8 && relPos.y == (96 - 80) / 2,
+                "taskbar position docks tightly at the left and centers vertically at high DPI");
+        const POINT customRel = resolveTaskbarPosition(192, bar4k, 680, 80, true, 120.0);
+        const POINT clampedLow = resolveTaskbarPosition(192, bar4k, 680, 80, true, -50.0);
+        const POINT clampedHigh = resolveTaskbarPosition(192, bar4k, 680, 80, true, 5000.0);
+        require(customRel.x == 240 && customRel.y == (96 - 80) / 2 &&
+                    clampedLow.x == 8 && clampedHigh.x == 3840 - 680 - 8,
+                "custom taskbar horizontal offset scales by DPI and clamps within taskbar margins");
+
+        const RECT bottomWork{0, 0, 1920, 1032};
+        const RECT bottomSettings = placeTaskbarPopupRect(bottomWork, {600, 1036, 850, 1076}, {286, 360}, 6);
+        const RECT rightEdgeSettings = placeTaskbarPopupRect(bottomWork, {1750, 1036, 1916, 1076}, {286, 360}, 6);
+        const RECT topWork{0, 48, 1920, 1080};
+        const RECT topSettings = placeTaskbarPopupRect(topWork, {600, 4, 850, 44}, {286, 360}, 6);
+        require(bottomSettings.left == 600 && bottomSettings.bottom == 1030 &&
+                    rightEdgeSettings.right == 1920 && rightEdgeSettings.bottom == 1030 &&
+                    topSettings.left == 600 && topSettings.top == 50,
+                "taskbar Settings opens directly beside the taskbar pill and clamps inside the work area");
+
+        const RECT mon4k{0, 0, 3840, 2160};
+        require(isTaskbarVisibleOnMonitor({0, 2064, 3840, 2160}, mon4k) &&
+                    !isTaskbarVisibleOnMonitor({0, 2158, 3840, 2254}, mon4k) &&
+                    rectCoversMonitor({0, 0, 3840, 2160}, mon4k) &&
+                    !rectCoversMonitor({0, 0, 3840, 2064}, mon4k) &&
+                    isIgnoredShellClass(L"Windows.UI.Core.CoreWindow") &&
+                    isIgnoredShellClass(L"XamlExplorerHostIslandWindow") &&
+                    isIgnoredShellClass(L"TopLevelWindowForOverflowXamlIsland") &&
+                    isIgnoredShellClass(L"Progman") && !isIgnoredShellClass(L"Chrome_WidgetWin_1"),
+                "taskbar visibility and fullscreen checks ignore Windows shell flyouts");
+
+        // Place the floating window at the top-right before switching to Taskbar.
+        const int floatingX = monitor.rcWork.right - card.pixels(156);
+        const int floatingY = monitor.rcWork.top + 10;
+        SetWindowPos(popup.hwnd, nullptr, floatingX, floatingY, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        card.placedOrigin.reset();
+        card.arrange(true);
+        RECT floatingBefore{};
+        require(GetWindowRect(popup.hwnd, &floatingBefore) != FALSE, "read floating card origin before Taskbar");
+
+        card.model.config.hidden = false;
+        card.model.config.left.reset();
+        card.model.config.top.reset();
+        card.model.config.taskbarOffset.reset();
+        card.activate({Action::ModeTaskbar, -1, {}});
+        require(card.isTaskbarActive() && card.model.config.displayStyle() == DisplayStyle::Taskbar &&
+                    card.taskbarHwnd != nullptr && IsWindow(card.taskbarHwnd) &&
+                    !IsWindowVisible(popup.hwnd) && card.layout.height == 40 && card.movable(Action::Surface),
+                "switching to Taskbar hides the floating card and creates the horizontally draggable taskbar strip");
+        require(SendMessageW(card.taskbarHwnd, WM_MOUSEACTIVATE, 0, 0) == MA_NOACTIVATE,
+                "clicking the taskbar strip does not activate it");
+
+        // Drag the taskbar pill right while applying vertical pointer delta: X moves and saves, Y stays centered.
+        RECT tbBefore{}, tbMoved{}, tbAfter{};
+        require(GetWindowRect(card.taskbarHwnd, &tbBefore) != FALSE, "read initial taskbar pill frame");
+        const int dragPx = card.pixels(80);
+        const LPARAM downPt = MAKELPARAM(card.pixels(20), card.pixels(20));
+        const LPARAM dragPt = MAKELPARAM(card.pixels(20) + dragPx, card.pixels(20) + card.pixels(30));
+        SendMessageW(card.taskbarHwnd, WM_LBUTTONDOWN, MK_LBUTTON, downPt);
+        SendMessageW(card.taskbarHwnd, WM_MOUSEMOVE, MK_LBUTTON, dragPt);
+        require(GetWindowRect(card.taskbarHwnd, &tbMoved) != FALSE &&
+                    tbMoved.left > tbBefore.left && tbMoved.top == tbBefore.top,
+                "dragging in the taskbar moves horizontally while staying vertically centered");
+        SendMessageW(card.taskbarHwnd, WM_LBUTTONUP, 0, downPt);
+        require(GetWindowRect(card.taskbarHwnd, &tbAfter) != FALSE && tbAfter.left == tbMoved.left &&
+                    card.model.config.taskbarOffset && *card.model.config.taskbarOffset > taskbarLeftMargin &&
+                    !card.model.config.left && !card.model.config.top &&
+                    loadConfigFile(config).taskbarOffset == card.model.config.taskbarOffset,
+                "releasing a taskbar drag persists taskbarOffset without overwriting floating coordinates");
+
+        // Cancelling a taskbar drag snaps back to the committed offset.
+        SendMessageW(card.taskbarHwnd, WM_LBUTTONDOWN, MK_LBUTTON, downPt);
+        SendMessageW(card.taskbarHwnd, WM_MOUSEMOVE, MK_LBUTTON, dragPt);
+        SendMessageW(card.taskbarHwnd, WM_CAPTURECHANGED, 0, 0);
+        RECT tbSnapped{};
+        require(GetWindowRect(card.taskbarHwnd, &tbSnapped) != FALSE && tbSnapped.left == tbAfter.left,
+                "cancelling a taskbar drag restores the saved taskbar position");
+
+        card.activate({Action::Settings, -1, {}});
+        RECT settingsFromTb{};
+        MONITORINFO tbMon{sizeof(tbMon), {}, {}, 0};
+        require(!card.isTaskbarActive() && card.taskbarHwnd == nullptr && IsWindowVisible(popup.hwnd) &&
+                    GetWindowRect(popup.hwnd, &settingsFromTb) != FALSE &&
+                    GetMonitorInfoW(MonitorFromRect(&tbAfter, MONITOR_DEFAULTTONEAREST), &tbMon) != FALSE,
+                "opening Settings from Taskbar destroys the taskbar strip and shows the Settings card");
+        const RECT expectedSettings = placeTaskbarPopupRect(
+            tbMon.rcWork, tbAfter,
+            {settingsFromTb.right - settingsFromTb.left, settingsFromTb.bottom - settingsFromTb.top},
+            card.pixels(6));
+        require(EqualRect(&settingsFromTb, &expectedSettings),
+                "opening Settings from Taskbar anchors Settings right beside the taskbar pill instead of the floating corner");
+
+        card.activate({Action::Done, -1, {}});
+        RECT tbRestored{}, hiddenFloating{};
+        require(card.isTaskbarActive() && card.taskbarHwnd != nullptr && !IsWindowVisible(popup.hwnd) &&
+                    GetWindowRect(card.taskbarHwnd, &tbRestored) != FALSE && tbRestored.left == tbAfter.left &&
+                    GetWindowRect(popup.hwnd, &hiddenFloating) != FALSE &&
+                    hiddenFloating.left == floatingBefore.left && hiddenFloating.top == floatingBefore.top,
+                "closing Settings returns to Taskbar at the saved offset and restores the hidden floating origin");
+
+        // Closing Settings back to Taskbar and then switching to Normal restores the original floating corner.
+        card.activate({Action::ModeNormal, -1, {}});
+        RECT normalAfter{};
+        require(!card.isTaskbarActive() && card.taskbarHwnd == nullptr && IsWindowVisible(popup.hwnd) &&
+                    GetWindowRect(popup.hwnd, &normalAfter) != FALSE &&
+                    normalAfter.left == floatingBefore.left && normalAfter.top == floatingBefore.top,
+                "switching back to Normal after closing Taskbar Settings restores the original floating position");
+
+        // Opening Settings from Taskbar and switching directly to Compact also restores the original floating corner.
+        card.activate({Action::ModeTaskbar, -1, {}});
+        card.activate({Action::Settings, -1, {}});
+        card.activate({Action::ModeCompact, -1, {}});
+        RECT compactAfter{};
+        require(!card.isTaskbarActive() && card.taskbarHwnd == nullptr && card.model.config.compact &&
+                    IsWindowVisible(popup.hwnd) && GetWindowRect(popup.hwnd, &compactAfter) != FALSE &&
+                    compactAfter.top == floatingBefore.top,
+                "switching from Taskbar Settings to Compact restores the floating desktop position");
+        card.activate({Action::ModeNormal, -1, {}});
+        require(!card.isTaskbarActive() && !card.model.config.compact && !card.model.config.taskbar,
+                "switching to Normal restores the large floating card");
+        ShowWindow(popup.hwnd, SW_HIDE);
+    }
 }
 
 void resetMenuFixture(const std::wstring& home, const AccountSpec& account) {

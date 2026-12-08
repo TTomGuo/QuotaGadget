@@ -35,6 +35,9 @@ enum class Action {
     Refresh,
     Settings,
     ToggleCompact,
+    ModeNormal,
+    ModeCompact,
+    ModeTaskbar,
     Done,
     ReorderAccount,
     Detail,
@@ -106,6 +109,7 @@ enum class Mark {
     Gear,
     Collapse,
     Expand,
+    Taskbar,
     Close,
     Back,
     Grip,
@@ -160,9 +164,9 @@ struct MenuItem {
 };
 using MenuItems = std::vector<MenuItem>;
 bool canUseSavedReset(const AccountRow&);
-MenuItems buildWidgetContextMenu(bool compact, const AccountRow* row = nullptr, bool busy = false);
+MenuItems buildWidgetContextMenu(bool compact, const AccountRow* row = nullptr, bool busy = false, bool taskbar = false);
 MenuItems buildResetConfirmation(const AccountRow&);
-MenuItems buildTrayContextMenu(bool visible, bool compact);
+MenuItems buildTrayContextMenu(bool visible, bool compact, bool taskbar = false);
 std::wstring formatAccountTooltip(const AccountRow&, int64_t now);
 std::string_view shortAccountLabel(const std::vector<AccountRow>&, size_t index);
 std::wstring formatTraySummary(const std::vector<AccountRow>&, size_t maxChars = 127);

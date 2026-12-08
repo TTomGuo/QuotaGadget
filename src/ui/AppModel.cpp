@@ -275,6 +275,14 @@ bool AppModel::toggleSetting(bool& setting) {
     setting = !setting;
     return false;
 }
+bool AppModel::setDisplayStyle(DisplayStyle style) {
+    const auto previous = config.displayStyle();
+    if (previous == style) return true;
+    config.setDisplayStyle(style);
+    if (saveConfigChecked()) return true;
+    config.setDisplayStyle(previous);
+    return false;
+}
 bool AppModel::toggleStartup(bool (*setStartup)(bool), std::wstring_view failureMessage) {
     const bool previous = config.launchAtStartup;
     if (!options.isolated && !setStartup(!previous)) {

@@ -38,6 +38,7 @@ struct AppModel {
     std::optional<ConsumeResetTask> prepareReset(bool fetching);
 
     bool toggleSetting(bool&);
+    bool setDisplayStyle(DisplayStyle);
     void beginOpacity(float dipX);
     bool dragOpacity(float dipX);
     void finishOpacity(bool commit);
