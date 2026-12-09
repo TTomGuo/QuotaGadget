@@ -46,7 +46,7 @@ Layout cardLayout(const AppConfig& config, const View& state);
 @public
     std::optional<qg::AppModel> model;
     std::optional<NSPoint> anchorTopLeft, placedTopLeft;
-    qg::Layout layout, toolbar, menuLayout;
+    qg::Layout layout, toolbar, menuLayout, detail;
     std::vector<std::shared_ptr<MacJob>> jobs;
     bool closing;
     NSStatusItem *statusItem;
@@ -54,7 +54,6 @@ Layout cardLayout(const AppConfig& config, const View& state);
     NSPanel *cardPanel, *barPanel, *tooltip, *menuPanel;
     NSTimer *timer, *appUpdateTimer, *animation;
 @private
-    qg::Layout detail;
     id localClicks, globalClicks;
 }
 - (void)updateStatusItem;
