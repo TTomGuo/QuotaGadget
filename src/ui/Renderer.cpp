@@ -91,7 +91,8 @@ ID2D1PathGeometry* shapePath(ID2D1Factory* factory, Paths& paths, Shape shape) {
         sink->EndFigure(D2D1_FIGURE_END_CLOSED);
     }
     check(sink->Close());
-    if (paths.size() == 64) paths.clear();
+    // Keep exact sweep keys without retaining historical quota values indefinitely.
+    if (paths.size() >= 256) paths.clear();
     return paths.emplace_back(shape, std::move(path)).second.Get();
 }
 void drawGlyph(ID2D1RenderTarget* target, ID2D1Factory* factory, Paths& paths, ID2D1SolidColorBrush* brush,

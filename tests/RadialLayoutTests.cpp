@@ -310,21 +310,44 @@ void renderedInkContrast(bool light) {
     config.rows.front().quota.windows = {{"5h", 14, 3600}, {"Week", 34, 86400}};
     constexpr int width = static_cast<int>(normalCardWidth * 1.25f), height = 200, stride = width * 4;
     target->SetDpi(120, 120);
-    const auto pixels = [&] {
-        const auto current = makeLayout(config, view);
+    const auto drawCard = [&](const Layout& current) {
         target->BeginDraw();
         target->Clear(D2D1::ColorF(0, 0.f));
         const auto drawn = renderer.draw(target.Get(), current);
         require(SUCCEEDED(target->EndDraw()) && SUCCEEDED(drawn), "draw radial card at fractional DPI");
+    };
+    const auto pixels = [&] {
         const WICRect crop{0, 0, width, height};
         std::vector<BYTE> data(stride * height);
         require(SUCCEEDED(bitmap->CopyPixels(&crop, stride, static_cast<UINT>(data.size()), data.data())),
                 "read exact radial card pixels");
         return data;
     };
+    drawCard(makeLayout(config, view));
     const auto idlePixels = pixels();
     view.setPointer({Action::Detail, 0});
+    auto hovered = makeLayout(config, view);
+    drawCard(hovered);
     require(idlePixels == pixels(), "hover leaves every rendered card pixel unchanged at 125% scaling");
+
+    const auto arc = std::ranges::find(hovered.items, Mark::Arc, &Item::mark);
+    require(arc != hovered.items.end(), "cache churn fixture has a quota arc");
+    const auto fraction = arc->fraction;
+    arc->fraction = .25f;
+    drawCard(hovered);
+    const auto quarterPixels = pixels();
+    require(quarterPixels != idlePixels, "changing quota changes rendered pixels");
+    for (int i = 1; i < 512; ++i) {
+        arc->fraction = static_cast<float>(i) / 512;
+        drawCard(hovered);
+    }
+    // Revisit both geometries after several cache flushes.
+    arc->fraction = .25f;
+    drawCard(hovered);
+    require(quarterPixels == pixels(), "recreated arc matches every reference pixel at 125% scaling");
+    arc->fraction = fraction;
+    drawCard(hovered);
+    require(idlePixels == pixels(), "returning to the original quota reproduces the original card pixels");
 }
 #elif defined(__APPLE__)
 void renderedMacArcs(bool light) {
