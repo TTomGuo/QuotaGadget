@@ -1,6 +1,7 @@
 #pragma once
 #ifdef _WIN32
 #include "ui/Renderer.h"
+#include "ui/GraphicsContext.h"
 #include <wincodec.h>
 #include <wrl/client.h>
 #else
@@ -11,6 +12,7 @@
 namespace qg {
 #ifdef _WIN32
 struct PreviewBitmap {
+    std::shared_ptr<GraphicsContext> graphics = GraphicsContext::acquire();
     Microsoft::WRL::ComPtr<IWICImagingFactory> wic;
     Microsoft::WRL::ComPtr<IWICBitmap> bitmap;
     Microsoft::WRL::ComPtr<ID2D1RenderTarget> target;

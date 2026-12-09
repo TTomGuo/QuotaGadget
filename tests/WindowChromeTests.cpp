@@ -1,4 +1,5 @@
 #include "ui/GadgetWindow.h"
+#include "ui/GraphicsContext.h"
 #include "ProviderFixtures.h"
 #include <algorithm>
 #include <cmath>
@@ -28,6 +29,47 @@ void windowChrome() {
             SUCCEEDED(DwmGetWindowAttribute(popup.hwnd, DWMWA_NCRENDERING_ENABLED, &enabled, sizeof(enabled))) &&
                 enabled == FALSE,
             "DWM non-client rendering is disabled");
+    }
+
+    {
+        Popup peer;
+        Surface main, secondary;
+        auto frame = makeHoverBarLayout(false, false, false, 0);
+        require(main.paint(popup.hwnd, frame, 96) && secondary.paint(peer.hwnd, frame, 96), "paint sibling surfaces");
+        if (!main.isLayered() && !secondary.isLayered()) {
+            auto shared = GraphicsContext::acquire();
+            shared->resetDevice();
+            require(main.paint(popup.hwnd, frame, 96) && shared->device && !main.isLayered() &&
+                        secondary.paint(peer.hwnd, frame, 96) && !secondary.isLayered() &&
+                        secondary.generation == shared->generation,
+                    "both unchanged surfaces reattach to the replacement composition device");
+        }
+    }
+    {
+        Popup peer;
+        SetWindowLongPtrW(peer.hwnd, GWL_EXSTYLE, WS_EX_TOOLWINDOW | WS_EX_LAYERED);
+        Surface layered(true);
+        auto frame = makeHoverBarLayout(false, false, false, 0);
+        require(layered.paint(peer.hwnd, frame, 96), "prime the layered frame");
+        const auto red = RGB(255, 0, 0);
+        const auto markBuffer = [&] {
+            require(SetPixel(layered.memory, 0, 0, red) == red, "mark transparent corner of layered DIB");
+            GdiFlush();
+        };
+        markBuffer();
+        require(layered.paint(peer.hwnd, frame, 96) && GetPixel(layered.memory, 0, 0) == red,
+                "unchanged frame leaves the layered DIB untouched");
+        require(layered.paint(peer.hwnd, frame, 96, true) && GetPixel(layered.memory, 0, 0) != red,
+                "explicit commit redraws even an unchanged frame");
+        markBuffer();
+        frame.items.front().opacity = 0.5f;
+        require(layered.paint(peer.hwnd, frame, 96) && GetPixel(layered.memory, 0, 0) != red,
+                "a changed item redraws the layered DIB");
+        markBuffer();
+        require(layered.paint(peer.hwnd, frame, 144) && GetPixel(layered.memory, 0, 0) != red,
+                "a DPI change redraws the layered DIB");
+        layered.detachWindow();
+        require(!layered.lastLayout && layered.paint(peer.hwnd, frame, 144), "detach invalidates the previous frame");
     }
 
     TooltipWindow tooltip;

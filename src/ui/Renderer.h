@@ -12,17 +12,22 @@ inline D2D1_COLOR_F d2dColor(Ink ink, bool light) {
     return {color.r, color.g, color.b, color.a};
 }
 
+struct GraphicsContext;
+
 class Renderer {
 public:
     Renderer();
     ~Renderer();
     Renderer(const Renderer&) = delete;
     Renderer& operator=(const Renderer&) = delete;
+    // The target must belong to the shared graphics factory.
     HRESULT draw(ID2D1RenderTarget*, const Layout&);
     DWRITE_TEXT_METRICS measureText(const Item&, float width = 65536.0f);
     void detach();
 
 private:
+    friend class Surface;
+    std::shared_ptr<GraphicsContext> graphics;
     struct State;
     std::unique_ptr<State> state;
 };

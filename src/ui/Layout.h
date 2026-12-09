@@ -132,6 +132,7 @@ struct Item {
     bool wrap{};
     float sweep{}, fraction{};
     std::optional<uint32_t> rgb;
+    bool operator==(const Item&) const = default;
 };
 struct Region {
     Rect rect;
@@ -140,9 +141,7 @@ struct Region {
     bool operator==(const Region&) const = default;
 };
 struct Layout {
-    Layout() = default;
-    Layout(Layout&&) noexcept = default;
-    Layout& operator=(Layout&&) noexcept = default;
+    bool operator==(const Layout&) const = default;
     float width = 286, height{}, maxScroll{}, scroll{};
     bool light{}, glass = true;
     Ink glassInk = Ink::Glass;

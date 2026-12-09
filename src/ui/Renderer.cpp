@@ -1,17 +1,97 @@
 #include "Renderer.h"
+#include "GraphicsContext.h"
 #include "platform/Handles.h"
 #include <wincodec.h>
-#include <wrl/client.h>
-#include <algorithm>
+#include <array>
 #include <cmath>
+#include <functional>
 #include <numbers>
 
 namespace qg {
 
-using Microsoft::WRL::ComPtr;
-
 namespace {
-void drawGlyph(ID2D1RenderTarget* target, ID2D1Factory* factory, ID2D1SolidColorBrush* brush,
+// D2D tessellates in layout coordinates. Translating an origin-centered path
+// changes edge coverage at fractional DPI, so cache by glyph AND placement.
+struct GlyphPath {
+    Mark mark;
+    float x, y;
+    ComPtr<ID2D1PathGeometry> path;
+};
+using GlyphPaths = std::vector<GlyphPath>;
+
+ID2D1PathGeometry* glyphPath(ID2D1Factory* factory, GlyphPaths& paths, Mark mark, float x, float y) {
+    for (auto& entry : paths)
+        if (entry.mark == mark && entry.x == x && entry.y == y) return entry.path.Get();
+    ComPtr<ID2D1PathGeometry> path;
+    check(factory->CreatePathGeometry(&path));
+    ComPtr<ID2D1GeometrySink> sink;
+    check(path->Open(&sink));
+    const bool arrow = mark == Mark::Refresh;
+    const bool eye = mark == Mark::Show || mark == Mark::Hide;
+    const bool popOut = mark == Mark::Expand;
+    if (popOut) {
+        const auto corner = [&](float dx, float dy) {
+            sink->AddArc({{x + dx, y + dy}, {1.4f, 1.4f}, 0,
+                          D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE, D2D1_ARC_SIZE_SMALL});
+        };
+        sink->BeginFigure({x, y - 3.6f}, D2D1_FIGURE_BEGIN_HOLLOW);
+        sink->AddLine({x - 3.4f, y - 3.6f});
+        corner(-4.8f, -2.2f);
+        sink->AddLine({x - 4.8f, y + 3.4f});
+        corner(-3.4f, 4.8f);
+        sink->AddLine({x + 2.2f, y + 4.8f});
+        corner(3.6f, 3.4f);
+        sink->AddLine({x + 3.6f, y});
+        sink->EndFigure(D2D1_FIGURE_END_OPEN);
+        sink->BeginFigure({x - 0.4f, y + 0.4f}, D2D1_FIGURE_BEGIN_HOLLOW);
+        sink->AddLine({x + 4.8f, y - 4.8f});
+        sink->EndFigure(D2D1_FIGURE_END_OPEN);
+        sink->BeginFigure({x + 1.4f, y - 4.8f}, D2D1_FIGURE_BEGIN_HOLLOW);
+        sink->AddLine({x + 4.8f, y - 4.8f});
+        sink->AddLine({x + 4.8f, y - 1.4f});
+        sink->EndFigure(D2D1_FIGURE_END_OPEN);
+    } else if (arrow) {
+        sink->BeginFigure({x + 4.8f, y - 2.7f}, D2D1_FIGURE_BEGIN_HOLLOW);
+        sink->AddArc({{x + 4.7f, y + 3.0f},
+                      {5.4f, 5.4f},
+                      0,
+                      D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE,
+                      D2D1_ARC_SIZE_LARGE});
+        sink->EndFigure(D2D1_FIGURE_END_OPEN);
+        sink->BeginFigure({x + 4.9f, y - 5.9f}, D2D1_FIGURE_BEGIN_HOLLOW);
+        sink->AddLine({x + 4.9f, y - 2.1f});
+        sink->AddLine({x + 1.1f, y - 2.1f});
+        sink->EndFigure(D2D1_FIGURE_END_OPEN);
+    } else if (eye) {
+        sink->BeginFigure({x - 5.6f, y}, D2D1_FIGURE_BEGIN_HOLLOW);
+        sink->AddQuadraticBezier({{x, y - 6.6f}, {x + 5.6f, y}});
+        sink->AddQuadraticBezier({{x, y + 6.6f}, {x - 5.6f, y}});
+        sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+        if (mark == Mark::Hide) {
+            sink->BeginFigure({x - 4.6f, y + 4.2f}, D2D1_FIGURE_BEGIN_HOLLOW);
+            sink->AddLine({x + 4.6f, y - 4.2f});
+            sink->EndFigure(D2D1_FIGURE_END_OPEN);
+        }
+    } else {
+        constexpr float pi = std::numbers::pi_v<float>;
+        for (int tooth = 0; tooth < 8; ++tooth) {
+            for (int step = 0; step < 4; ++step) {
+                const float angle = (static_cast<float>(tooth) + static_cast<float>(step) / 4) * pi / 4;
+                float radius = (step == 1 || step == 2) ? 6.6f : 5.1f;
+                D2D1_POINT_2F point{x + std::cos(angle) * radius, y + std::sin(angle) * radius};
+                if (tooth == 0 && step == 0)
+                    sink->BeginFigure(point, D2D1_FIGURE_BEGIN_HOLLOW);
+                else
+                    sink->AddLine(point);
+            }
+        }
+        sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+    }
+    check(sink->Close());
+    if (paths.size() == 64) paths.clear();
+    return paths.emplace_back(mark, x, y, std::move(path)).path.Get();
+}
+void drawGlyph(ID2D1RenderTarget* target, ID2D1Factory* factory, GlyphPaths& paths, ID2D1SolidColorBrush* brush,
                ID2D1StrokeStyle* stroke, const Item& e) {
     const float x = e.rect.x + e.rect.w / 2, y = e.rect.y + e.rect.h / 2;
     auto line = [&](float x1, float y1, float x2, float y2, float thickness = 1.5f) {
@@ -39,72 +119,8 @@ void drawGlyph(ID2D1RenderTarget* target, ID2D1Factory* factory, ID2D1SolidColor
             for (float dx : {-2.0f, 2.0f})
                 target->FillEllipse({{x + dx, y + static_cast<float>(i) * 4}, 1, 1}, brush);
     } else {
-        ComPtr<ID2D1PathGeometry> path;
-        check(factory->CreatePathGeometry(&path));
-        ComPtr<ID2D1GeometrySink> sink;
-        check(path->Open(&sink));
-        const bool arrow = e.mark == Mark::Refresh || e.mark == Mark::Reset;
-        const bool eye = e.mark == Mark::Show || e.mark == Mark::Hide;
-        const bool popOut = e.mark == Mark::Expand;
-        if (popOut) {
-            const auto corner = [&](float dx, float dy) {
-                sink->AddArc({{x + dx, y + dy}, {1.4f, 1.4f}, 0,
-                              D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE, D2D1_ARC_SIZE_SMALL});
-            };
-            sink->BeginFigure({x, y - 3.6f}, D2D1_FIGURE_BEGIN_HOLLOW);
-            sink->AddLine({x - 3.4f, y - 3.6f});
-            corner(-4.8f, -2.2f);
-            sink->AddLine({x - 4.8f, y + 3.4f});
-            corner(-3.4f, 4.8f);
-            sink->AddLine({x + 2.2f, y + 4.8f});
-            corner(3.6f, 3.4f);
-            sink->AddLine({x + 3.6f, y});
-            sink->EndFigure(D2D1_FIGURE_END_OPEN);
-            sink->BeginFigure({x - 0.4f, y + 0.4f}, D2D1_FIGURE_BEGIN_HOLLOW);
-            sink->AddLine({x + 4.8f, y - 4.8f});
-            sink->EndFigure(D2D1_FIGURE_END_OPEN);
-            sink->BeginFigure({x + 1.4f, y - 4.8f}, D2D1_FIGURE_BEGIN_HOLLOW);
-            sink->AddLine({x + 4.8f, y - 4.8f});
-            sink->AddLine({x + 4.8f, y - 1.4f});
-            sink->EndFigure(D2D1_FIGURE_END_OPEN);
-        } else if (arrow) {
-            sink->BeginFigure({x + 4.8f, y - 2.7f}, D2D1_FIGURE_BEGIN_HOLLOW);
-            sink->AddArc({{x + 4.7f, y + 3.0f},
-                          {5.4f, 5.4f},
-                          0,
-                          D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE,
-                          D2D1_ARC_SIZE_LARGE});
-            sink->EndFigure(D2D1_FIGURE_END_OPEN);
-            sink->BeginFigure({x + 4.9f, y - 5.9f}, D2D1_FIGURE_BEGIN_HOLLOW);
-            sink->AddLine({x + 4.9f, y - 2.1f});
-            sink->AddLine({x + 1.1f, y - 2.1f});
-            sink->EndFigure(D2D1_FIGURE_END_OPEN);
-        } else if (eye) {
-            sink->BeginFigure({x - 5.6f, y}, D2D1_FIGURE_BEGIN_HOLLOW);
-            sink->AddQuadraticBezier({{x, y - 6.6f}, {x + 5.6f, y}});
-            sink->AddQuadraticBezier({{x, y + 6.6f}, {x - 5.6f, y}});
-            sink->EndFigure(D2D1_FIGURE_END_CLOSED);
-            if (e.mark == Mark::Hide) {
-                sink->BeginFigure({x - 4.6f, y + 4.2f}, D2D1_FIGURE_BEGIN_HOLLOW);
-                sink->AddLine({x + 4.6f, y - 4.2f});
-                sink->EndFigure(D2D1_FIGURE_END_OPEN);
-            }
-        } else {
-            constexpr float pi = std::numbers::pi_v<float>;
-            for (int tooth = 0; tooth < 8; ++tooth) {
-                for (int step = 0; step < 4; ++step) {
-                    const float angle = (static_cast<float>(tooth) + static_cast<float>(step) / 4) * pi / 4;
-                    float radius = (step == 1 || step == 2) ? 6.6f : 5.1f;
-                    D2D1_POINT_2F point{x + std::cos(angle) * radius, y + std::sin(angle) * radius};
-                    if (tooth == 0 && step == 0)
-                        sink->BeginFigure(point, D2D1_FIGURE_BEGIN_HOLLOW);
-                    else
-                        sink->AddLine(point);
-                }
-            }
-            sink->EndFigure(D2D1_FIGURE_END_CLOSED);
-        }
-        check(sink->Close());
+        const auto mark = e.mark == Mark::Reset ? Mark::Refresh : e.mark;
+        auto* path = glyphPath(factory, paths, mark, x, y);
         D2D1_MATRIX_3X2_F previous;
         target->GetTransform(&previous);
         const bool transformed = e.angle != 0 || e.mark == Mark::Reset;
@@ -114,8 +130,8 @@ void drawGlyph(ID2D1RenderTarget* target, ID2D1Factory* factory, ID2D1SolidColor
                 transform = D2D1::Matrix3x2F::Scale(-1, 1, {x, y}) * transform;
             target->SetTransform(transform * previous);
         }
-        target->DrawGeometry(path.Get(), brush, popOut ? 1.35f : e.mark == Mark::Gear ? 1.3f : 1.4f, stroke);
-        if (eye)
+        target->DrawGeometry(path, brush, mark == Mark::Expand ? 1.35f : e.mark == Mark::Gear ? 1.3f : 1.4f, stroke);
+        if (mark == Mark::Show || mark == Mark::Hide)
             target->FillEllipse({{x, y}, 1.5f, 1.5f}, brush);
         else if (e.mark == Mark::Gear)
             target->DrawEllipse({{x, y}, 2.2f, 2.2f}, brush, 1.4f);
@@ -191,14 +207,12 @@ ComPtr<IWICBitmapSource> tray(IWICImagingFactory* wic, int id, int size) {
 }
 } // namespace
 
-struct Renderer::State {
-    ComPtr<ID2D1RenderTarget> target;
-    ComPtr<ID2D1Factory> factory;
-    ComPtr<ID2D1SolidColorBrush> brush;
-    ComPtr<ID2D1StrokeStyle> stroke;
+struct GraphicsContext::Resources {
     ComPtr<IWICImagingFactory> wic;
     ComPtr<IDWriteFactory> write;
     ComPtr<IDWriteTypography> numbers;
+    ComPtr<ID2D1StrokeStyle> stroke;
+    GlyphPaths glyphs;
     struct FontKey {
         float size{};
         bool bold{};
@@ -206,20 +220,22 @@ struct Renderer::State {
         bool mono{};
         bool operator==(const FontKey&) const = default;
     };
-    struct CachedResource {
-        FontKey font;
-        float width{};
-        float height{};
-        bool wrap{};
-        int iconId{};
-        int iconSize{};
-        std::wstring text;
-        ComPtr<IUnknown> resource;
-    };
     const wchar_t* monoFamily = nullptr;
-    std::vector<CachedResource> fonts;
-    std::vector<CachedResource> texts;
-    std::vector<CachedResource> icons;
+    std::vector<std::pair<FontKey, ComPtr<IDWriteTextFormat>>> fonts;
+    struct TextEntry {
+        FontKey font;
+        float width{}, height{};
+        bool wrap{};
+        std::wstring text;
+        ComPtr<IDWriteTextLayout> layout;
+    };
+    // Direct-mapped and bounded. Collisions replace a layout, never return the wrong one.
+    std::array<TextEntry, 384> texts;
+    struct Pixels {
+        int id, size;
+        ComPtr<IWICBitmap> bitmap;
+    };
+    std::vector<Pixels> icons;
 
     void initializeText() {
         if (!write)
@@ -230,26 +246,10 @@ struct Renderer::State {
             check(numbers->AddFontFeature({DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, 1}));
         }
     }
-    void attach(ID2D1RenderTarget* rt) {
-        if (target.Get() == rt && brush && stroke && write && numbers) return;
-        icons.clear();
-        brush.Reset();
-        stroke.Reset();
-        factory.Reset();
-        target = rt;
-        rt->GetFactory(&factory);
-        check(rt->CreateSolidColorBrush(D2D1::ColorF(0xffffff), &brush));
-        auto style = D2D1::StrokeStyleProperties();
-        style.startCap = style.endCap = D2D1_CAP_STYLE_ROUND;
-        style.lineJoin = D2D1_LINE_JOIN_ROUND;
-        check(factory->CreateStrokeStyle(style, nullptr, 0, &stroke));
-        initializeText();
-        if (!wic) wic = imaging();
-    }
     IDWriteTextFormat* textFormat(const FontKey& key) {
         const auto stored =
-            std::find_if(fonts.begin(), fonts.end(), [&](const auto& entry) { return entry.font == key; });
-        if (stored != fonts.end()) return static_cast<IDWriteTextFormat*>(stored->resource.Get());
+            std::find_if(fonts.begin(), fonts.end(), [&](const auto& entry) { return entry.first == key; });
+        if (stored != fonts.end()) return stored->second.Get();
         ComPtr<IDWriteTextFormat> font;
         if (key.mono && !monoFamily) {
             ComPtr<IDWriteFontCollection> families;
@@ -278,11 +278,7 @@ struct Renderer::State {
         check(write->CreateEllipsisTrimmingSign(font.Get(), &ellipsis));
         const DWRITE_TRIMMING trim{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
         check(font->SetTrimming(&trim, ellipsis.Get()));
-        auto& storedFont = fonts.emplace_back();
-        storedFont.font = key;
-        auto* result = font.Get();
-        storedFont.resource = std::move(font);
-        return result;
+        return fonts.emplace_back(key, std::move(font)).second.Get();
     }
     ComPtr<IDWriteTextLayout> createTextLayout(const Item& e, const FontKey& key, float width, float height) {
         const auto length = static_cast<UINT32>(e.text.size());
@@ -296,21 +292,79 @@ struct Renderer::State {
         check(layout->SetTypography(numbers.Get(), {0, length}));
         return layout;
     }
+    IDWriteTextLayout* textLayout(const Item& e) {
+        const FontKey key{e.size, e.bold, e.align, e.mono};
+        const auto hash = std::hash<std::wstring_view>{}(e.text) ^ std::hash<float>{}(e.rect.w);
+        auto& slot = texts[hash % texts.size()];
+        if (!slot.layout || slot.font != key || slot.width != e.rect.w || slot.height != e.rect.h ||
+            slot.wrap != e.wrap || slot.text != e.text) {
+            slot = {key, e.rect.w, e.rect.h, e.wrap, e.text, createTextLayout(e, key, e.rect.w, e.rect.h)};
+        }
+        return slot.layout.Get();
+    }
+    IWICBitmap* iconPixels(int id, int size) {
+        for (auto& entry : icons)
+            if (entry.id == id && entry.size == size) return entry.bitmap.Get();
+        if (!wic) wic = imaging();
+        auto source = id >= 201 ? png(wic.Get(), id) : tray(wic.Get(), id, size);
+        ComPtr<IWICBitmapScaler> scaler;
+        check(wic->CreateBitmapScaler(&scaler));
+        check(scaler->Initialize(source.Get(), static_cast<UINT>(size), static_cast<UINT>(size),
+                                 WICBitmapInterpolationModeFant));
+        ComPtr<IWICFormatConverter> pixels;
+        check(wic->CreateFormatConverter(&pixels));
+        check(pixels->Initialize(scaler.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr,
+                                 0, WICBitmapPaletteTypeCustom));
+        ComPtr<IWICBitmap> bitmap;
+        check(wic->CreateBitmapFromSource(pixels.Get(), WICBitmapCacheOnLoad, &bitmap));
+        if (icons.size() == 32) icons.clear();
+        return icons.emplace_back(id, size, std::move(bitmap)).bitmap.Get();
+    }
+};
+
+std::shared_ptr<GraphicsContext> GraphicsContext::acquire() {
+    static std::weak_ptr<GraphicsContext> current;
+    auto context = current.lock();
+    if (!context) {
+        context = std::make_shared<GraphicsContext>();
+        context->resources = std::make_unique<Resources>();
+        current = context;
+    }
+    return context;
+}
+GraphicsContext::~GraphicsContext() = default;
+
+struct Renderer::State {
+    GraphicsContext& graphics;
+    explicit State(GraphicsContext& context) : graphics(context) {}
+    ComPtr<ID2D1RenderTarget> target;
+    ComPtr<ID2D1SolidColorBrush> brush;
+    struct Icon {
+        int id, size;
+        ComPtr<ID2D1Bitmap> bitmap;
+    };
+    std::vector<Icon> icons;
+    void attach(ID2D1RenderTarget* rt) {
+        auto& shared = *graphics.resources;
+        if (target.Get() == rt && brush && shared.stroke && shared.numbers) return;
+        ComPtr<ID2D1Factory> factory;
+        rt->GetFactory(&factory);
+        if (factory.Get() != graphics.factory.Get()) throw Failure{D2DERR_WRONG_FACTORY};
+        icons.clear();
+        target = rt;
+        check(rt->CreateSolidColorBrush(D2D1::ColorF(0xffffff), &brush));
+        if (!shared.stroke) {
+            auto style = D2D1::StrokeStyleProperties();
+            style.startCap = style.endCap = D2D1_CAP_STYLE_ROUND;
+            style.lineJoin = D2D1_LINE_JOIN_ROUND;
+            check(graphics.factory->CreateStrokeStyle(style, nullptr, 0, &shared.stroke));
+        }
+        shared.initializeText();
+    }
     void label(const Item& e) {
         if (e.text.empty() || e.rect.w <= 0 || e.rect.h <= 0) return;
-        const FontKey key{e.size, e.bold, e.align, e.mono};
-        const auto stored = std::find_if(texts.begin(), texts.end(), [&](const CachedResource& entry) {
-            return entry.font == key && entry.width == e.rect.w && entry.height == e.rect.h &&
-                   entry.wrap == e.wrap && entry.text == e.text;
-        });
-        auto* layout = stored != texts.end() ? static_cast<IDWriteTextLayout*>(stored->resource.Get()) : nullptr;
-        if (!layout) {
-            if (texts.size() >= 384) texts.clear();
-            auto created = createTextLayout(e, key, e.rect.w, e.rect.h);
-            layout = created.Get();
-            texts.push_back({key, e.rect.w, e.rect.h, e.wrap, 0, 0, e.text, std::move(created)});
-        }
-        target->DrawTextLayout({e.rect.x, e.rect.y}, layout, brush.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+        target->DrawTextLayout({e.rect.x, e.rect.y}, graphics.resources->textLayout(e), brush.Get(),
+                               D2D1_DRAW_TEXT_OPTIONS_CLIP);
     }
     void icon(const Item& e, bool light) {
         int id = e.mark == Mark::Codex         ? 201
@@ -321,31 +375,17 @@ struct Renderer::State {
         float dpiX = 96, dpiY = 96;
         target->GetDpi(&dpiX, &dpiY);
         const int size = std::max(1, static_cast<int>(std::lround(e.rect.w * dpiX / 96)));
-        const auto stored = std::find_if(icons.begin(), icons.end(), [&](const auto& entry) {
-            return entry.iconId == id && entry.iconSize == size;
+        const auto stored = std::find_if(icons.begin(), icons.end(), [&](const Icon& entry) {
+            return entry.id == id && entry.size == size;
         });
-        auto* iconBitmap = stored != icons.end() ? static_cast<ID2D1Bitmap*>(stored->resource.Get()) : nullptr;
+        auto* iconBitmap = stored != icons.end() ? stored->bitmap.Get() : nullptr;
         if (!iconBitmap) {
             ComPtr<ID2D1Bitmap> created;
-            auto source = id >= 201 ? png(wic.Get(), id) : tray(wic.Get(), id, size);
-            ComPtr<IWICBitmapScaler> scaler;
-            check(wic->CreateBitmapScaler(&scaler));
-            check(scaler->Initialize(source.Get(), static_cast<UINT>(size), static_cast<UINT>(size),
-                                     WICBitmapInterpolationModeFant));
-            ComPtr<IWICFormatConverter> pixels;
-            check(wic->CreateFormatConverter(&pixels));
-            check(pixels->Initialize(scaler.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr,
-                                     0, WICBitmapPaletteTypeCustom));
-            check(target->CreateBitmapFromWicBitmap(
-                pixels.Get(),
+            check(target->CreateBitmapFromWicBitmap(graphics.resources->iconPixels(id, size),
                 D2D1::BitmapProperties(
                     D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96, 96),
                 &created));
-            iconBitmap = created.Get();
-            auto& storedIcon = icons.emplace_back();
-            storedIcon.iconId = id;
-            storedIcon.iconSize = size;
-            storedIcon.resource = std::move(created);
+            iconBitmap = icons.emplace_back(id, size, std::move(created)).bitmap.Get();
         }
         const auto r = bounds(e.rect);
         if (e.mark == Mark::Codex) {
@@ -403,7 +443,7 @@ struct Renderer::State {
                     label(e);
                     break;
                 case Mark::Arc:
-                    drawArc(target.Get(), factory.Get(), brush.Get(), stroke.Get(), e, light);
+                    drawArc(target.Get(), graphics.factory.Get(), brush.Get(), graphics.resources->stroke.Get(), e, light);
                     break;
                 case Mark::Box:
                     target->FillRoundedRectangle(rounded(e.rect, e.radius), brush.Get());
@@ -419,7 +459,8 @@ struct Renderer::State {
                     icon(e, light);
                     break;
                 default:
-                    drawGlyph(target.Get(), factory.Get(), brush.Get(), stroke.Get(), e);
+                    drawGlyph(target.Get(), graphics.factory.Get(), graphics.resources->glyphs, brush.Get(),
+                              graphics.resources->stroke.Get(), e);
                     break;
                 }
             }
@@ -431,16 +472,16 @@ struct Renderer::State {
     }
 };
 
-Renderer::Renderer() = default;
+Renderer::Renderer() : graphics(GraphicsContext::acquire()) {}
 Renderer::~Renderer() = default;
 void Renderer::detach() {
     state.reset();
 }
 DWRITE_TEXT_METRICS Renderer::measureText(const Item& item, float width) {
-    if (!state) state = std::make_unique<State>();
-    state->initializeText();
-    const State::FontKey key{item.size, item.bold, item.align, item.mono};
-    auto layout = state->createTextLayout(item, key, width, 65536.0f);
+    auto& shared = *graphics->resources;
+    shared.initializeText();
+    const GraphicsContext::Resources::FontKey key{item.size, item.bold, item.align, item.mono};
+    auto layout = shared.createTextLayout(item, key, width, 65536.0f);
     DWRITE_TEXT_METRICS metrics{};
     check(layout->GetMetrics(&metrics));
     return metrics;
@@ -448,7 +489,7 @@ DWRITE_TEXT_METRICS Renderer::measureText(const Item& item, float width) {
 HRESULT Renderer::draw(ID2D1RenderTarget* rt, const Layout& layout) {
     if (!rt) return E_POINTER;
     try {
-        if (!state) state = std::make_unique<State>();
+        if (!state) state = std::make_unique<State>(*graphics);
         state->attach(rt);
         state->paint(layout);
         return S_OK;

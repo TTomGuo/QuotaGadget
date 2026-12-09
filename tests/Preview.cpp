@@ -43,13 +43,12 @@ void writePng(IWICImagingFactory* wic, IWICBitmap* bitmap, const std::wstring& p
 } // namespace
 
 PreviewBitmap::PreviewBitmap(float width, float height, float dpi) try : wic(imaging()) {
-    ComPtr<ID2D1Factory> d2d;
-    check(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, d2d.GetAddressOf()));
+    check(graphics->initFactory());
     const auto scale = dpi / 96;
     check(wic->CreateBitmap(static_cast<UINT>(std::ceil(width * scale)), static_cast<UINT>(std::ceil(height * scale)),
                             GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad, &bitmap));
     check(bitmap->SetResolution(dpi, dpi));
-    check(d2d->CreateWicBitmapRenderTarget(
+    check(graphics->factory->CreateWicBitmapRenderTarget(
         bitmap.Get(),
         D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_SOFTWARE,
                                      D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),

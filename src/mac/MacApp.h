@@ -54,6 +54,7 @@ Layout cardLayout(const AppConfig& config, const View& state);
     NSPanel *cardPanel, *barPanel, *tooltip, *menuPanel;
     NSTimer *timer, *appUpdateTimer, *animation;
 @private
+    std::optional<qg::Layout> lastMenuBarLayout;
     id localClicks, globalClicks;
 }
 - (void)updateStatusItem;

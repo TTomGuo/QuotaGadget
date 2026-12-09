@@ -456,8 +456,10 @@ void requireLayoutTextFit(Measure measure) {
 
 void radialLayoutTests() {
 #ifdef _WIN32
-    Renderer renderer;
-    requireLayoutTextFit([&](const Item& item) { return renderer.measureText(item).width; });
+    {
+        Renderer renderer;
+        requireLayoutTextFit([&](const Item& item) { return renderer.measureText(item).width; });
+    }
 #elif defined(__APPLE__)
     requireLayoutTextFit(macTextWidth);
 #endif

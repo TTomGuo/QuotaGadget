@@ -421,6 +421,16 @@ void checkMenuBarFlyout(bool alwaysOnTop) {
         [app activate:{Action::ModeTaskbar, -1, {}}];
         require(loadConfigFile(fixture.path).taskbar && !panel.visible && !button.image.isTemplate &&
                     NSEqualSizes(button.image.size, NSMakeSize(66, 22)), "docking replaces the status symbol with quota");
+        NSImage* strip = button.image;
+        [app updateStatusItem];
+        require(button.image == strip, "unchanged quota reuses the Retina strip");
+        auto& used = app->model->config.rows.front().quota.windows.front().usedPercent;
+        const auto previous = used;
+        used = 100;
+        [app updateStatusItem];
+        require(button.image != strip, "changed quota replaces the Retina strip");
+        used = previous;
+        [app updateStatusItem];
         const auto buttonRect = [&] {
             NSWindow* window = button.window;
             return window ? [window convertRectToScreen:[button convertRect:button.bounds toView:nil]] : NSZeroRect;

@@ -35,7 +35,7 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
         failedAttachTray = nullptr;
         tray.reset();
         updateTray();
-        if (isTaskbarActive()) syncTaskbar(true);
+        if (isTaskbarActive()) syncTaskbar(true, true);
         else ensureTopmost();
         return 0;
     }
@@ -51,7 +51,7 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_PAINT: {
         PAINTSTRUCT ps{};
         BeginPaint(hwnd, &ps);
-        bool ok = surface.paint(hwnd, layout, dpi);
+        bool ok = surface.paint(hwnd, layout, dpi, surface.isLayered());
         EndPaint(hwnd, &ps);
         if (!ok) model.view.status = L"Graphics device unavailable.";
         return 0;
@@ -114,7 +114,7 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_SETTINGCHANGE:
     case WM_THEMECHANGED:
         theme();
-        arrange(isTaskbarActive());
+        arrange(true);
         updateTray();
         return 0;
     case WM_DPICHANGED: {
@@ -179,7 +179,7 @@ LRESULT GadgetWindow::taskbarMessage(HWND window, UINT msg, WPARAM wp, LPARAM lp
     case WM_PAINT: {
         PAINTSTRUCT ps{};
         BeginPaint(window, &ps);
-        taskbarSurface.paint(window, taskbarLayout, taskbarDpi);
+        taskbarSurface.paint(window, taskbarLayout, taskbarDpi, true);
         EndPaint(window, &ps);
         return 0;
     }

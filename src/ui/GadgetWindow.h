@@ -85,7 +85,7 @@ private:
     void destroyTaskbarWindow();
     void stopTaskbarMode();
     void restoreSavedFloatingOrigin();
-    void syncTaskbar(bool forcePaint = false);
+    void syncTaskbar(bool refreshLayout = false, bool commit = false);
     void theme();
     void updateTray();
     void visibility(bool);

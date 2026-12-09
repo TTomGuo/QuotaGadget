@@ -1,10 +1,11 @@
 #include "Surface.h"
-#include <d3d11.h>
+#include "GraphicsContext.h"
 #include <dwmapi.h>
 
 namespace qg {
 
 void Surface::releaseBuffers() {
+    lastLayout.reset();
     renderer.detach();
     screen.Reset();
     software.Reset();
@@ -22,21 +23,38 @@ void Surface::releaseDevice() {
     releaseBuffers();
     visual.Reset();
     target.Reset();
-    composition.Reset();
     chain.Reset();
 }
-HRESULT Surface::connect(HWND hwnd, UINT w, UINT h) {
-    ComPtr<ID3D11Device> device;
+HRESULT GraphicsContext::initFactory() {
+    return factory ? S_OK : D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, factory.GetAddressOf());
+}
+void GraphicsContext::resetDevice() {
+    composition.Reset();
+    dxFactory.Reset();
+    device.Reset();
+    ++generation;
+}
+HRESULT GraphicsContext::initDevice() {
+    if (composition) return S_OK;
     // WARP draws this small card quickly and avoids loading the vendor GPU driver, which costs about
     // 48 MiB of private memory and 140 ms at startup.
     HRESULT hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
                                    nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, nullptr);
     ComPtr<IDXGIDevice> dxgi;
     ComPtr<IDXGIAdapter> adapter;
-    ComPtr<IDXGIFactory2> dxFactory;
     if (SUCCEEDED(hr)) hr = device.As(&dxgi);
     if (SUCCEEDED(hr)) hr = dxgi->GetAdapter(&adapter);
     if (SUCCEEDED(hr)) hr = adapter->GetParent(IID_PPV_ARGS(&dxFactory));
+    if (SUCCEEDED(hr)) hr = DCompositionCreateDevice(dxgi.Get(), IID_PPV_ARGS(&composition));
+    if (FAILED(hr)) resetDevice();
+    return hr;
+}
+
+HRESULT Surface::connect(HWND hwnd, UINT w, UINT h) {
+    auto& graphics = *renderer.graphics;
+    HRESULT hr = graphics.initDevice();
+    if (FAILED(hr)) return hr;
+    generation = graphics.generation;
     DXGI_SWAP_CHAIN_DESC1 desc{};
     desc.Width = w;
     desc.Height = h;
@@ -46,10 +64,9 @@ HRESULT Surface::connect(HWND hwnd, UINT w, UINT h) {
     desc.BufferCount = 2;
     desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
     desc.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED;
-    if (SUCCEEDED(hr)) hr = dxFactory->CreateSwapChainForComposition(device.Get(), &desc, nullptr, &chain);
-    if (SUCCEEDED(hr)) hr = DCompositionCreateDevice(dxgi.Get(), IID_PPV_ARGS(&composition));
-    if (SUCCEEDED(hr)) hr = composition->CreateTargetForHwnd(hwnd, TRUE, &target);
-    if (SUCCEEDED(hr)) hr = composition->CreateVisual(&visual);
+    hr = graphics.dxFactory->CreateSwapChainForComposition(graphics.device.Get(), &desc, nullptr, &chain);
+    if (SUCCEEDED(hr)) hr = graphics.composition->CreateTargetForHwnd(hwnd, TRUE, &target);
+    if (SUCCEEDED(hr)) hr = graphics.composition->CreateVisual(&visual);
     if (SUCCEEDED(hr)) hr = visual->SetContent(chain.Get());
     if (SUCCEEDED(hr)) hr = target->SetRoot(visual.Get());
     return hr;
@@ -61,6 +78,7 @@ HRESULT Surface::buffers(HWND hwnd, UINT w, UINT h, float dpi) {
     props.pixelFormat = D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED);
     props.dpiX = dpi;
     props.dpiY = dpi;
+    auto* factory = renderer.graphics->factory.Get();
     HRESULT hr = S_OK;
     if (!layered) {
         hr = chain ? chain->ResizeBuffers(0, w, h, DXGI_FORMAT_UNKNOWN, 0) : connect(hwnd, w, h);
@@ -96,15 +114,24 @@ HRESULT Surface::buffers(HWND hwnd, UINT w, UINT h, float dpi) {
 Surface::~Surface() {
     releaseDevice();
 }
+bool Surface::restoreFrame(HWND hwnd) {
+    if (!lastLayout || (!layered && generation == renderer.graphics->generation)) return true;
+    // Buffer recreation may discard the snapshot during paint.
+    Layout frame = std::move(*lastLayout);
+    lastLayout.reset();
+    return paint(hwnd, frame, lastDpi, true);
+}
 bool Surface::paint(HWND hwnd, const Layout& layout, UINT dpi, bool commit) {
-    if (!factory && FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, factory.GetAddressOf())))
-        return false;
+    auto& graphics = *renderer.graphics;
+    if (FAILED(graphics.initFactory())) return false;
+    if (chain && generation != graphics.generation) releaseDevice();
     RECT rect{};
     GetClientRect(hwnd, &rect);
     if (rect.right <= 0 || rect.bottom <= 0) return true;
     for (int attempt = 0; attempt < 2; ++attempt) {
         const auto w = static_cast<UINT>(rect.right), h = static_cast<UINT>(rect.bottom);
         const bool newBuffers = width != w || height != h;
+        if (!commit && !newBuffers && dpi == lastDpi && lastLayout && *lastLayout == layout) return true;
         HRESULT hr = buffers(hwnd, w, h, static_cast<float>(dpi));
         if (SUCCEEDED(hr)) {
             ID2D1RenderTarget* rt = layered ? static_cast<ID2D1RenderTarget*>(software.Get()) : screen.Get();
@@ -114,8 +141,8 @@ bool Surface::paint(HWND hwnd, const Layout& layout, UINT dpi, bool commit) {
             hr = renderer.draw(rt, layout);
             HRESULT end = rt->EndDraw();
             if (SUCCEEDED(hr)) hr = end;
-            if (SUCCEEDED(hr) && !layered) hr = chain->Present(1, 0);
-            if (SUCCEEDED(hr) && !layered && (commit || newBuffers)) hr = composition->Commit();
+            if (SUCCEEDED(hr) && !layered) hr = chain->Present(0, 0);
+            if (SUCCEEDED(hr) && !layered && (commit || newBuffers)) hr = graphics.composition->Commit();
             if (SUCCEEDED(hr) && layered) {
                 POINT origin{};
                 SIZE size{rect.right, rect.bottom};
@@ -124,10 +151,15 @@ bool Surface::paint(HWND hwnd, const Layout& layout, UINT dpi, bool commit) {
                     hr = E_FAIL;
             }
         }
-        if (SUCCEEDED(hr)) return true;
+        if (SUCCEEDED(hr)) {
+            lastLayout = layout;
+            lastDpi = dpi;
+            return true;
+        }
         releaseDevice();
-        if (!layered && hr != D2DERR_RECREATE_TARGET && hr != DXGI_ERROR_DEVICE_RESET &&
-            hr != DXGI_ERROR_DEVICE_REMOVED) {
+        if (hr == D2DERR_RECREATE_TARGET || hr == DXGI_ERROR_DEVICE_RESET || hr == DXGI_ERROR_DEVICE_REMOVED) {
+            if (!layered) graphics.resetDevice();
+        } else if (!layered) {
             layered = true;
             LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE,

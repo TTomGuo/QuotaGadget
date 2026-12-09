@@ -108,13 +108,19 @@ using namespace qg;
         View barView;
         barView.light = config.lightTheme([appearance isEqualToString:NSAppearanceNameAqua]);
         if (statusItem.length != NSVariableStatusItemLength) statusItem.length = NSVariableStatusItemLength;
-        button.image = renderMenuBarImage(makeMenuBarLayout(config, barView));
+        auto strip = makeMenuBarLayout(config, barView);
+        if (!lastMenuBarLayout || *lastMenuBarLayout != strip || button.image.isTemplate || !button.image) {
+            button.image = renderMenuBarImage(strip);
+            lastMenuBarLayout = std::move(strip);
+        }
     } else if (!button.image.isTemplate) {
+        lastMenuBarLayout.reset();
         statusItem.length = NSSquareStatusItemLength;
         button.image = [NSImage imageWithSystemSymbolName:@"gauge.medium" accessibilityDescription:@"QuotaGadget"];
         [button.image setTemplate:YES];
     }
-    button.toolTip = stringValue(formatTraySummary(config.rows, 1024));
+    NSString* summary = stringValue(formatTraySummary(config.rows, 1024));
+    if (![button.toolTip isEqualToString:summary]) button.toolTip = summary;
 }
 - (void)dismissFlyout {
     if (!model->config.taskbar || (!model->view.barFlyout && model->view.face != Face::Settings) ||
@@ -157,7 +163,9 @@ using namespace qg;
     state.light = config.lightTheme([appearance isEqualToString:NSAppearanceNameAqua]);
     NSAppearance* appearanceForTheme = [NSAppearance appearanceNamed:state.light ? NSAppearanceNameAqua : NSAppearanceNameDarkAqua];
     if (cardPanel.appearance != appearanceForTheme) cardPanel.appearance = appearanceForTheme;
-    layout = cardLayout(config, state);
+    auto next = cardLayout(config, state);
+    const bool changed = firstLayout || layout != next;
+    if (changed) layout = std::move(next);
     cardEffect.alphaValue = state.face == Face::Settings ? 1.0 : std::min(1.0, config.opacity / 88.0);
     state.scroll = layout.scroll;
     if (firstLayout && (!config.left || !config.top))
@@ -190,7 +198,7 @@ using namespace qg;
         cardPanel.hasShadow = shadow;
         [cardPanel invalidateShadow];
     }
-    card.needsDisplay = YES;
+    if (changed || resized) card.needsDisplay = YES;
     [statusItem.button highlight:anchored];
     if (docked) {
         if (anchored && !cardPanel.visible) {

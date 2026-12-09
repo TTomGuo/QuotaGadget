@@ -129,14 +129,14 @@ void GadgetWindow::prepareTaskbarLayout(const TaskbarBounds& tb) {
     taskbarLayout = makeTaskbarLayout(model.config, stripView);
     stripView.scroll = taskbarLayout.scroll;
 }
-void GadgetWindow::syncTaskbar(bool forcePaint) {
+void GadgetWindow::syncTaskbar(bool refreshLayout, bool commit) {
     if (closing || !hwnd || !isTaskbarActive() || model.config.hidden) return;
     const auto tb = getTaskbarBounds();
     const bool canAttach = !tb.vertical() && tb.trayWindow && tb.trayWindow != failedAttachTray;
     const bool needRecreate = !IsWindow(taskbarHwnd) || attachedToTaskbar != canAttach ||
                               (canAttach && GetParent(taskbarHwnd) != tb.trayWindow);
     const bool dpiChanged = tb.dpi != taskbarDpi;
-    if (forcePaint || needRecreate || dpiChanged) prepareTaskbarLayout(tb);
+    if (refreshLayout || needRecreate || dpiChanged) prepareTaskbarLayout(tb);
     if (needRecreate) {
         ensureTaskbarWindow(tb);
         return;
@@ -164,8 +164,8 @@ void GadgetWindow::syncTaskbar(bool forcePaint) {
                 SetWindowPos(taskbarHwnd, HWND_TOP, rel.x, rel.y, w, h, SWP_NOACTIVATE);
         }
 
-        if (forcePaint || dpiChanged || rectChanged) {
-            if (taskbarSurface.paint(taskbarHwnd, taskbarLayout, taskbarDpi, true))
+        if (refreshLayout || dpiChanged || rectChanged) {
+            if (taskbarSurface.paint(taskbarHwnd, taskbarLayout, taskbarDpi, commit))
                 ValidateRect(taskbarHwnd, nullptr);
         }
         if (!IsWindowVisible(taskbarHwnd))
@@ -203,8 +203,8 @@ void GadgetWindow::syncTaskbar(bool forcePaint) {
             SetWindowPos(taskbarHwnd, HWND_TOPMOST, pos.x, pos.y, w, h, SWP_NOACTIVATE);
     }
 
-    if (forcePaint || dpiChanged || topRectChanged || justRestored) {
-        if (taskbarSurface.paint(taskbarHwnd, taskbarLayout, taskbarDpi, true))
+    if (refreshLayout || dpiChanged || topRectChanged || justRestored) {
+        if (taskbarSurface.paint(taskbarHwnd, taskbarLayout, taskbarDpi, commit || justRestored))
             ValidateRect(taskbarHwnd, nullptr);
     }
     if (justRestored || !IsWindowVisible(taskbarHwnd))
@@ -229,7 +229,7 @@ void GadgetWindow::arrange(bool transition) {
         }
         if (!taskbarTimerActive)
             taskbarTimerActive = SetTimer(hwnd, taskbarTimer, 500, nullptr) != 0;
-        syncTaskbar(true);
+        syncTaskbar(true, transition);
         if (!flyoutOpen() || !GetWindowRect(taskbarHwnd, &anchor)) {
             if (IsWindowVisible(hwnd)) ShowWindow(hwnd, SW_HIDE);
             return;
@@ -292,10 +292,12 @@ void GadgetWindow::arrange(bool transition) {
         if (!resized) flags |= SWP_NOSIZE;
         SetWindowPos(hwnd, nullptr, x, y, w, h, flags);
     }
-    if (redraw && surface.paint(hwnd, layout, dpi, true))
-        ValidateRect(hwnd, nullptr);
-    else
+    if (redraw || surface.isLayered()) {
+        if (!surface.paint(hwnd, layout, dpi, redraw)) InvalidateRect(hwnd, nullptr, FALSE);
+        else if (redraw) ValidateRect(hwnd, nullptr);
+    } else {
         InvalidateRect(hwnd, nullptr, FALSE);
+    }
     if (anchorToTaskbar && !IsWindowVisible(hwnd)) {
         ShowWindow(hwnd, SW_SHOW);
         SetForegroundWindow(hwnd);
@@ -725,7 +727,8 @@ void GadgetWindow::activate(const Hit& button) {
         view.hovered = false; // The pointer was over a different window.
         theme();
     }
-    arrange(view.face != previousFace || config.displayStyle() != previousStyle);
+    arrange(view.face != previousFace || config.displayStyle() != previousStyle ||
+            button.action == Action::ThemeAuto || button.action == Action::ThemeDark || button.action == Action::ThemeLight);
     updateTray();
 }
 

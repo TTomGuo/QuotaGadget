@@ -13,7 +13,7 @@ public:
 protected:
     ~PopupHost();
     template<class Popup> static LRESULT CALLBACK proc(HWND, UINT, WPARAM, LPARAM) noexcept;
-    bool repaint() const { return true; } // Tooltip and hover bar paint on state changes.
+    bool repaint() { return !showing || surface.restoreFrame(window); }
     HWND window{};
     Surface surface;
     bool showing = false;
@@ -89,7 +89,7 @@ private:
     friend class PopupHost;
     friend void test::popupMouseActions();
     friend void test::resetMenuFixture(const std::wstring&, const AccountSpec&);
-    bool repaint() { return !showing || surface.paint(window, layout, dpi); }
+    bool repaint() { return !showing || surface.paint(window, layout, dpi, surface.isLayered()); }
     Layout layout;
     MenuItems items{};
     HWND owner{};
