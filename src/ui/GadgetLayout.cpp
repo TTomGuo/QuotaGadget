@@ -137,6 +137,10 @@ struct PoolWindows {
     const QuotaWindow* five{};
     const QuotaWindow* week{};
     const QuotaWindow* other{};
+    const QuotaWindow* primary() const {
+        if (five && week && remainingPercent(*week) <= remainingPercent(*five)) return week;
+        return single();
+    }
     const QuotaWindow* single() const { return five ? five : week ? week : other; }
 };
 
@@ -160,8 +164,8 @@ struct GadgetBuilder : Builder {
     GadgetBuilder(const AppConfig& config, const View& view) : Builder(view.light), cfg(config), v(view) {
         out.glassOpacity = static_cast<float>(std::clamp(cfg.opacity, 0, 100)) / 100.0f;
     }
-    void quotaPercent(Rect r, const QuotaWindow& w, Align align) {
-        auto& pct = text(r, percent(w), 12, Ink::Primary, true, align);
+    void quotaPercent(Rect r, const QuotaWindow& w, Align align, float size = 12) {
+        auto& pct = text(r, percent(w), size, Ink::Primary, true, align);
         pct.mono = true;
         pct.rgb = quotaGradient(v.light, static_cast<float>(remainingPercent(w)) / 100);
     }
@@ -204,20 +208,22 @@ struct GadgetBuilder : Builder {
         return halo.x >= out.viewport.x && halo.x + halo.w <= out.viewport.x + out.viewport.w;
     }
     void gaugeHalo(Rect halo, float radius) {
-#ifdef _WIN32
-        if (cfg.taskbar) return;
-#endif
         add(Mark::Box, halo, Ink::Glass, radius).opacity = *out.glassOpacity;
     }
-    void claudeWarning(Rect gauge, const AccountQuota& quota) {
+    void claudeWarning(Rect gauge, const AccountQuota& quota, bool menuBar = false) {
         int remaining = 100;
         for (const auto& w : quota.windows)
             if (quotaPool(w.name) == "Claude") remaining = std::min(remaining, remainingPercent(w));
         if (remaining > 20) return;
+        if (menuBar) {
+            add(Mark::Box, {gauge.x + 14, gauge.y, 4.4f, 4.4f}, Ink::Primary, 2.2f).rgb =
+                quotaGradient(v.light, remaining / 100.f);
+            return;
+        }
         const Rect dot{gauge.x + 20.5f, gauge.y - 0.5f, 6, 6};
         const Rect halo{dot.x - 1.5f, dot.y - 1.5f, 9, 9};
         if (!haloFits(halo)) return;
-        gaugeHalo(halo, 4.5f);
+        if (!cfg.taskbar) gaugeHalo(halo, 4.5f);
         add(Mark::Box, dot, Ink::Primary, 3).rgb = quotaGradient(v.light, remaining / 100.f);
     }
     void resetBadge(Rect gauge, int count) {
@@ -235,7 +241,7 @@ struct GadgetBuilder : Builder {
         const Rect pill{right - width, gauge.y + style.bottom - style.height, width, style.height};
         const Rect halo{pill.x - 1.5f, pill.y - 1.5f, pill.w + 3, pill.h + 3};
         if (compact && !haloFits(halo)) return;
-        gaugeHalo(halo, radius + 1.5f);
+        if (!compact || !cfg.taskbar) gaugeHalo(halo, radius + 1.5f);
         auto& fill = add(Mark::Box, pill, Ink::Accent, radius);
         if (v.light) fill.rgb = 0x2563eb;
         static constexpr wchar_t digits[] = L"0123456789+";
@@ -309,19 +315,35 @@ struct GadgetBuilder : Builder {
         }
         vertical(firstRow - 4, y + 12, v);
     }
+    void menuBar() {
+        out.height = 22;
+        out.width = cfg.rows.empty() ? 0 : 10 + 56 * static_cast<float>(cfg.rows.size());
+        out.glass = false;
+        out.cornerRadius = 0;
+        float x = 6;
+        for (const auto& row : cfg.rows) {
+            const bool ag = row.account.provider == ProviderKind::Antigravity;
+            const auto windows = poolWindows(row.quota, ag ? "Gemini" : "");
+            const Rect gauge{x, 2, 18, 18};
+            gaugeArcs(windows, gauge, 2.2f);
+            add(providerMark(row.account.provider), gaugeCenter(gauge, 9));
+            if (ag) claudeWarning(gauge, row.quota, true);
+            const Rect value{x + 21, 0, 35, 22};
+            if (const auto* primary = windows.primary()) quotaPercent(value, *primary, Align::Left, 11);
+            else text(value, L"—", 11, Ink::SecondaryText);
+            x += 56;
+        }
+    }
     void compact() {
         constexpr float pitch = 71, left = 9, clipLeft = 6, buttonWidth = 22, right = 3;
         out.cornerRadius = 20;
-#ifdef _WIN32
         const bool showControls = !cfg.taskbar || v.hovered;
-        const float controlsWidth = showControls ? 3 * buttonWidth + right : 6;
+        const float controlsWidth = showControls ? (cfg.taskbar ? 2 : 3) * buttonWidth + right : 6;
         if (cfg.taskbar) {
             out.cornerRadius = 8;
             out.glassOpacity = !showControls ? 0.0f : v.light ? 0.48f : 0.08f;
         }
-#else
-        constexpr float controlsWidth = 2 * buttonWidth + right;
-#endif
+
         const float chrome = left + controlsWidth;
         const float content = cfg.rows.empty() ? 80.0f : pitch * static_cast<float>(cfg.rows.size());
         out.width = std::min(content + chrome, std::max(pitch + chrome, v.maxWidth));
@@ -342,10 +364,7 @@ struct GadgetBuilder : Builder {
             gaugeIcon(row, windows, gauge, 2.8f, 13);
             if (ag) claudeWarning(gauge, row.quota);
             const Rect value{x + 29, 5, 36, out.height - 10};
-            const auto* primary = windows.single();
-            if (windows.five && windows.week && remainingPercent(*windows.week) <= remainingPercent(*windows.five))
-                primary = windows.week;
-            if (primary)
+            if (const auto* primary = windows.primary())
                 quotaPercent(value, *primary, Align::Left);
             else
                 text(value, L"—", 12, Ink::SecondaryText);
@@ -353,9 +372,7 @@ struct GadgetBuilder : Builder {
         }
         if (cfg.rows.empty()) text({x, 0, 80, out.height}, L"No accounts", 11, Ink::SecondaryText);
         clipped = false;
-#ifdef _WIN32
         if (!showControls) return;
-#endif
         const auto inlineControl = [&](float buttonX, Mark mark, Action action, const wchar_t* tip, float angle = 0) {
             if (v.hoveredAction == action)
                 add(Mark::Box, {buttonX + 1, 9, 20, 22}, v.light ? Ink::Tonal : Ink::Elevated, 7).opacity =
@@ -363,15 +380,12 @@ struct GadgetBuilder : Builder {
             control({buttonX, 0, buttonWidth, out.height}, mark, action, tip, angle);
         };
         inlineControl(controlsX, Mark::Refresh, Action::Refresh, L"Refresh", v.spin);
-#ifdef _WIN32
-        if (cfg.taskbar)
-            inlineControl(controlsX + buttonWidth, Mark::Collapse, Action::ModeCompact, L"Compact");
-        else
-            inlineControl(controlsX + buttonWidth, Mark::Taskbar, Action::ModeTaskbar, L"Taskbar");
-        inlineControl(controlsX + 2 * buttonWidth, Mark::Expand, Action::ModeNormal, L"Expand");
-#else
-        inlineControl(controlsX + buttonWidth, Mark::Expand, Action::ToggleCompact, L"Expand");
-#endif
+        if (cfg.taskbar) {
+            inlineControl(controlsX + buttonWidth, Mark::Expand, Action::ToggleFlyout, v.barFlyout ? L"Collapse" : L"Expand");
+        } else {
+            inlineControl(controlsX + buttonWidth, Mark::Taskbar, Action::ModeTaskbar, systemBarLabel());
+            inlineControl(controlsX + 2 * buttonWidth, Mark::Expand, Action::ModeNormal, L"Expand");
+        }
     }
 };
 } // namespace
@@ -525,17 +539,16 @@ std::wstring formatTraySummary(const std::vector<AccountRow>& rows, size_t maxCh
 }
 
 MenuItems buildTrayContextMenu(bool visible, bool compact, bool taskbar) {
-#ifdef _WIN32
     MenuItems items{{Action::Refresh, L"Refresh", Mark::Refresh}};
     if (taskbar) {
-        items.push_back({Action::ModeNormal, L"Expand", Mark::Expand});
+        items.push_back({Action::ModeNormal, L"Float", Mark::Expand});
         items.push_back({Action::ModeCompact, L"Compact", Mark::Collapse});
     } else if (compact) {
         items.push_back({Action::ModeNormal, L"Expand", Mark::Expand});
-        items.push_back({Action::ModeTaskbar, L"Taskbar", Mark::Taskbar});
+        items.push_back({Action::ModeTaskbar, systemBarLabel(), Mark::Taskbar});
     } else {
         items.push_back({Action::ModeCompact, L"Compact", Mark::Collapse});
-        items.push_back({Action::ModeTaskbar, L"Taskbar", Mark::Taskbar});
+        items.push_back({Action::ModeTaskbar, systemBarLabel(), Mark::Taskbar});
     }
     items.push_back({Action::Settings, L"Settings", Mark::Gear});
     items.push_back({Action::Surface, {}});
@@ -543,15 +556,6 @@ MenuItems buildTrayContextMenu(bool visible, bool compact, bool taskbar) {
                      visible ? Mark::Hide : Mark::Show});
     items.push_back({Action::Quit, L"Quit", Mark::Close, true});
     return items;
-#else
-    (void)taskbar;
-    return {{Action::Refresh, L"Refresh", Mark::Refresh},
-            {Action::ToggleCompact, compact ? L"Expand" : L"Compact", compact ? Mark::Expand : Mark::Collapse},
-            {Action::Settings, L"Settings", Mark::Gear},
-            {Action::Surface, {}},
-            {visible ? Action::Hide : Action::Show, visible ? L"Hide" : L"Show", visible ? Mark::Hide : Mark::Show},
-            {Action::Quit, L"Quit", Mark::Close, true}};
-#endif
 }
 
 bool canUseSavedReset(const AccountRow& row) {
@@ -588,14 +592,25 @@ MenuItems buildResetConfirmation(const AccountRow& row) {
             {Action::CancelReset, L"Cancel", Mark::Close}};
 }
 
+Layout makeMenuBarLayout(const AppConfig& config, const View& view) {
+    GadgetBuilder builder(config, view);
+    builder.menuBar();
+    return std::move(builder.out);
+}
+
+Layout makeTaskbarLayout(const AppConfig& config, const View& view) {
+    GadgetBuilder builder(config, view);
+    builder.compact();
+    return std::move(builder.out);
+}
+
 Layout makeLayout(const AppConfig& config, const View& view) {
     if (view.face == Face::Settings) return makeSettingsLayout(config, view);
-    GadgetBuilder builder(config, view);
-    bool compact = config.compact;
 #ifdef _WIN32
-    compact = compact || config.taskbar;
+    if (config.taskbar && !view.barFlyout) return makeTaskbarLayout(config, view);
 #endif
-    if (compact)
+    GadgetBuilder builder(config, view);
+    if (config.compact && !config.taskbar)
         builder.compact();
     else
         builder.normal();

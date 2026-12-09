@@ -167,6 +167,13 @@ void drawGlyph(CGContextRef context, const Item& item) {
         CGContextAddLineToPoint(context, 4, rise);
         break;
     }
+    case Mark::Taskbar: {
+        auto path = owned(CGPathCreateWithRoundedRect(CGRectMake(-5.5, -4.5, 11, 9), 1.5, 1.5, nullptr));
+        CGContextAddPath(context, path.get());
+        CGContextMoveToPoint(context, -5, -1.5);
+        CGContextAddLineToPoint(context, 5, -1.5);
+        break;
+    }
     case Mark::Grip:
         for (auto x : {-2, 2})
             for (auto y : {-4, 0, 4}) CGContextFillEllipseInRect(context, CGRectMake(x - 1, y - 1, 2, 2));
@@ -260,6 +267,20 @@ CGPoint macTooltipOrigin(CGRect owner, CGRect visibleFrame, CGSize tooltip, bool
     const auto origin = placeTooltipOrigin(edges(owner), edges(visibleFrame), {}, tooltip.width, tooltip.height, 8.0,
                                            compact ? TooltipPlacement::HorizontalBar : TooltipPlacement::SideWing);
     return {origin.x, -origin.y - tooltip.height};
+}
+
+NSImage* renderMenuBarImage(const Layout& strip) {
+    auto space = owned(CGColorSpaceCreateWithName(kCGColorSpaceSRGB));
+    auto bitmap = owned(CGBitmapContextCreate(nullptr, strip.width * 2, strip.height * 2, 8, 0,
+                                              space.get(), kCGImageAlphaPremultipliedLast));
+    if (!bitmap) return nil;
+    CGContextTranslateCTM(bitmap.get(), 0, strip.height * 2);
+    CGContextScaleCTM(bitmap.get(), 2, -2);
+    drawLayout(bitmap.get(), strip);
+    auto snapshot = owned(CGBitmapContextCreateImage(bitmap.get()));
+    NSImage* image = [[NSImage alloc] initWithCGImage:snapshot.get() size:NSMakeSize(strip.width, strip.height)];
+    [image setTemplate:NO];
+    return image;
 }
 
 void drawLayout(CGContextRef context, const Layout& layout) {

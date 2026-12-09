@@ -677,21 +677,15 @@ void radialLayoutTests() {
     }
     pools[0].usedPercent = 99;
     auto clippedView = view;
-#ifdef _WIN32
     constexpr float controlsWidth = 69.0f;
-    const Hit refresh{Action::Refresh, -1, L"Refresh"}, taskbarBtn{Action::ModeTaskbar, -1, L"Taskbar"},
+    const Hit refresh{Action::Refresh, -1, L"Refresh"}, taskbarBtn{Action::ModeTaskbar, -1, systemBarLabel()},
               expand{Action::ModeNormal, -1, L"Expand"};
-#else
-    constexpr float controlsWidth = 47.0f;
-    const Hit refresh{Action::Refresh, -1, L"Refresh"}, expand{Action::ToggleCompact, -1, L"Expand"};
-#endif
     clippedView.maxWidth = halo.x + 4 + controlsWidth;
     const auto clippedDot = makeLayout(warningCfg, clippedView);
     require(std::ranges::none_of(clippedDot.items, [&](const Item& i) { return i.rect == halo || i.rect == dot; }),
             "partially clipped warning is omitted as a unit");
     const auto checkControls = [&](const Layout& pill) {
         const float seam = pill.width - controlsWidth;
-#ifdef _WIN32
         require(pill.viewport.x + pill.viewport.w == seam &&
                     pill.hit(seam, 21) == refresh && pill.hit(seam + 11, 21) == refresh &&
                     pill.hit(seam + 21.75f, 21) == refresh && pill.hit(seam + 22, 21) == taskbarBtn &&
@@ -701,19 +695,9 @@ void radialLayoutTests() {
                     !pill.togglesOnDoubleClick(seam + 33, 21, view.face) &&
                     !pill.togglesOnDoubleClick(seam + 55, 21, view.face),
                 "Compact control hit and tooltip boundaries match the end of the account viewport");
-#else
-        require(pill.viewport.x + pill.viewport.w == seam &&
-                    pill.hit(seam, 21) == refresh && pill.hit(seam + 11, 21) == refresh &&
-                    pill.hit(seam + 21.75f, 21) == refresh && pill.hit(seam + 22, 21) == expand &&
-                    pill.hit(seam + 33, 21) == expand && pill.hit(pill.width - 3, 21).action == Action::Surface &&
-                    !pill.togglesOnDoubleClick(seam + 11, 21, view.face) &&
-                    !pill.togglesOnDoubleClick(seam + 33, 21, view.face),
-                "Compact control hit and tooltip boundaries match the end of the account viewport");
-#endif
     };
     checkControls(compact);
     require(compact.togglesOnDoubleClick(25, 21, view.face), "the Compact body double-click returns to Normal");
-#ifdef _WIN32
     for (const auto& [mark, offset] : {std::pair{Mark::Refresh, 69.f}, std::pair{Mark::Taskbar, 47.f},
                                        std::pair{Mark::Expand, 25.f}}) {
         const auto button = std::ranges::find_if(compact.items, [=](const Item& item) { return item.mark == mark; });
@@ -743,15 +727,25 @@ void radialLayoutTests() {
             }
         }
     }
+    const auto menuBar = makeMenuBarLayout(warningCfg, view);
+    require(menuBar.width == 10 + 56 * warningCfg.rows.size() && menuBar.height == 22 &&
+                !menuBar.glass && !menuBar.cornerRadius && makeMenuBarLayout({}, view).width == 0,
+            "menu bar uses one 56-point slot per account or zero width when empty");
+    const auto& menuValue = textItem(menuBar, L"74%");
+    require(menuValue.bold && menuValue.mono && menuValue.size == 11 && menuValue.rgb == gemini.rgb &&
+                std::ranges::any_of(menuBar.items, [](const Item& i) { return i.mark == Mark::Arc && i.rect.w == 18 && i.size == 2.2f; }) &&
+                std::ranges::any_of(menuBar.items, [](const Item& i) { return i.mark == Mark::Box && i.rect.w == 4.4f; }) &&
+                std::ranges::none_of(menuBar.items, [](const Item& i) { return i.ink == Ink::Glass; }),
+            "menu bar preserves quota colors, rings and low-Claude dot without glass halos");
     warningCfg.setDisplayStyle(DisplayStyle::Taskbar);
     for (bool overStrip : {false, true}) {
         for (bool light : {false, true}) {
             auto pointer = view;
             pointer.hovered = overStrip;
             pointer.light = light;
-            const auto strip = makeLayout(warningCfg, pointer);
+            const auto strip = makeTaskbarLayout(warningCfg, pointer);
             require(strip.cornerRadius == 8 && strip.height == 40 && strip.viewport == compact.viewport &&
-                        strip.width == compact.width - (overStrip ? 0 : 63) &&
+                        strip.width == compact.width - (overStrip ? 22 : 63) &&
                         strip.glassOpacity == (overStrip ? (light ? .48f : .08f) : 0.f),
                     "Taskbar hover changes the surface and controls width without shifting the accounts");
             const auto& reset = textItem(strip, L"2");
@@ -759,50 +753,14 @@ void radialLayoutTests() {
                         std::ranges::none_of(strip.items, [](const Item& i) { return i.ink == Ink::Glass; }),
                     "Taskbar keeps the reset badge and Claude warning dot without glass halos");
             if (overStrip)
-                require(strip.hit(strip.width - 58, 21) == refresh &&
-                            strip.hit(strip.width - 36, 21) == Hit{Action::ModeCompact, -1, L"Compact"} &&
-                            strip.hit(strip.width - 14, 21) == expand,
-                        "hover exposes Refresh, Compact and Expand with their tooltips");
+                require(strip.hit(strip.width - 36, 21) == refresh &&
+                            strip.hit(strip.width - 14, 21) == Hit{Action::ToggleFlyout, -1, L"Expand"},
+                        "hover exposes Refresh and Expand with their tooltips");
             else
                 require(std::ranges::all_of(strip.regions, [](const Region& r) { return r.hit.action == Action::Detail; }),
                         "only accounts have hit regions on the resting taskbar strip");
         }
     }
-#else
-    cfg.setDisplayStyle(DisplayStyle::Taskbar);
-    const auto imported = makeLayout(cfg, view);
-    cfg.setDisplayStyle(DisplayStyle::Normal);
-    require(imported.height == makeLayout(cfg, view).height && imported.height != compact.height,
-            "a Windows Taskbar configuration uses the Normal card on macOS");
-    cfg.setDisplayStyle(DisplayStyle::Compact);
-    for (const auto mark : {Mark::Refresh, Mark::Expand}) {
-        const auto button = std::ranges::find_if(compact.items, [=](const Item& item) { return item.mark == mark; });
-        const bool refreshMark = mark == Mark::Refresh;
-        require(std::ranges::count(compact.items, mark, &Item::mark) == 1 && !button->clipped &&
-                    button->ink == Ink::Secondary && button->angle == (refreshMark ? view.spin : 0) &&
-                    button->rect == Rect{compact.width - (refreshMark ? 47 : 25), 0, 22, 40},
-                "one unclipped, secondary glyph per Compact control; only Refresh rotates");
-    }
-    require(std::ranges::none_of(compact.items, [](const Item& item) { return item.mark == Mark::Box && !item.clipped; }),
-            "Compact controls have no resting highlight");
-    for (bool light : {false, true}) {
-        for (const auto target : {refresh, expand}) {
-            for (const auto down : {Hit{}, target}) {
-                auto pointer = view;
-                pointer.light = light;
-                pointer.setPointer(target, down);
-                const auto pill = makeLayout(cfg, pointer);
-                const auto highlight = [](const Item& item) { return item.mark == Mark::Box && !item.clipped; };
-                const auto pillBox = std::ranges::find_if(pill.items, highlight);
-                require(std::ranges::count_if(pill.items, highlight) == 1 &&
-                            pillBox->rect == Rect{pill.width - (target == refresh ? 46 : 24), 9, 20, 22} &&
-                            pillBox->radius == 7 && pillBox->ink == (light ? Ink::Tonal : Ink::Elevated) &&
-                            pillBox->opacity == (target == down ? .65f : 1.f),
-                        "only the targeted Compact control paints a light/dark hover or pressed pill");
-            }
-        }
-    }
-#endif
     auto scrolling = view;
     for (float maxWidth : {90.f, 127.f, 152.f, 192.5f, 999.f}) {
         scrolling.maxWidth = maxWidth;
@@ -811,21 +769,12 @@ void radialLayoutTests() {
             checkControls(makeLayout(cfg, scrolling));
         }
     }
-#ifdef _WIN32
     view.maxWidth = 152;
     view.scroll = 9999;
     const auto hscroll = makeLayout(cfg, view);
     require(hscroll.width == 152 && hscroll.scroll == hscroll.maxScroll && hscroll.hit(50, 21).index == 3 &&
                 hscroll.hit(94, 21) == refresh && hscroll.hit(116, 21) == taskbarBtn && hscroll.hit(138, 21) == expand,
             "overflow scroll keeps the final account and all three controls within reach");
-#else
-    view.maxWidth = 130;
-    view.scroll = 9999;
-    const auto hscroll = makeLayout(cfg, view);
-    require(hscroll.width == 130 && hscroll.scroll == hscroll.maxScroll && hscroll.hit(50, 21).index == 3 &&
-                hscroll.hit(94, 21) == refresh && hscroll.hit(116, 21) == expand,
-            "overflow scroll keeps the final account and both controls within reach");
-#endif
 
     cfg.rows = {cfg.rows[2]};
     auto& agRow = cfg.rows.front();

@@ -35,6 +35,7 @@ enum class Action {
     Refresh,
     Settings,
     ToggleCompact,
+    ToggleFlyout,
     ModeNormal,
     ModeCompact,
     ModeTaskbar,
@@ -71,6 +72,7 @@ struct Hit {
 };
 
 struct View {
+    bool barFlyout = false;
     Face face = Face::Gadget;
     bool light = false, signingIn = false, hovered = false;
     Action hoveredAction = Action::Surface, pressedAction = Action::Surface;
@@ -154,6 +156,16 @@ struct Layout {
     bool togglesOnDoubleClick(float x, float y, Face face) const;
 };
 Layout makeLayout(const AppConfig&, const View&);
+
+Layout makeMenuBarLayout(const AppConfig&, const View&);
+Layout makeTaskbarLayout(const AppConfig&, const View&);
+constexpr const wchar_t* systemBarLabel() {
+#ifdef _WIN32
+    return L"Taskbar";
+#else
+    return L"Menu Bar";
+#endif
+}
 
 struct MenuItem {
     Action action;

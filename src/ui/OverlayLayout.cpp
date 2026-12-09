@@ -95,7 +95,7 @@ Layout buildTooltipLayout(std::wstring_view text, bool light, float maxWidth, fl
     return result;
 }
 
-Layout makeHoverBarLayout(bool light, bool below, bool compact, float spin, Action hoveredAction, Action pressedAction) {
+Layout makeHoverBarLayout(bool light, bool below, bool compact, float spin, Action hoveredAction, Action pressedAction, bool barFlyout) {
     Builder bar(light);
     bar.out.width = hoverBarWidth;
     bar.out.height = hoverBarHeight;
@@ -112,10 +112,9 @@ Layout makeHoverBarLayout(bool light, bool below, bool compact, float spin, Acti
         x += 22;
     };
     control(Mark::Refresh, Action::Refresh, L"Refresh", spin);
-    control(compact ? Mark::Expand : Mark::Collapse, Action::ToggleCompact, compact ? L"Expand" : L"Compact");
-#ifdef _WIN32
-    control(Mark::Taskbar, Action::ModeTaskbar, L"Taskbar");
-#endif
+    control(compact ? Mark::Expand : Mark::Collapse, compact ? Action::ModeNormal : Action::ModeCompact, compact ? L"Expand" : L"Compact");
+    if (barFlyout) control(Mark::Expand, Action::ModeNormal, L"Float");
+    else control(Mark::Taskbar, Action::ModeTaskbar, systemBarLabel());
     control(Mark::Gear, Action::Settings, L"Settings");
     return std::move(bar.out);
 }

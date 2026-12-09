@@ -3,7 +3,14 @@
 #include "ui/OverlayLayout.h"
 #include <CoreGraphics/CoreGraphics.h>
 
+#ifdef __OBJC__
+@class NSImage;
+#endif
+
 namespace qg {
+#ifdef __OBJC__
+NSImage* renderMenuBarImage(const Layout& strip);
+#endif
 
 // Coordinates are logical points, with the origin at the top left.
 void drawLayout(CGContextRef context, const Layout&);

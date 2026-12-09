@@ -1,4 +1,5 @@
 #import "MacApp.h"
+#include "RendererMac.h"
 #import <CoreServices/CoreServices.h>
 #import <QuartzCore/CALayer.h>
 #include "platform/System.h"
@@ -38,8 +39,7 @@ using namespace qg;
     if (!model->options.noTray) {
         statusItem = [NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];
         NSStatusBarButton* button = statusItem.button;
-        button.image = [NSImage imageWithSystemSymbolName:@"gauge.medium" accessibilityDescription:@"QuotaGadget"];
-        [button.image setTemplate:YES];
+
         button.target = self;
         button.action = @selector(statusClick:);
         [button sendActionOn:NSEventMaskLeftMouseUp | NSEventMaskRightMouseUp];
@@ -54,8 +54,10 @@ using namespace qg;
             model->config.hidden = false;
             model->saveConfigChecked();
         }
-        [cardPanel orderFrontRegardless];
-        [cardPanel makeFirstResponder:card];
+        if (!model->config.taskbar || !statusItem) {
+            [cardPanel orderFrontRegardless];
+            [cardPanel makeFirstResponder:card];
+        }
     }
     if (!fileExists(model->options.config) && !model->options.isolated) [self startJob:DiscoverResult{}];
     [self refresh:NO];
@@ -100,17 +102,47 @@ using namespace qg;
     }];
     [NSRunLoop.mainRunLoop addTimer:animation forMode:NSRunLoopCommonModes];
 }
+- (void)updateStatusItem {
+    NSStatusBarButton* button = statusItem.button;
+    if (!button) return;
+    const auto& config = model->config;
+    if (config.taskbar && !config.rows.empty()) {
+        const auto appearance = [button.effectiveAppearance bestMatchFromAppearancesWithNames:
+            @[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]];
+        View barView;
+        barView.light = config.lightTheme([appearance isEqualToString:NSAppearanceNameAqua]);
+        statusItem.length = NSVariableStatusItemLength;
+        button.image = renderMenuBarImage(makeMenuBarLayout(config, barView));
+    } else if (!button.image.isTemplate) {
+        statusItem.length = NSSquareStatusItemLength;
+        button.image = [NSImage imageWithSystemSymbolName:@"gauge.medium" accessibilityDescription:@"QuotaGadget"];
+        [button.image setTemplate:YES];
+    }
+    button.toolTip = stringValue(formatTraySummary(config.rows, 1024));
+}
+- (void)dismissFlyout {
+    if (!model->config.taskbar || (!model->view.barFlyout && model->view.face != Face::Settings) ||
+        model->view.signingIn || card->trackingPress) return;
+    model->view.barFlyout = false;
+    [self activate:{Action::Done, -1, {}}];
+}
 - (void)arrange {
     if (!cardPanel || closing) return;
     auto& state = model->view;
     const auto& config = model->config;
+    [self updateStatusItem];
+    const bool docked = config.taskbar && statusItem;
+    const bool anchored = docked && (state.barFlyout || state.face == Face::Settings);
     const bool firstLayout = layout.height == 0;
     auto primary = NSScreen.screens.firstObject;
     auto screen = firstLayout ? primary : (cardPanel.screen ?: primary);
     const NSPoint currentTopLeft = NSMakePoint(NSMinX(cardPanel.frame), NSMaxY(cardPanel.frame));
     NSPoint topLeft = currentTopLeft;
-    if (firstLayout && config.left && config.top) {
-        topLeft = NSMakePoint(*config.left, NSMaxY(primary.frame) - *config.top);
+    const bool movedExternally = firstLayout || !placedTopLeft || !anchorTopLeft ||
+        std::abs(currentTopLeft.x - placedTopLeft->x) > 0.5 ||
+        std::abs(currentTopLeft.y - placedTopLeft->y) > 0.5;
+    if ((firstLayout && config.left && config.top) || (!card->moved && !movedExternally)) {
+        topLeft = firstLayout ? NSMakePoint(*config.left, NSMaxY(primary.frame) - *config.top) : *anchorTopLeft;
         for (NSScreen* candidate in NSScreen.screens) {
             if (NSMouseInRect(topLeft, candidate.frame, NO)) {
                 screen = candidate;
@@ -118,6 +150,7 @@ using namespace qg;
             }
         }
     }
+    if (anchored && !card->moved) screen = statusItem.button.window.screen ?: screen;
     NSRect work = screen.visibleFrame;
     state.maxWidth = std::max(95., work.size.width - 32);
     state.maxHeight = std::max(94., work.size.height - 62);
@@ -132,16 +165,17 @@ using namespace qg;
     state.scroll = layout.scroll;
     if (firstLayout && (!config.left || !config.top))
         topLeft = NSMakePoint(NSMaxX(work) - layout.width - 20, NSMaxY(work) - 20);
-    const bool movedExternally = firstLayout || !placedTopLeft || !anchorTopLeft ||
-        std::abs(currentTopLeft.x - placedTopLeft->x) > 0.5 ||
-        std::abs(currentTopLeft.y - placedTopLeft->y) > 0.5;
-    if (!card->moved && !movedExternally) topLeft = *anchorTopLeft;
+    if (anchored && !card->moved) {
+        NSView* button = statusItem.button;
+        const NSRect rect = [button.window convertRectToScreen:[button convertRect:button.bounds toView:nil]];
+        topLeft = NSMakePoint(NSMidX(rect) - layout.width / 2, NSMinY(rect) - 6);
+    }
     NSRect frame = NSMakeRect(topLeft.x, topLeft.y - layout.height, layout.width, layout.height);
     if (!card->moved) {
         frame.origin.x = std::clamp(frame.origin.x, NSMinX(work), std::max(NSMinX(work), NSMaxX(work) - layout.width));
         frame.origin.y = std::clamp(frame.origin.y, NSMinY(work), std::max(NSMinY(work), NSMaxY(work) - layout.height));
         const NSPoint clampedTopLeft = NSMakePoint(NSMinX(frame), NSMaxY(frame));
-        if (movedExternally) anchorTopLeft = clampedTopLeft;
+        if (movedExternally && !anchored) anchorTopLeft = clampedTopLeft;
         placedTopLeft = clampedTopLeft;
     }
     const bool resized = !NSEqualSizes(frame.size, cardPanel.frame.size);
@@ -153,10 +187,25 @@ using namespace qg;
         [cardPanel invalidateShadow];
     }
     card.needsDisplay = YES;
-    statusItem.button.toolTip = stringValue(formatTraySummary(config.rows, 1024));
+    [statusItem.button highlight:anchored];
+    if (docked) {
+
+        if (anchored && !cardPanel.visible) {
+            [cardPanel makeKeyAndOrderFront:nil];
+            [cardPanel makeFirstResponder:card];
+        } else if (!anchored && cardPanel.visible) [cardPanel orderOut:nil];
+    }
+    [self monitorClicks:anchored || menuPanel.visible];
     [self pointerChanged];
 }
 - (void)setCardVisible:(BOOL)visible {
+    if (model->config.taskbar && statusItem) {
+        if (visible) {
+            model->view.barFlyout = true;
+            [self arrange];
+        } else [self dismissFlyout];
+        return;
+    }
     const bool hidden = !visible;
     if (hidden && card->pressed.action == Action::SetOpacity) model->finishOpacity(false);
     if (statusItem && model->config.hidden != hidden) {
@@ -194,6 +243,7 @@ using namespace qg;
 - (void)applicationDidResignActive:(NSNotification*)notification {
     (void)notification;
     [self hideQuickMenu];
+    [self dismissFlyout];
 }
 - (void)activate:(Hit)hit {
     switch (hit.action) {
@@ -205,15 +255,31 @@ using namespace qg;
         return;
     }
     case Action::Refresh: [self refresh:YES]; break;
-    case Action::ToggleCompact:
-        model->toggleSetting(model->config.compact);
-        [[fallthrough]];
+    case Action::ModeNormal:
+    case Action::ModeCompact:
+    case Action::ModeTaskbar:
+    case Action::ToggleCompact: {
+        const auto next = hit.action == Action::ModeTaskbar ? DisplayStyle::Taskbar :
+            hit.action == Action::ModeCompact || (hit.action == Action::ToggleCompact && !model->config.compact)
+                ? DisplayStyle::Compact : DisplayStyle::Normal;
+        if ((next == DisplayStyle::Taskbar && !statusItem) || !model->setDisplayStyle(next)) return;
+        model->view.barFlyout = false;
+        if (model->view.face == Face::Settings) model->clearUndoRemove(true);
+        model->view.setFace(Face::Gadget);
+        model->view.reorder.clear();
+        if (next != DisplayStyle::Taskbar) {
+
+            [self setCardVisible:YES];
+            return;
+        }
+        break;
+    }
     case Action::Settings:
     case Action::Done:
         if (hit.action != Action::Settings && model->view.face == Face::Settings) model->clearUndoRemove(true);
         model->view.setFace(hit.action == Action::Settings ? Face::Settings : Face::Gadget);
         model->view.reorder.clear();
-        if (!cardPanel.visible) [self setCardVisible:YES];
+        if (!cardPanel.visible && !model->config.taskbar) [self setCardVisible:YES];
         break;
     case Action::Remove:
         model->removeAccountRow(hit.index);
@@ -263,6 +329,7 @@ using namespace qg;
     return jobs.empty() ? NSTerminateNow : NSTerminateLater;
 }
 - (void)applicationWillTerminate:(NSNotification*)notification {
+    [self monitorClicks:NO];
     (void)notification;
     [NSWorkspace.sharedWorkspace.notificationCenter removeObserver:self name:NSWorkspaceDidWakeNotification object:nil];
     [NSNotificationCenter.defaultCenter removeObserver:self name:NSApplicationDidChangeScreenParametersNotification object:nil];

@@ -130,6 +130,13 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
         updateTray();
         return 0;
     }
+    case WM_ACTIVATE: {
+        const auto next = reinterpret_cast<HWND>(lp);
+        if (LOWORD(wp) == WA_INACTIVE && flyoutOpen() && !captured && !model.view.signingIn &&
+            next != hwnd && (!next || next != taskbarHwnd) && !menu.ownsPointWindow(next) && !hoverBar.ownsPointWindow(next))
+            dismissFlyout();
+        break;
+    }
     case WM_ACTIVATEAPP:
         if (!wp) {
             if (captured && pressed.action == Action::SetOpacity) cancelDrag();
@@ -172,7 +179,7 @@ LRESULT GadgetWindow::taskbarMessage(HWND window, UINT msg, WPARAM wp, LPARAM lp
     case WM_PAINT: {
         PAINTSTRUCT ps{};
         BeginPaint(window, &ps);
-        taskbarSurface.paint(window, layout, taskbarDpi);
+        taskbarSurface.paint(window, taskbarLayout, taskbarDpi);
         EndPaint(window, &ps);
         return 0;
     }
@@ -197,38 +204,41 @@ LRESULT GadgetWindow::taskbarMessage(HWND window, UINT msg, WPARAM wp, LPARAM lp
 }
 
 LRESULT GadgetWindow::inputMessage(HWND window, UINT msg, WPARAM wp, LPARAM lp) {
+    const bool strip = window == taskbarHwnd;
+    auto& state = strip ? stripView : model.view;
+    const auto& drawing = strip ? taskbarLayout : layout;
     switch (msg) {
     case WM_SETCURSOR:
         if (reinterpret_cast<HWND>(wp) == window && LOWORD(lp) == HTCLIENT) {
             POINT p{};
             GetCursorPos(&p);
             ScreenToClient(window, &p);
-            const auto a = layout.hit(dips(p.x), dips(p.y)).action;
+            const auto a = drawing.hit(dips(p.x, window), dips(p.y, window)).action;
             SetCursor(LoadCursorW(nullptr, a == Action::ReorderAccount ? IDC_SIZEALL :
                 a == Action::Surface || a == Action::Detail ? IDC_ARROW : IDC_HAND));
             return TRUE;
         }
         break;
     case WM_MOUSEHWHEEL:
-        if (model.view.face != Face::Gadget || (!model.config.compact && !model.config.taskbar)) return 0;
+        if (!strip && (model.view.face != Face::Gadget || !model.config.compact)) return 0;
         [[fallthrough]];
     case WM_MOUSEWHEEL: {
-        if (layout.maxScroll <= 0) return 0;
+        if (drawing.maxScroll <= 0) return 0;
         const float direction = msg == WM_MOUSEHWHEEL ? 1.0f : -1.0f;
-        const auto next = std::clamp(model.view.scroll + direction * 36.0f * GET_WHEEL_DELTA_WPARAM(wp) / WHEEL_DELTA,
-                                     0.0f, layout.maxScroll);
-        if (next == model.view.scroll) return 0;
-        model.view.scroll = next;
+        const auto next = std::clamp(state.scroll + direction * 36.0f * GET_WHEEL_DELTA_WPARAM(wp) / WHEEL_DELTA,
+                                     0.0f, drawing.maxScroll);
+        if (next == state.scroll) return 0;
+        state.scroll = next;
         arrange();
         POINT p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
         ScreenToClient(window, &p);
         const auto point = MAKELPARAM(p.x, p.y);
         if (model.view.reorder.dragging())
-            moveRow(dips(p.y));
-        else if (!captured && Rect{0, 0, layout.width, layout.height}.contains(dips(p.x), dips(p.y)))
-            mouseMove(point);
+            moveRow(dips(p.y, window));
+        else if (!captured && Rect{0, 0, drawing.width, drawing.height}.contains(dips(p.x, window), dips(p.y, window)))
+            mouseMove(window, point);
         else if (captured)
-            updatePointer(hit(point));
+            updatePointer(hit(point, window), false, window);
         else
             clearTip();
         return 0;
@@ -237,16 +247,16 @@ LRESULT GadgetWindow::inputMessage(HWND window, UINT msg, WPARAM wp, LPARAM lp) 
         clearTip();
         start = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
         ClientToScreen(window, &start);
-        pressed = hit(lp);
+        pressed = hit(lp, window);
         captured = true;
         moved = false;
         if (pressed.action == Action::SetOpacity) model.beginOpacity(dips(GET_X_LPARAM(lp)));
         if (pressed.action == Action::ReorderAccount && pressed.index >= 0)
             grabOffset =
-                dips(GET_Y_LPARAM(lp)) - layout.cards.at(pressed.index).y - model.view.reorder.offset(pressed.index);
+                dips(GET_Y_LPARAM(lp)) - drawing.cards.at(pressed.index).y - model.view.reorder.offset(pressed.index);
         GetWindowRect(window, &atPress);
         SetCapture(window);
-        updatePointer(pressed);
+        updatePointer(pressed, false, window);
         return 0;
     case WM_CONTEXTMENU:
         if (!captured) {
@@ -256,36 +266,40 @@ LRESULT GadgetWindow::inputMessage(HWND window, UINT msg, WPARAM wp, LPARAM lp) 
                 GetWindowRect(window, &bounds);
                 point = {bounds.left + pixels(12), bounds.top + pixels(12)};
             }
-            widgetMenu(point);
+            widgetMenu(window, point);
         }
         return 0;
     case WM_RBUTTONDOWN:
         clearTip();
         break;
     case WM_MOUSEMOVE:
-        mouseMove(lp);
+        mouseMove(window, lp);
         return 0;
     case WM_MOUSEHOVER:
-        if (!menu.visible() && !resetStatusAnchor) hover(lp, hit(lp));
+        if (!menu.visible() && !resetStatusAnchor) hover(window, lp, hit(lp, window));
         return 0;
     case WM_MOUSELEAVE: {
-        const bool wasHovered = model.view.hovered;
-        model.view.hovered = false;
-        clearTip(isTaskbarActive() && wasHovered);
+        const bool wasHovered = state.hovered;
+        state.hovered = false;
+        tooltip.hide();
+        resetStatusAnchor.reset();
+        updatePointer({}, strip && wasHovered, window);
         hoverBarLeave();
         return 0;
     }
     case WM_LBUTTONUP:
-        mouseUp(lp);
+        mouseUp(window, lp);
         return 0;
     case WM_LBUTTONDBLCLK:
-        if (hit(lp).action == Action::SetOpacity) return inputMessage(window, WM_LBUTTONDOWN, wp, lp);
-        if (layout.togglesOnDoubleClick(dips(GET_X_LPARAM(lp)), dips(GET_Y_LPARAM(lp)), model.view.face))
-            activate({window == hwnd ? Action::ToggleCompact : Action::ModeNormal, -1, {}});
+        if (hit(lp, window).action == Action::SetOpacity) return inputMessage(window, WM_LBUTTONDOWN, wp, lp);
+        if (strip) return inputMessage(window, WM_LBUTTONDOWN, wp, lp);
+        if (drawing.togglesOnDoubleClick(dips(GET_X_LPARAM(lp)), dips(GET_Y_LPARAM(lp)), model.view.face))
+            activate({Action::ToggleCompact, -1, {}});
         return 0;
     case WM_KEYDOWN:
         if (wp != VK_ESCAPE) return 0;
-        if (!captured && model.view.face == Face::Settings) activate({Action::Done, -1, {}});
+        if (!captured && flyoutOpen()) dismissFlyout();
+        else if (!captured && model.view.face == Face::Settings) activate({Action::Done, -1, {}});
         [[fallthrough]];
     case WM_CANCELMODE:
     case WM_CAPTURECHANGED:

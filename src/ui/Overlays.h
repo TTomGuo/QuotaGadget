@@ -7,6 +7,7 @@ namespace qg {
 // Native lifetime and paint dispatch shared by the three frameless surfaces.
 class PopupHost {
 public:
+    bool ownsPointWindow(HWND target) const { return window && target == window; }
     bool visible() const noexcept { return showing; }
 
 protected:
@@ -47,9 +48,9 @@ public:
     static constexpr UINT pointer = WM_APP + 5;
     static constexpr UINT selected = WM_APP + 6;
     explicit HoverBarWindow(TooltipWindow& tooltips) : tooltip(tooltips) {}
-    void show(HWND owner, UINT dpi, bool light, float spin, bool topmost);
+    void show(HWND owner, UINT dpi, bool light, float spin, bool topmost, bool flyout = false);
     void hide();
-    bool ownsPointWindow(HWND target) const { return showing && target == window; }
+
 
 private:
     friend class PopupHost;
@@ -64,7 +65,7 @@ private:
     UINT dpi = 0;
     float spin = 0;
     Action hovered = Action::Surface, pressed = Action::Surface;
-    bool topmost = false;
+    bool topmost = false, barFlyout = false;
 };
 
 namespace test { void popupMouseActions(); void resetMenuFixture(const std::wstring&, const AccountSpec&); }

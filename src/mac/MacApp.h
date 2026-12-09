@@ -57,6 +57,8 @@ Layout cardLayout(const AppConfig& config, const View& state);
     qg::Layout detail;
     id localClicks, globalClicks;
 }
+- (void)updateStatusItem;
+- (void)dismissFlyout;
 - (void)setNeedsThemeUpdate;
 - (void)arrange;
 - (void)animate;
@@ -66,6 +68,7 @@ Layout cardLayout(const AppConfig& config, const View& state);
 
 @interface MacApp (Overlays)
 - (void)createOverlays;
+- (void)monitorClicks:(BOOL)enabled;
 - (void)hideHoverPanels;
 - (void)pointerChanged;
 - (void)pointerChangedAt:(NSPoint)mouse;

@@ -22,17 +22,16 @@ void contextMenuTests() {
         const bool compact = style == DisplayStyle::Compact;
         const bool taskbar = style == DisplayStyle::Taskbar;
         const auto tray = buildTrayContextMenu(true, compact, taskbar);
-#ifdef _WIN32
         MenuItems expected{{Action::Refresh, L"Refresh", Mark::Refresh}};
         if (taskbar) {
-            expected.push_back({Action::ModeNormal, L"Expand", Mark::Expand});
+            expected.push_back({Action::ModeNormal, L"Float", Mark::Expand});
             expected.push_back({Action::ModeCompact, L"Compact", Mark::Collapse});
         } else if (compact) {
             expected.push_back({Action::ModeNormal, L"Expand", Mark::Expand});
-            expected.push_back({Action::ModeTaskbar, L"Taskbar", Mark::Taskbar});
+            expected.push_back({Action::ModeTaskbar, systemBarLabel(), Mark::Taskbar});
         } else {
             expected.push_back({Action::ModeCompact, L"Compact", Mark::Collapse});
-            expected.push_back({Action::ModeTaskbar, L"Taskbar", Mark::Taskbar});
+            expected.push_back({Action::ModeTaskbar, systemBarLabel(), Mark::Taskbar});
         }
         expected.push_back({Action::Settings, L"Settings", Mark::Gear});
         expected.push_back({Action::Surface, {}});
@@ -40,16 +39,7 @@ void contextMenuTests() {
         expected.push_back({Action::Quit, L"Quit", Mark::Close, true});
         const size_t visibilityIndex = 5;
         const size_t dividerIndex = 4;
-#else
-        if (taskbar) continue;
-        const MenuItems expected{{Action::Refresh, L"Refresh", Mark::Refresh},
-                                 {Action::ToggleCompact, compact ? L"Expand" : L"Compact",
-                                  compact ? Mark::Expand : Mark::Collapse},
-                                 {Action::Settings, L"Settings", Mark::Gear}, {Action::Surface, {}},
-                                 {Action::Hide, L"Hide", Mark::Hide}, {Action::Quit, L"Quit", Mark::Close, true}};
-        const size_t visibilityIndex = 4;
-        const size_t dividerIndex = 3;
-#endif
+
         require(tray == expected, "visible tray offers the other display styles and Hide in base order");
         auto hidden = buildTrayContextMenu(false, compact, taskbar);
         require(hidden.at(visibilityIndex).action == Action::Show && hidden[visibilityIndex].label == L"Show" &&
@@ -228,7 +218,7 @@ void hoverBarLayoutTests() {
             "placement clamps both horizontal edges and stays inside a work area with a tall card");
 #endif
     for (bool below : {false, true}) {
-        const auto bar = makeHoverBarLayout(below, below, false, 57, Action::ToggleCompact);
+        const auto bar = makeHoverBarLayout(below, below, false, 57, Action::ModeCompact);
         const float pillY = below ? 4.0f : 0.0f;
         const auto& pill = bar.items.front();
         require(bar.width == hoverBarWidth && bar.height == 26 && !bar.glass && bar.light == below &&
@@ -237,16 +227,14 @@ void hoverBarLayoutTests() {
                 "the hover bar leaves four transparent DIPs on the card side of the pill");
         const auto refresh = bar.hit(16, pillY + 11), compact = bar.hit(38, pillY + 11),
                    settings = bar.hit(hoverBarWidth - 16, pillY + 11);
-#ifdef _WIN32
         const auto taskbarBtn = bar.hit(60, pillY + 11);
-        require(taskbarBtn.action == Action::ModeTaskbar && taskbarBtn.tip == L"Taskbar",
+        require(taskbarBtn.action == Action::ModeTaskbar && taskbarBtn.tip == systemBarLabel(),
                 "the Windows hover bar exposes a Taskbar dock action");
         constexpr size_t expectedItems = 6;
-#else
-        constexpr size_t expectedItems = 5;
-#endif
+        const auto flyout = makeHoverBarLayout(below, below, false, 0, Action::Surface, Action::Surface, true);
+        require(flyout.hit(60, pillY + 11) == Hit{Action::ModeNormal, -1, L"Float"}, "flyout offers Float instead of docking");
         require(refresh.action == Action::Refresh && refresh.tip == L"Refresh" &&
-                    compact.action == Action::ToggleCompact && compact.tip == L"Compact" &&
+                    compact.action == Action::ModeCompact && compact.tip == L"Compact" &&
                     settings.action == Action::Settings && settings.tip == L"Settings" &&
                     bar.hit(38, below ? 2.0f : 24.0f).action == Action::Surface,
                 "the hover bar controls have labeled hit targets and the touch strip has no action");
@@ -256,8 +244,8 @@ void hoverBarLayoutTests() {
                     highlight.mark == Mark::Box && highlight.ink == (bar.light ? Ink::Tonal : Ink::Elevated) &&
                     highlight.opacity == 1 && highlight.radius == 7 && highlight.rect == Rect{28, pillY + 2, 20, 18},
                 "only the hovered control has a highlight and the refresh glyph uses the live spin angle");
-        const auto pressed = makeHoverBarLayout(below, below, false, 57, Action::ToggleCompact, Action::ToggleCompact);
-        const auto outside = makeHoverBarLayout(below, below, false, 57, Action::ToggleCompact, Action::Settings);
+        const auto pressed = makeHoverBarLayout(below, below, false, 57, Action::ModeCompact, Action::ModeCompact);
+        const auto outside = makeHoverBarLayout(below, below, false, 57, Action::ModeCompact, Action::Settings);
         require(pressed.items.at(2).opacity == .65f && outside.items.at(2).opacity == 1 &&
                     pressed.items.at(2).rect == highlight.rect,
                 "only pressing the hovered toolbar control dims its highlight");
@@ -317,7 +305,7 @@ void layoutTests() {
             "Settings prefers distinct control hit regions");
     require(std::ranges::none_of(layout.items,
                 [](const Item& i) { return i.text == L"Skin" || i.text == L"Card" || i.text == L"Radial"; }) &&
-                !hasAction(layout, Action::ToggleCompact),
+                !hasAction(layout, Action::ModeCompact),
             "Settings shows only current preferences");
     require(!layout.togglesOnDoubleClick(40, 21, view.face), "Settings ignores gadget double-click");
     require(!hasAction(layout, Action::AddAntigravity) && hasAction(layout, Action::AddClaude),

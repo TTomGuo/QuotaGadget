@@ -173,6 +173,8 @@ Layout cardLayout(const AppConfig& config, const View& state) {
     }
     if (moved) {
         moved = false;
+        if (owner->model->config.taskbar && owner->model->setDisplayStyle(DisplayStyle::Normal))
+            owner->model->view.barFlyout = false;
         owner->placedTopLeft.reset();
         [owner arrange];
         const NSRect frame = self.window.frame;
@@ -205,7 +207,8 @@ Layout cardLayout(const AppConfig& config, const View& state) {
         owner->model->view.reorder.finish(false, steadyMillis());
         [owner animate];
     } else if (!trackingPress) {
-        if (owner->model->view.face == Face::Settings) [owner activate:{Action::Done, -1, {}}];
+        if (owner->model->config.taskbar) [owner dismissFlyout];
+        else if (owner->model->view.face == Face::Settings) [owner activate:{Action::Done, -1, {}}];
         else [owner setCardVisible:NO];
         return;
     }

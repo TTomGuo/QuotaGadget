@@ -106,6 +106,10 @@ void popupMenuLayout() {
                         highlight.ink == (light ? Ink::Tonal : Ink::Elevated) &&
                         layout.hit(15, 20).action == Action::Refresh,
                     "refresh row has a rounded highlight and hit target");
+            if (style == DisplayStyle::Taskbar)
+                require(layout.hit(15, 47).action == Action::ModeNormal && layout.hit(15, 75).action == Action::ModeCompact &&
+                            std::ranges::any_of(layout.items, [](const Item& item) { return item.text == L"Float"; }),
+                        "bar menu offers Float and Compact rather than a second dock action");
             const auto divider = std::find_if(layout.items.begin(), layout.items.end(),
                                               [](const Item& item) { return item.ink == Ink::Divider; });
             require(divider != layout.items.end() && divider->rect.h == .5f &&

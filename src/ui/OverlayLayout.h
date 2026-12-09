@@ -39,12 +39,10 @@ Layout buildPopupMenuLayout(std::span<const MenuItem> items, bool light, float s
 Layout buildTooltipLayout(std::wstring_view text, bool light, float maxWidth, float maxHeight,
                           TextMeasureFn measure, void* context);
 
-#ifdef _WIN32
+
 inline constexpr float hoverBarWidth = 98, hoverBarHeight = 26;
-#else
-inline constexpr float hoverBarWidth = 76, hoverBarHeight = 26;
-#endif
+
 Layout makeHoverBarLayout(bool light, bool below, bool compact, float spin, Action hovered = Action::Surface,
-                          Action pressedAction = Action::Surface);
+                          Action pressedAction = Action::Surface, bool barFlyout = false);
 
 } // namespace qg

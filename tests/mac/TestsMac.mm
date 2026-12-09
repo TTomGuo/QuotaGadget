@@ -123,7 +123,7 @@ void checkToolbarPointer(WidgetTestMacApp* app) {
     hover(card, detail);
     if (!app->barPanel.visible || !app->tooltip.visible || NSCursor.currentCursor != NSCursor.arrowCursor)
         throw std::runtime_error("account hover must open its detail and toolbar with an arrow cursor");
-    const auto compact = actionPoint(app->toolbar, Action::ToggleCompact);
+    const auto compact = actionPoint(app->toolbar, Action::ModeCompact);
     const auto gear = actionPoint(app->toolbar, Action::Settings);
     const auto pressed = [&] {
         return std::ranges::any_of(app->toolbar.items, [&](const Item& item) {
@@ -157,7 +157,7 @@ void checkToolbarPointer(WidgetTestMacApp* app) {
     if (!app->model->config.compact || app->barPanel.visible)
         throw std::runtime_error("toolbar single click must switch to Compact and hide the toolbar");
     const auto refresh = actionPoint(app->layout, Action::Refresh);
-    const auto expand = actionPoint(app->layout, Action::ToggleCompact);
+    const auto expand = actionPoint(app->layout, Action::ModeNormal);
     hover(card, actionPoint(app->layout, Action::Detail));
     if (!app->tooltip.visible || card.toolTip || app->barPanel.visible)
         throw std::runtime_error("Compact account detail must show only the custom tooltip");
@@ -284,7 +284,7 @@ void checkWidgetControls() {
 
     // Drag from the Compact expand control, then release over that same control in its moved window.
     const NSRect beforeDrag = panel.frame;
-    const NSPoint expand = actionPoint(app->layout, Action::ToggleCompact);
+    const NSPoint expand = actionPoint(app->layout, Action::ModeNormal);
     [surface mouseDown:mouse(surface, expand, NSEventTypeLeftMouseDown)];
     [surface mouseDragged:mouse(surface, NSMakePoint(expand.x - 4, expand.y), NSEventTypeLeftMouseDragged)];
     if (!NSEqualRects(beforeDrag, panel.frame)) throw std::runtime_error("four-point jitter moved the widget");
@@ -394,6 +394,48 @@ void checkWidgetControls() {
     if (button.toolTip.length <= 127 || ![button.toolTip containsString:@"fixture5"] ||
         [button.toolTip componentsSeparatedByString:@"\n"].count != rows.size())
         throw std::runtime_error("status item must keep all six account summaries past the Windows size limit");
+}
+void checkMenuBarFlyout() {
+    WidgetFixture fixture;
+    auto app = fixture.app;
+    app->model->config.rows.front().quota.windows = {{"Gemini 5h", 28, 0}, {"Claude Wk", 90, 0}};
+    fixture.launch();
+    auto button = app->statusItem.button;
+    auto panel = app->cardPanel;
+    const NSRect floating = panel.frame;
+    [app activate:{Action::ModeTaskbar, -1, {}}];
+    require(loadConfigFile(fixture.path).taskbar && !panel.visible && !button.image.isTemplate &&
+                NSEqualSizes(button.image.size, NSMakeSize(66, 22)), "docking replaces the status symbol with quota");
+    clickStatus(button, NSEventTypeLeftMouseUp);
+    NSRect anchor = [button.window convertRectToScreen:[button convertRect:button.bounds toView:nil]];
+    NSRect work = button.window.screen.visibleFrame;
+    const auto x = std::clamp(NSMidX(anchor) - NSWidth(panel.frame) / 2, NSMinX(work), NSMaxX(work) - NSWidth(panel.frame));
+    require(panel.visible && app->model->view.barFlyout && app->layout.width == 156 &&
+                std::abs(NSMinX(panel.frame) - x) <= 1 && std::abs(NSMaxY(panel.frame) - NSMinY(anchor) + 6) <= 1 &&
+                NSContainsRect(work, panel.frame), "status click anchors the full card below the button");
+    escape(app->card);
+    require(!panel.visible && !app->model->view.barFlyout, "Escape dismisses the anchored card");
+    [app activate:{Action::Settings, -1, {}}];
+    require(panel.visible && app->model->view.face == Face::Settings, "Settings opens while docked");
+    [app applicationDidResignActive:[NSNotification notificationWithName:NSApplicationDidResignActiveNotification object:NSApp]];
+    require(!panel.visible && !button.image.isTemplate, "resigning active closes Settings without undocking");
+    [app activate:{Action::ModeNormal, -1, {}}];
+    require(panel.visible && NSEqualRects(panel.frame, floating) && button.image.isTemplate,
+            "Float restores the original desktop frame and monochrome symbol");
+    [app activate:{Action::ModeTaskbar, -1, {}}];
+    clickStatus(button, NSEventTypeLeftMouseUp);
+    const auto row = actionPoint(app->layout, Action::Detail);
+    [app->card mouseDown:mouse(app->card, row, NSEventTypeLeftMouseDown)];
+    [app->card mouseDragged:mouse(app->card, NSMakePoint(row.x, row.y + 48), NSEventTypeLeftMouseDragged)];
+    const auto drop = panel.frame;
+    [app->card mouseUp:mouse(app->card, row, NSEventTypeLeftMouseUp)];
+    const auto saved = loadConfigFile(fixture.path);
+    require(saved.displayStyle() == DisplayStyle::Normal && saved.left == NSMinX(drop) &&
+                saved.top == NSMaxY(NSScreen.screens.firstObject.frame) - NSMaxY(drop) &&
+                NSEqualRects(drop, panel.frame) && button.image.isTemplate, "drag detaches at the drop point");
+    app->model->config.rows.clear();
+    [app activate:{Action::ModeTaskbar, -1, {}}];
+    require(button.image.isTemplate && !panel.visible, "zero accounts still leave a usable square status item");
 }
 void checkWidgetStartup() {
     for (bool noTray : {false, true}) {
@@ -664,6 +706,7 @@ void macPresentationTests() {
             throw std::runtime_error("Antigravity quota tooltip must show each window on one line");
     }
     checkWidgetControls();
+    checkMenuBarFlyout();
     checkWidgetStartup();
     checkCardRecovery();
     checkResetMenu();

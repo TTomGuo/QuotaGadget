@@ -17,7 +17,7 @@ void drawPreviewSurface(CGContextRef context, const Layout& layout) {
     CGContextSetRGBFillColor(context, color.r, color.g, color.b, 1);
     auto rect = CGRectMake(0, 0, layout.width, layout.height);
     auto radius = layout.cornerRadius;
-    if (!layout.glass) {
+    if (!layout.glass && !layout.items.empty() && layout.items.front().mark == Mark::Box) {
         const auto& pill = layout.items.front();
         rect = CGRectMake(pill.rect.x, pill.rect.y, pill.rect.w, pill.rect.h);
         radius = pill.radius;
@@ -124,6 +124,7 @@ int renderMacPreviews(const char* directory) {
                 config.theme = light ? "light" : "dark";
                 const std::string prefix = config.theme + "-";
                 view.face = Face::Gadget;
+                save(dir / (prefix + "menubar.png"), makeMenuBarLayout(config, view));
                 for (bool compact : {false, true}) {
                     config.compact = compact;
                     view.hoveredRow = -1;

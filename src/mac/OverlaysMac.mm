@@ -65,7 +65,7 @@ NSPoint menuOrigin(NSPoint anchor, NSRect work, const Layout& menu, NSWindow* co
         auto action = inBar ? toolbar.hit(p.x, p.y).action : Action::Surface;
         if (inBar) cursorAction = action;
         const bool below = NSMaxY(owner) + hoverBarHeight > NSMaxY(work);
-        toolbar = makeHoverBarLayout(state.light, below, config.compact, state.spin, action, bar->pressed.action);
+        toolbar = makeHoverBarLayout(state.light, below, config.compact, state.spin, action, bar->pressed.action, state.barFlyout);
         NSRect r = NSMakeRect(std::clamp(NSMaxX(owner) - toolbar.width, NSMinX(work), NSMaxX(work) - toolbar.width),
                               below ? std::max(NSMinY(work), NSMinY(owner) - toolbar.height) : NSMaxY(owner),
                               toolbar.width, toolbar.height);
@@ -138,8 +138,8 @@ NSPoint menuOrigin(NSPoint anchor, NSRect work, const Layout& menu, NSWindow* co
     const NSPoint point = [source convertPoint:event.locationInWindow fromView:nil];
     const auto* row = model->selectResetRow(source == card ? layout.hit(point.x, point.y) : Hit{});
     const bool busy = model->view.resetting || [self fetchingRow:row];
-    const auto items = fromStatusItem ? buildTrayContextMenu(cardPanel.visible, model->config.compact)
-                                      : buildWidgetContextMenu(model->config.compact, row, busy);
+    const auto items = fromStatusItem ? buildTrayContextMenu(cardPanel.visible, model->config.compact, model->config.taskbar)
+                                      : buildWidgetContextMenu(model->config.compact, row, busy, model->config.taskbar);
     menuLayout = makeMacPopupMenuLayout(items, model->view.light);
     menuLayout.glass = false;
     auto view = [[QuickMenuView alloc] initWithFrame:NSMakeRect(0, 0, menuLayout.width, menuLayout.height)];
@@ -161,17 +161,31 @@ NSPoint menuOrigin(NSPoint anchor, NSRect work, const Layout& menu, NSWindow* co
     if (!fromStatusItem) [cardPanel addChildWindow:menuPanel ordered:NSWindowAbove];
     [menuPanel makeKeyAndOrderFront:nil];
     [menuPanel makeFirstResponder:view];
+    [self monitorClicks:YES];
+}
+- (void)monitorClicks:(BOOL)enabled {
+    if (!enabled) {
+        if (localClicks) [NSEvent removeMonitor:localClicks];
+        if (globalClicks) [NSEvent removeMonitor:globalClicks];
+        localClicks = globalClicks = nil;
+        return;
+    }
+    if (localClicks) return;
     const auto clicks = NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown | NSEventMaskOtherMouseDown;
     localClicks = [NSEvent addLocalMonitorForEventsMatchingMask:clicks handler:^NSEvent*(NSEvent* e) {
-        if (e.window != self->menuPanel) [self hideQuickMenu];
+        if (e.window && e.window == self->menuPanel) return e;
+        [self hideQuickMenu];
+        if (e.window != self->cardPanel && e.window != self->barPanel && e.window != self->statusItem.button.window)
+            [self dismissFlyout];
         return e;
     }];
-    globalClicks = [NSEvent addGlobalMonitorForEventsMatchingMask:clicks handler:^(NSEvent*) { [self hideQuickMenu]; }];
+    globalClicks = [NSEvent addGlobalMonitorForEventsMatchingMask:clicks handler:^(NSEvent*) {
+        [self hideQuickMenu];
+        [self dismissFlyout];
+    }];
 }
 - (void)hideQuickMenu {
-    if (localClicks) [NSEvent removeMonitor:localClicks];
-    if (globalClicks) [NSEvent removeMonitor:globalClicks];
-    localClicks = globalClicks = nil;
+    if (!model->config.taskbar || !cardPanel.visible) [self monitorClicks:NO];
     if (menuPanel.visible) [NSCursor.arrowCursor set];
     hideChild(menuPanel);
     menuPanel = nil;

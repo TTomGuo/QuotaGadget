@@ -66,7 +66,7 @@ POINT resolveTaskbarPosition(const TaskbarBounds& tb, LONG widthPx, LONG heightP
 RECT placeTaskbarPopupRect(RECT work, RECT anchor, SIZE size, LONG gap) {
     size.cx = std::min(size.cx, work.right - work.left);
     size.cy = std::min(size.cy, work.bottom - work.top);
-    const LONG x = std::clamp(anchor.left, work.left, work.right - size.cx);
+    const LONG x = std::clamp(anchor.left + (anchor.right - anchor.left - size.cx) / 2, work.left, work.right - size.cx);
     LONG y = anchor.bottom + gap;
     if (y + size.cy > work.bottom) y = anchor.top - gap - size.cy;
     y = std::clamp(y, work.top, work.bottom - size.cy);

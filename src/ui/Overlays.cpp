@@ -125,7 +125,7 @@ HoverBarPlacement placeHoverBarRect(RECT card, RECT work, LONG width, LONG heigh
     return {{x, y, x + width, y + height}, below};
 }
 
-void HoverBarWindow::show(HWND parent, UINT scaleDpi, bool light, float angle, bool onTop) {
+void HoverBarWindow::show(HWND parent, UINT scaleDpi, bool light, float angle, bool onTop, bool flyout) {
     RECT card{};
     MONITORINFO monitor{sizeof(monitor), {}, {}, 0};
     if (!GetWindowRect(parent, &card) ||
@@ -136,7 +136,7 @@ void HoverBarWindow::show(HWND parent, UINT scaleDpi, bool light, float angle, b
     const auto& r = next.rect;
     const bool reposition = !showing || !EqualRect(&r, &placement.rect) || topmost != onTop;
     const bool restyle = !window || layout.light != light;
-    if (!reposition && !restyle && dpi == scaleDpi && spin == angle && next.below == placement.below)
+    if (!reposition && !restyle && dpi == scaleDpi && spin == angle && barFlyout == flyout && next.below == placement.below)
         return;
     if (!window) {
         owner = parent;
@@ -157,7 +157,8 @@ void HoverBarWindow::show(HWND parent, UINT scaleDpi, bool light, float angle, b
     placement = next;
     dpi = scaleDpi;
     spin = angle;
-    layout = makeHoverBarLayout(light, next.below, false, spin, hovered, pressed);
+    barFlyout = flyout;
+    layout = makeHoverBarLayout(light, next.below, false, spin, hovered, pressed, barFlyout);
     if (paint(reposition) && !showing) {
         showing = true;
         ShowWindow(window, SW_SHOWNOACTIVATE);
@@ -190,7 +191,7 @@ void HoverBarWindow::setPointer(Action over, Action down) {
     tooltip.hide();
     hovered = over;
     pressed = down;
-    layout = makeHoverBarLayout(layout.light, placement.below, false, spin, hovered, pressed);
+    layout = makeHoverBarLayout(layout.light, placement.below, false, spin, hovered, pressed, barFlyout);
     paint();
 }
 

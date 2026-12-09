@@ -319,7 +319,7 @@ void windowChrome() {
         card.prepareTaskbarLayout(vertical);
         const POINT right = resolveTaskbarPosition(vertical, 320, 40, false, 5000);
         const POINT left = resolveTaskbarPosition(vertical, 320, 40, false, -50);
-        require(card.model.view.maxWidth == 1912 && right.x == -324 && left.x == -1916 && right.y == 520 &&
+        require(card.stripView.maxWidth == 1912 && right.x == -324 && left.x == -1916 && right.y == 520 &&
                     resolveTaskbarPosition(vertical, 320, 40).x == right.x,
                 "a vertical tray on a negative-origin monitor uses the monitor width and clamps both ends");
         card.ensureTaskbarWindow(vertical);
@@ -358,9 +358,9 @@ void windowChrome() {
         const RECT rightEdgeSettings = placeTaskbarPopupRect(bottomWork, {1750, 1036, 1916, 1076}, {286, 360}, 6);
         const RECT topWork{0, 48, 1920, 1080};
         const RECT topSettings = placeTaskbarPopupRect(topWork, {600, 4, 850, 44}, {286, 360}, 6);
-        require(bottomSettings.left == 600 && bottomSettings.bottom == 1030 &&
+        require(bottomSettings.left == 582 && bottomSettings.bottom == 1030 &&
                     rightEdgeSettings.right == 1920 && rightEdgeSettings.bottom == 1030 &&
-                    topSettings.left == 600 && topSettings.top == 50,
+                    topSettings.left == 582 && topSettings.top == 50,
                 "taskbar Settings opens directly beside the taskbar pill and clamps inside the work area");
 
         const RECT mon4k{0, 0, 3840, 2160};
@@ -411,7 +411,7 @@ void windowChrome() {
         card.activate({Action::ModeTaskbar, -1, {}});
         require(card.isTaskbarActive() && card.model.config.displayStyle() == DisplayStyle::Taskbar &&
                     card.taskbarHwnd != nullptr && IsWindow(card.taskbarHwnd) &&
-                    !IsWindowVisible(popup.hwnd) && card.layout.height == 40 && card.movable(Action::Surface),
+                    !IsWindowVisible(popup.hwnd) && card.taskbarLayout.height == 40 && card.movable(Action::Surface),
                 "switching to Taskbar hides the floating card and creates the horizontally draggable taskbar strip");
         require(SendMessageW(card.taskbarHwnd, WM_MOUSEACTIVATE, 0, 0) == MA_NOACTIVATE,
                 "clicking the taskbar strip does not activate it");
@@ -424,17 +424,17 @@ void windowChrome() {
         const LONG restWidth = stripWidth();
         const auto padding = at(3); // Surface hit both before and after entering.
         SendMessageW(card.taskbarHwnd, WM_MOUSEMOVE, 0, padding);
-        require(stripWidth() > restWidth && card.hit(at(card.layout.width - 36)).action == Action::ModeCompact &&
-                    card.hit(at(card.layout.width - 14)).action == Action::ModeNormal,
-                "entering taskbar padding widens the native window and exposes both undock buttons");
+        require(stripWidth() > restWidth && card.hit(at(card.taskbarLayout.width - 36), card.taskbarHwnd).action == Action::Refresh &&
+                    card.hit(at(card.taskbarLayout.width - 14), card.taskbarHwnd).action == Action::ToggleFlyout,
+                "entering taskbar padding widens the native window and exposes Refresh and Expand");
         SendMessageW(card.taskbarHwnd, WM_MOUSELEAVE, 0, 0);
-        require(stripWidth() == restWidth && card.layout.glassOpacity == 0,
+        require(stripWidth() == restWidth && card.taskbarLayout.glassOpacity == 0,
                 "leaving taskbar padding immediately restores the transparent rest width");
         SendMessageW(card.taskbarHwnd, WM_MOUSEMOVE, 0, padding);
-        SendMessageW(card.taskbarHwnd, WM_LBUTTONDOWN, MK_LBUTTON, at(card.layout.width - 36));
+        SendMessageW(card.taskbarHwnd, WM_LBUTTONDOWN, MK_LBUTTON, at(card.taskbarLayout.width - 36));
         SendMessageW(card.taskbarHwnd, WM_LBUTTONUP, 0, at(-10));
-        require(stripWidth() == restWidth && card.layout.glassOpacity == 0,
-                "releasing an undock button outside the strip returns to rest without undocking");
+        require(stripWidth() == restWidth && card.taskbarLayout.glassOpacity == 0,
+                "releasing a hover button outside the strip returns to rest without undocking");
 
         // Drag the taskbar pill right while applying vertical pointer delta: X moves and saves, Y stays centered.
         RECT tbBefore{}, tbMoved{}, tbAfter{};
@@ -462,13 +462,26 @@ void windowChrome() {
         require(GetWindowRect(card.taskbarHwnd, &tbSnapped) != FALSE && tbSnapped.left == tbAfter.left,
                 "cancelling a taskbar drag restores the saved taskbar position");
 
+        const HWND strip = card.taskbarHwnd;
+        const auto toggle = [&](LPARAM where) {
+            SendMessageW(strip, WM_LBUTTONDOWN, MK_LBUTTON, where);
+            SendMessageW(strip, WM_LBUTTONUP, 0, where);
+        };
+        toggle(downPt);
+        require(card.model.view.barFlyout && card.layout.width == 156 && IsWindowVisible(popup.hwnd) &&
+                    card.taskbarHwnd == strip, "strip body opens a Normal flyout without replacing the strip");
+        SendMessageW(popup.hwnd, WM_KEYDOWN, VK_ESCAPE, 0);
+        require(!IsWindowVisible(popup.hwnd) && card.taskbarHwnd == strip, "Escape hides only the card");
+        toggle(padding);
+        SendMessageW(popup.hwnd, WM_ACTIVATE, WA_INACTIVE, reinterpret_cast<LPARAM>(peer.hwnd));
+        require(!card.flyoutOpen() && card.taskbarHwnd == strip, "outside activation dismisses only the flyout");
         card.activate({Action::Settings, -1, {}});
         RECT settingsFromTb{};
         MONITORINFO tbMon{sizeof(tbMon), {}, {}, 0};
-        require(!card.isTaskbarActive() && card.taskbarHwnd == nullptr && IsWindowVisible(popup.hwnd) &&
+        require(card.flyoutOpen() && card.taskbarHwnd == strip && IsWindowVisible(popup.hwnd) &&
                     GetWindowRect(popup.hwnd, &settingsFromTb) != FALSE &&
                     GetMonitorInfoW(MonitorFromRect(&tbAfter, MONITOR_DEFAULTTONEAREST), &tbMon) != FALSE,
-                "opening Settings from Taskbar destroys the taskbar strip and shows the Settings card");
+                "opening Settings from Taskbar retains the taskbar strip and shows the Settings card");
         const RECT expectedSettings = placeTaskbarPopupRect(
             tbMon.rcWork, tbAfter,
             {settingsFromTb.right - settingsFromTb.left, settingsFromTb.bottom - settingsFromTb.top},
@@ -477,22 +490,19 @@ void windowChrome() {
                 "opening Settings from Taskbar anchors Settings right beside the taskbar pill instead of the floating corner");
 
         card.activate({Action::Done, -1, {}});
-        RECT tbRestored{}, hiddenFloating{};
+        RECT tbRestored{};
         require(card.isTaskbarActive() && card.taskbarHwnd != nullptr && !IsWindowVisible(popup.hwnd) &&
-                    GetWindowRect(card.taskbarHwnd, &tbRestored) != FALSE && tbRestored.left == tbAfter.left &&
-                    GetWindowRect(popup.hwnd, &hiddenFloating) != FALSE &&
-                    hiddenFloating.left == floatingBefore.left && hiddenFloating.top == floatingBefore.top,
-                "closing Settings returns to Taskbar at the saved offset and restores the hidden floating origin");
+                    GetWindowRect(card.taskbarHwnd, &tbRestored) != FALSE && tbRestored.left == tbAfter.left && card.taskbarHwnd == strip,
+                "closing Settings returns to Taskbar at the saved offset without recreating the strip");
 
         // Closing Settings back to Taskbar and then switching to Normal restores the original floating corner.
-        const auto clickUndock = [&](float fromRight) {
-            SendMessageW(card.taskbarHwnd, WM_MOUSEMOVE, 0, padding);
-            const auto button = at(card.layout.width - fromRight);
-            SendMessageW(card.taskbarHwnd, WM_MOUSEMOVE, 0, button);
-            SendMessageW(card.taskbarHwnd, WM_LBUTTONDOWN, MK_LBUTTON, button);
-            SendMessageW(card.taskbarHwnd, WM_LBUTTONUP, 0, button);
-        };
-        clickUndock(14);
+        SendMessageW(strip, WM_MOUSEMOVE, 0, padding);
+        toggle(at(card.taskbarLayout.width - 14));
+        require(card.model.view.barFlyout, "Expand opens the flyout");
+        toggle(at(card.taskbarLayout.width - 14));
+        require(!card.flyoutOpen(), "Collapse closes the flyout");
+        toggle(downPt);
+        card.activate({Action::ModeNormal, -1, {}});
         RECT normalAfter{};
         require(card.model.config.displayStyle() == DisplayStyle::Normal && !card.taskbarHwnd && IsWindowVisible(popup.hwnd) &&
                     GetWindowRect(popup.hwnd, &normalAfter) != FALSE &&
@@ -500,7 +510,8 @@ void windowChrome() {
                 "switching back to Normal after closing Taskbar Settings restores the original floating position");
 
         card.activate({Action::ModeTaskbar, -1, {}});
-        clickUndock(36);
+        card.activate({Action::ToggleFlyout, -1, {}});
+        card.activate({Action::ModeCompact, -1, {}});
         require(card.model.config.displayStyle() == DisplayStyle::Compact && !card.taskbarHwnd && IsWindowVisible(popup.hwnd),
                 "the hovered Compact button undocks to floating Compact");
 
@@ -516,6 +527,17 @@ void windowChrome() {
         card.activate({Action::ModeNormal, -1, {}});
         require(!card.isTaskbarActive() && !card.model.config.compact && !card.model.config.taskbar,
                 "switching to Normal restores the large floating card");
+        card.activate({Action::ModeTaskbar, -1, {}});
+        card.activate({Action::ToggleFlyout, -1, {}});
+        SendMessageW(popup.hwnd, WM_LBUTTONDOWN, MK_LBUTTON, downPt);
+        SendMessageW(popup.hwnd, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(card.pixels(80), card.pixels(-80)));
+        RECT drop{}, detached{};
+        GetWindowRect(popup.hwnd, &drop);
+        SendMessageW(popup.hwnd, WM_LBUTTONUP, 0, downPt);
+        require(!card.taskbarHwnd && card.model.config.displayStyle() == DisplayStyle::Normal &&
+                    GetWindowRect(popup.hwnd, &detached) && EqualRect(&drop, &detached) &&
+                    loadConfigFile(config).left == card.model.config.left,
+                "dragging the flyout detaches in place and saves its position");
         ShowWindow(popup.hwnd, SW_HIDE);
     }
 }

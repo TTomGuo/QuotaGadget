@@ -114,11 +114,11 @@ void renderStressPreviews(Save save, Menu menu, Tip tip) {
             config.compact = false;
             const auto card = makeLayout(config, view);
             for (bool below : {false, true}) {
-                for (const auto action : {Action::Surface, Action::Refresh, Action::ToggleCompact, Action::Settings}) {
+                for (const auto action : {Action::Surface, Action::Refresh, Action::ModeCompact, Action::Settings}) {
                     auto bar = makeHoverBarLayout(light, below, false, 0, action);
                     const auto name = std::string(below ? "bar-below-" : "bar-above-") +
                         (action == Action::Surface ? "idle" : action == Action::Refresh ? "refresh" :
-                         action == Action::ToggleCompact ? "compact" : "settings");
+                         action == Action::ModeCompact ? "compact" : "settings");
                     scene(name, card, &bar, card.width - bar.width, below ? card.height : -bar.height);
                     if (action != Action::Surface) {
                         bar = makeHoverBarLayout(light, below, false, 0, action, action);

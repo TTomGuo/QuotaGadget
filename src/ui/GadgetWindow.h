@@ -46,7 +46,8 @@ private:
     bool autoHidden = false;
     bool taskbarTimerActive = false;
     bool suppressDpiMove = false;
-    Layout layout;
+    Layout layout, taskbarLayout;
+    View stripView;
     Surface surface;
     Surface taskbarSurface{true};
     std::wstring taskbarClassName;
@@ -59,7 +60,7 @@ private:
     std::optional<POINT> anchorOrigin;
     std::optional<POINT> placedOrigin;
     std::optional<POINT> resetStatusAnchor;
-    std::optional<RECT> taskbarSettingsAnchor;
+
     std::optional<POINT> savedFloatingOrigin;
     bool captured = false;
     bool moved = false;
@@ -71,12 +72,12 @@ private:
     WorkerQueue jobs;
 
     bool isTaskbarActive() const;
-    HWND activeHwnd() const;
-    UINT activeDpi() const;
+    bool flyoutOpen() const;
+    void dismissFlyout();
     bool widgetVisible() const;
-    int pixels(float dip) const;
-    float dips(int px) const;
-    Hit hit(LPARAM) const;
+    int pixels(float dip, HWND target = nullptr) const;
+    float dips(int px, HWND target = nullptr) const;
+    Hit hit(LPARAM, HWND target = nullptr) const;
     void arrange(bool transition = false);
     void rebuildLayout();
     void prepareTaskbarLayout(const TaskbarBounds& tb);
@@ -90,12 +91,12 @@ private:
     void visibility(bool);
     void ensureTopmost();
     void trayMenu();
-    void widgetMenu(POINT screenPoint);
+    void widgetMenu(HWND target, POINT screenPoint);
     void close();
     void clearTip(bool forceArrange = false);
     void showResetStatus();
-    void updatePointer(Hit target, bool forceArrange = false);
-    void hover(LPARAM, const Hit&);
+    void updatePointer(Hit target, bool forceArrange = false, HWND window = nullptr);
+    void hover(HWND target, LPARAM, const Hit&);
     void activate(const Hit&);
     void add(ProviderKind);
     void stopReorder();
@@ -109,8 +110,8 @@ private:
     void hoverBarLeave();
     HWND hoverWindow() const;
     bool movable(Action) const;
-    void mouseMove(LPARAM);
-    void mouseUp(LPARAM);
+    void mouseMove(HWND window, LPARAM);
+    void mouseUp(HWND window, LPARAM);
     void releasePointer();
     void fetch(const AccountSpec&, bool manual);
     void refresh(bool manual);
