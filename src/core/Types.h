@@ -62,6 +62,7 @@ std::wstring fileName(std::wstring_view path);
 std::wstring fileExtension(std::wstring_view path);
 std::wstring pathRoot(std::wstring_view path);
 std::string_view providerName(ProviderKind);
+std::string_view providerKey(ProviderKind);
 
 int remainingPercent(const QuotaWindow& window);
 std::wstring formatCountdown(int64_t end, int64_t now);

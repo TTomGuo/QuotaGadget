@@ -1,5 +1,4 @@
 #include "ui/GadgetWindow.h"
-#include "ui/GraphicsContext.h"
 #include "ProviderFixtures.h"
 #include <algorithm>
 #include <cmath>
@@ -432,7 +431,7 @@ void windowChrome() {
         require(card.stripView.maxWidth == 1912 && right.x == -324 && left.x == -1916 && right.y == 520 &&
                     resolveTaskbarPosition(vertical, 320, 40).x == right.x,
                 "a vertical tray on a negative-origin monitor uses the monitor width and clamps both ends");
-        card.ensureTaskbarWindow(vertical);
+        card.presentTaskbar(vertical, true, true);
         require(card.taskbarHwnd && !GetParent(card.taskbarHwnd) &&
                     (GetWindowLongPtrW(card.taskbarHwnd, GWL_EXSTYLE) & WS_EX_TOPMOST),
                 "a vertical tray does not clip the horizontal pill inside a narrow child window");
@@ -453,7 +452,7 @@ void windowChrome() {
         card.taskbarClassName = wc.lpszClassName;
         auto horizontal = bar4k;
         horizontal.trayWindow = popup.hwnd;
-        card.ensureTaskbarWindow(horizontal);
+        card.presentTaskbar(horizontal, true, true);
         require(rejectedChild && !IsWindow(rejectedChild) && card.failedAttachTray == popup.hwnd &&
                     card.taskbarHwnd && !card.attachedToTaskbar &&
                     (GetWindowLongPtrW(card.taskbarHwnd, GWL_EXSTYLE) & WS_EX_TOPMOST),
@@ -536,7 +535,7 @@ void windowChrome() {
         const auto dockPoint = at(card.layout.width - 14);
         SendMessageW(popup.hwnd, WM_LBUTTONDOWN, MK_LBUTTON, dockPoint);
         SendMessageW(popup.hwnd, WM_LBUTTONUP, 0, dockPoint);
-        require(card.isTaskbarActive() && card.model.config.displayStyle() == DisplayStyle::Taskbar &&
+        require(card.model.config.taskbar && card.model.config.displayStyle() == DisplayStyle::Taskbar &&
                     card.taskbarHwnd != nullptr && IsWindow(card.taskbarHwnd) &&
                     !IsWindowVisible(popup.hwnd) && card.taskbarLayout.height == 40 && card.movable(Action::Surface),
                 "switching to Taskbar hides the floating card and creates the horizontally draggable taskbar strip");
@@ -564,7 +563,7 @@ void windowChrome() {
         SendMessageW(card.taskbarHwnd, WM_MOUSEMOVE, 0, padding);
         SendMessageW(card.taskbarHwnd, WM_LBUTTONDOWN, MK_LBUTTON, stripAt(card.taskbarLayout.width - 14));
         SendMessageW(card.taskbarHwnd, WM_LBUTTONUP, 0, stripAt(-10));
-        require(card.isTaskbarActive() && card.taskbarHwnd && stripWidth() == restWidth && card.taskbarLayout.glassOpacity == 0,
+        require(card.model.config.taskbar && card.taskbarHwnd && stripWidth() == restWidth && card.taskbarLayout.glassOpacity == 0,
                 "releasing Float outside the strip returns to rest without undocking");
 
         // Drag the taskbar pill right while applying vertical pointer delta: X moves and saves, Y stays centered.
@@ -655,7 +654,7 @@ void windowChrome() {
 
         card.activate({Action::Done, -1, {}});
         RECT tbRestored{};
-        require(card.isTaskbarActive() && card.taskbarHwnd != nullptr && !IsWindowVisible(popup.hwnd) &&
+        require(card.model.config.taskbar && card.taskbarHwnd != nullptr && !IsWindowVisible(popup.hwnd) &&
                     GetWindowRect(card.taskbarHwnd, &tbRestored) != FALSE && tbRestored.left == tbAfter.left && card.taskbarHwnd == strip,
                 "closing Settings returns to Taskbar at the saved offset without recreating the strip");
 
@@ -689,12 +688,12 @@ void windowChrome() {
         card.activate({Action::Settings, -1, {}});
         card.activate({Action::ModeCompact, -1, {}});
         RECT compactAfter{};
-        require(!card.isTaskbarActive() && card.taskbarHwnd == nullptr && card.model.config.compact &&
+        require(!card.model.config.taskbar && card.taskbarHwnd == nullptr && card.model.config.compact &&
                     IsWindowVisible(popup.hwnd) && GetWindowRect(popup.hwnd, &compactAfter) != FALSE &&
                     compactAfter.top == floatingBefore.top,
                 "switching from Taskbar Settings to Compact restores the floating desktop position");
         card.activate({Action::ModeNormal, -1, {}});
-        require(!card.isTaskbarActive() && !card.model.config.compact && !card.model.config.taskbar,
+        require(card.model.config.displayStyle() == DisplayStyle::Normal,
                 "switching to Normal restores the large floating card");
         card.activate({Action::ModeTaskbar, -1, {}});
         card.activate({Action::ToggleFlyout, -1, {}});

@@ -40,6 +40,16 @@ bool missing(DWORD error) {
     return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND;
 }
 
+template<class Query> std::wstring queryPath(Query query) {
+    const DWORD size = query(nullptr, 0);
+    if (!size) return {};
+    std::wstring path(size, L'\0');
+    const DWORD written = query(path.data(), size);
+    if (!written || written >= size) return {};
+    path.resize(written);
+    return path;
+}
+
 std::wstring protectedHome(const wchar_t* key, std::wstring_view child) {
     const auto root = environment(key);
     if (pathRoot(root).empty()) invalidPath();
@@ -56,22 +66,12 @@ bool equalPath(std::wstring_view left, std::wstring_view right) {
 }
 
 std::wstring environment(const wchar_t* key) {
-    const auto required = GetEnvironmentVariableW(key, nullptr, 0);
-    if (!required) return {};
-    std::wstring result(required, L'\0');
-    const auto written = GetEnvironmentVariableW(key, result.data(), required);
-    if (!written || written >= required) return {};
-    result.resize(written);
-    return result;
+    return queryPath([&](wchar_t* buf, DWORD size) { return GetEnvironmentVariableW(key, buf, size); });
 }
 
 std::wstring temporaryDirectory() {
-    const auto required = GetTempPathW(0, nullptr);
-    if (!required) invalidPath();
-    std::wstring path(required, L'\0');
-    const auto length = GetTempPathW(required, path.data());
-    if (!length || length >= required) invalidPath();
-    path.resize(length);
+    auto path = queryPath([](wchar_t* buf, DWORD size) { return GetTempPathW(size, buf); });
+    if (path.empty()) invalidPath();
     return path;
 }
 
@@ -148,12 +148,8 @@ void createDirectories(const std::wstring& path) {
 
 std::wstring normalizeFullPath(const std::wstring& path) {
     if (path.empty() || path.find(L'\0') != path.npos) invalidPath();
-    const auto needed = GetFullPathNameW(path.c_str(), 0, nullptr, nullptr);
-    if (!needed) invalidPath();
-    std::wstring result(needed, L'\0');
-    const auto written = GetFullPathNameW(path.c_str(), needed, result.data(), nullptr);
-    if (!written || written >= needed) invalidPath();
-    result.resize(written);
+    auto result = queryPath([&](wchar_t* buf, DWORD size) { return GetFullPathNameW(path.c_str(), size, buf, nullptr); });
+    if (result.empty()) invalidPath();
     return result;
 }
 

@@ -38,6 +38,7 @@ struct MacJob {
 
 namespace qg {
 NSString* stringValue(std::wstring_view s);
+NSVisualEffectView* visualEffect(NSRect frame, NSVisualEffectMaterial material);
 NSPanel* panel(NSView* content, BOOL interactive);
 Layout cardLayout(const AppConfig& config, const View& state);
 } // namespace qg
@@ -64,6 +65,11 @@ Layout cardLayout(const AppConfig& config, const View& state);
 - (void)animate;
 - (void)setCardVisible:(BOOL)visible;
 - (void)activate:(qg::Hit)hit;
+- (void)startJob:(qg::WorkerResult)work;
+- (void)refresh:(BOOL)manual;
+- (void)add:(qg::ProviderKind)provider;
+- (void)scheduleAppUpdate;
+- (void)checkAppUpdate:(BOOL)manual;
 @end
 
 @interface MacApp (Overlays)
@@ -77,12 +83,4 @@ Layout cardLayout(const AppConfig& config, const View& state);
 - (void)hideQuickMenu;
 - (void)showResetStatus;
 - (void)showResetConfirmation;
-@end
-
-@interface MacApp (Tasks)
-- (void)startJob:(qg::WorkerResult)work;
-- (void)refresh:(BOOL)manual;
-- (void)add:(qg::ProviderKind)provider;
-- (void)scheduleAppUpdate;
-- (void)checkAppUpdate:(BOOL)manual;
 @end

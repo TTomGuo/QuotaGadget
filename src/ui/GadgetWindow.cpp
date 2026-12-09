@@ -7,7 +7,7 @@
 namespace qg {
 
 void GadgetWindow::ensureTopmost() {
-    if (!hwnd || closing || raisingTopmost || isTaskbarActive() || !model.config.alwaysOnTop || !IsWindowVisible(hwnd) ||
+    if (!hwnd || closing || raisingTopmost || model.config.taskbar || !model.config.alwaysOnTop || !IsWindowVisible(hwnd) ||
         menu.visible() || hoverBar.visible()) return;
     // SetWindowPos can synchronously send WM_WINDOWPOSCHANGED even without WM_WINDOWPOSCHANGING.
     raisingTopmost = true;
@@ -35,7 +35,7 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
         failedAttachTray = nullptr;
         tray.reset();
         updateTray();
-        if (isTaskbarActive()) syncTaskbar(true, true);
+        if (model.config.taskbar) syncTaskbar(true, true);
         else ensureTopmost();
         return 0;
     }
@@ -81,19 +81,12 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
                 if (!captured && !hoverWindow()) hideHoverBar();
             }
         } else if (wp == taskbarTimer) {
-            if (isTaskbarActive()) syncTaskbar();
+            syncTaskbar();
         } else if (wp == clockTimer) {
-            if (isTaskbarActive()) {
-                if (!model.config.hidden)
-                    arrange();
-                else
-                    model.view.now = nowEpochSeconds();
-            } else if (IsWindowVisible(hwnd)) {
+            if (widgetVisible()) {
                 arrange();
                 ensureTopmost();
-            } else {
-                model.view.now = nowEpochSeconds();
-            }
+            } else model.view.now = nowEpochSeconds();
             updateTray();
         }
         return 0;
@@ -108,7 +101,7 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
             if (captured) cancelDrag();
             placedOrigin.reset();
             arrange(true); // Force a composition commit even when the size is unchanged.
-            if (!isTaskbarActive()) ensureTopmost();
+            ensureTopmost();
         }
         return msg == WM_POWERBROADCAST ? TRUE : 0;
     case WM_SETTINGCHANGE:
@@ -291,8 +284,7 @@ LRESULT GadgetWindow::inputMessage(HWND window, UINT msg, WPARAM wp, LPARAM lp) 
         mouseUp(window, lp);
         return 0;
     case WM_LBUTTONDBLCLK:
-        if (hit(lp, window).action == Action::SetOpacity) return inputMessage(window, WM_LBUTTONDOWN, wp, lp);
-        if (strip) return inputMessage(window, WM_LBUTTONDOWN, wp, lp);
+        if (strip || hit(lp, window).action == Action::SetOpacity) return inputMessage(window, WM_LBUTTONDOWN, wp, lp);
         if (!model.view.barFlyout &&
             drawing.togglesOnDoubleClick(dips(GET_X_LPARAM(lp)), dips(GET_Y_LPARAM(lp)), model.view.face))
             activate({Action::ToggleCompact, -1, {}});
@@ -335,21 +327,21 @@ GadgetWindow::GadgetWindow(AppOptions opt)
 GadgetWindow::~GadgetWindow() {
     stopTaskbarMode();
 }
-bool GadgetWindow::open(HINSTANCE module, const wchar_t* windowClass) {
+bool GadgetWindow::registerWindowClass(HINSTANCE module, const wchar_t* name, HICON icon) {
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
     wc.lpfnWndProc = proc;
     wc.hInstance = module;
     wc.style = CS_DBLCLKS;
-    wc.lpszClassName = windowClass;
+    wc.lpszClassName = name;
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    wc.hIcon = LoadIconW(module, MAKEINTRESOURCEW(101));
-    if (!RegisterClassExW(&wc)) return false;
+    wc.hIcon = icon;
+    return RegisterClassExW(&wc) != 0;
+}
+bool GadgetWindow::open(HINSTANCE module, const wchar_t* windowClass) {
+    if (!registerWindowClass(module, windowClass, LoadIconW(module, MAKEINTRESOURCEW(101)))) return false;
     taskbarClassName = std::wstring(windowClass) + L".Taskbar";
-    WNDCLASSEXW tbWc = wc;
-    tbWc.lpszClassName = taskbarClassName.c_str();
-    tbWc.hIcon = nullptr;
-    if (!RegisterClassExW(&tbWc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return false;
+    if (!registerWindowClass(module, taskbarClassName.c_str(), nullptr) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return false;
     dpi = GetDpiForSystem();
     auto position = [&](std::optional<double> v, int fallback) {
         return v ? static_cast<int>(std::clamp(*v * dpi / 96.0, -1000000.0, 1000000.0)) : fallback;
@@ -371,7 +363,7 @@ bool GadgetWindow::open(HINSTANCE module, const wchar_t* windowClass) {
         model.saveConfigChecked();
     }
     arrange();
-    if (!startHidden && !isTaskbarActive()) {
+    if (!startHidden && !model.config.taskbar) {
         ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         ensureTopmost();
         UpdateWindow(hwnd);

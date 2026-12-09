@@ -1,10 +1,12 @@
 #include "Json.h"
 #include "Core.h"
 #include <charconv>
-#ifdef __APPLE__
 #include <cerrno>
 #include <cstdio>
+#ifdef __APPLE__
 #include <xlocale.h>
+#elif defined(_WIN32)
+#include <locale.h>
 #endif
 #include <cmath>
 #include <utility>
@@ -17,10 +19,15 @@ namespace qg {
 
 namespace {
 constinit const Json missing(Json::Null);
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(_WIN32)
 struct NumericLocale {
+#ifdef __APPLE__
     locale_t value = newlocale(LC_NUMERIC_MASK, "C", nullptr);
     ~NumericLocale() { if (value) freelocale(value); }
+#else
+    _locale_t value = _create_locale(LC_NUMERIC, "C");
+    ~NumericLocale() { if (value) _free_locale(value); }
+#endif
 };
 const NumericLocale numericLocale;
 #endif
@@ -90,9 +97,14 @@ Json Json::num(double n) {
     if (!std::isfinite(n)) invalid();
     Json j(Number);
     char digits[64];
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(_WIN32)
+    // The C locale and 17 significant digits round-trip every finite binary64 value.
     if (!numericLocale.value) invalid();
+#ifdef __APPLE__
     const int count = snprintf_l(digits, sizeof(digits), numericLocale.value, "%.17g", n);
+#else
+    const int count = _snprintf_s_l(digits, sizeof(digits), _TRUNCATE, "%.17g", numericLocale.value, n);
+#endif
     if (count <= 0 || static_cast<size_t>(count) >= sizeof(digits)) invalid();
     j.value.assign(digits, static_cast<size_t>(count));
 #else

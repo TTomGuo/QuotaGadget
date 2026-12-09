@@ -22,26 +22,16 @@ constexpr auto startupKey = "startWithWindows";
 [[noreturn]] void bad() {
     fail("Invalid gadget data");
 }
-std::string_view key(ProviderKind p) {
-    switch (p) {
-    case ProviderKind::Codex:
-        return "codex";
-    case ProviderKind::Claude:
-        return "claude";
-    case ProviderKind::Antigravity:
-        return "antigravity";
-    }
-    bad();
-}
 const Json& member(const Json& obj, const char* a, const char* b) {
-    return obj[a].kind != Json::Null ? obj[a] : obj[b];
+    const auto& first = obj[a];
+    return first.kind != Json::Null ? first : obj[b];
 }
 AccountSpec accountFrom(const Json& j) {
     const Json& k = member(j, "provider", "Provider");
     const Json& dir = member(j, "profileDir", "ProfileDir");
     if (dir.kind != Json::String || dir.value.find('\0') != std::string::npos) bad();
     for (ProviderKind p : {ProviderKind::Codex, ProviderKind::Claude, ProviderKind::Antigravity}) {
-        if (k.stringView() == key(p) || k.stringView() == providerName(p) || k.number(-1) == static_cast<int>(p))
+        if (k.stringView() == providerKey(p) || k.stringView() == providerName(p) || k.number(-1) == static_cast<int>(p))
             return {p, utf8ToWide(dir.value)};
     }
     bad();
@@ -77,9 +67,10 @@ AppConfig parseConfigJson(std::string_view text) {
     AppConfig c;
     c.original = Json::parseFileBytes(text);
     const auto& root = c.original;
-    if (root.kind != Json::Object || (root["accounts"].kind != Json::Null && root["accounts"].kind != Json::Array))
+    const auto& accounts = root["accounts"];
+    if (root.kind != Json::Object || (accounts.kind != Json::Null && accounts.kind != Json::Array))
         bad();
-    for (const auto& item : root["accounts"].items()) {
+    for (const auto& item : accounts.items()) {
         auto account = accountFrom(item);
         if (account.provider != ProviderKind::Claude && c.findAccount(account) != c.rows.end()) bad();
         c.rows.push_back({std::move(account), {}});
@@ -114,7 +105,7 @@ Json serializeConfigJson(const AppConfig& c) {
                 break;
             }
         }
-        item.setString("provider", key(row.account.provider));
+        item.setString("provider", providerKey(row.account.provider));
         item.setString("profileDir", wideToUtf8(row.account.profileDir));
         accounts.push(std::move(item));
     }

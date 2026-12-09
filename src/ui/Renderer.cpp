@@ -1,5 +1,4 @@
 #include "Renderer.h"
-#include "GraphicsContext.h"
 #include "platform/Handles.h"
 #include <wincodec.h>
 #include <array>
@@ -11,87 +10,91 @@ namespace qg {
 
 namespace {
 // D2D tessellates in layout coordinates. Translating an origin-centered path
-// changes edge coverage at fractional DPI, so cache by glyph AND placement.
-struct GlyphPath {
+// changes edge coverage at fractional DPI, so placement is part of the geometry key.
+struct Shape {
     Mark mark;
-    float x, y;
-    ComPtr<ID2D1PathGeometry> path;
+    float x, y, radius{}, start{}, sweep{};
+    bool operator==(const Shape&) const = default;
 };
-using GlyphPaths = std::vector<GlyphPath>;
+using Paths = std::vector<std::pair<Shape, ComPtr<ID2D1PathGeometry>>>;
 
-ID2D1PathGeometry* glyphPath(ID2D1Factory* factory, GlyphPaths& paths, Mark mark, float x, float y) {
-    for (auto& entry : paths)
-        if (entry.mark == mark && entry.x == x && entry.y == y) return entry.path.Get();
+ID2D1PathGeometry* shapePath(ID2D1Factory* factory, Paths& paths, Shape shape) {
+    for (const auto& [key, geometry] : paths)
+        if (key == shape) return geometry.Get();
+    const auto [mark, x, y, radius, start, sweep] = shape;
     ComPtr<ID2D1PathGeometry> path;
     check(factory->CreatePathGeometry(&path));
     ComPtr<ID2D1GeometrySink> sink;
     check(path->Open(&sink));
-    const bool arrow = mark == Mark::Refresh;
-    const bool eye = mark == Mark::Show || mark == Mark::Hide;
-    const bool popOut = mark == Mark::Expand;
-    if (popOut) {
+    auto point = [&](float dx, float dy) { return D2D1::Point2F(x + dx, y + dy); };
+    auto begin = [&](float dx, float dy) { sink->BeginFigure(point(dx, dy), D2D1_FIGURE_BEGIN_HOLLOW); };
+    auto line = [&](float dx, float dy) { sink->AddLine(point(dx, dy)); };
+    auto end = [&] { sink->EndFigure(D2D1_FIGURE_END_OPEN); };
+    if (mark == Mark::Arc) {
+        const auto polar = [&](float degrees) {
+            const float angle = degrees * std::numbers::pi_v<float> / 180;
+            return point(radius * std::cos(angle), radius * std::sin(angle));
+        };
+        sink->BeginFigure(polar(start), D2D1_FIGURE_BEGIN_HOLLOW);
+        sink->AddArc({polar(start + sweep), {radius, radius}, 0,
+                      sweep > 0 ? D2D1_SWEEP_DIRECTION_CLOCKWISE : D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE,
+                      std::abs(sweep) > 180 ? D2D1_ARC_SIZE_LARGE : D2D1_ARC_SIZE_SMALL});
+        end();
+    } else if (mark == Mark::Expand) {
         const auto corner = [&](float dx, float dy) {
             sink->AddArc({{x + dx, y + dy}, {1.4f, 1.4f}, 0,
                           D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE, D2D1_ARC_SIZE_SMALL});
         };
-        sink->BeginFigure({x, y - 3.6f}, D2D1_FIGURE_BEGIN_HOLLOW);
-        sink->AddLine({x - 3.4f, y - 3.6f});
+        begin(0, -3.6f);
+        line(-3.4f, -3.6f);
         corner(-4.8f, -2.2f);
-        sink->AddLine({x - 4.8f, y + 3.4f});
+        line(-4.8f, 3.4f);
         corner(-3.4f, 4.8f);
-        sink->AddLine({x + 2.2f, y + 4.8f});
+        line(2.2f, 4.8f);
         corner(3.6f, 3.4f);
-        sink->AddLine({x + 3.6f, y});
-        sink->EndFigure(D2D1_FIGURE_END_OPEN);
-        sink->BeginFigure({x - 0.4f, y + 0.4f}, D2D1_FIGURE_BEGIN_HOLLOW);
-        sink->AddLine({x + 4.8f, y - 4.8f});
-        sink->EndFigure(D2D1_FIGURE_END_OPEN);
-        sink->BeginFigure({x + 1.4f, y - 4.8f}, D2D1_FIGURE_BEGIN_HOLLOW);
-        sink->AddLine({x + 4.8f, y - 4.8f});
-        sink->AddLine({x + 4.8f, y - 1.4f});
-        sink->EndFigure(D2D1_FIGURE_END_OPEN);
-    } else if (arrow) {
-        sink->BeginFigure({x + 4.8f, y - 2.7f}, D2D1_FIGURE_BEGIN_HOLLOW);
-        sink->AddArc({{x + 4.7f, y + 3.0f},
-                      {5.4f, 5.4f},
-                      0,
-                      D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE,
-                      D2D1_ARC_SIZE_LARGE});
-        sink->EndFigure(D2D1_FIGURE_END_OPEN);
-        sink->BeginFigure({x + 4.9f, y - 5.9f}, D2D1_FIGURE_BEGIN_HOLLOW);
-        sink->AddLine({x + 4.9f, y - 2.1f});
-        sink->AddLine({x + 1.1f, y - 2.1f});
-        sink->EndFigure(D2D1_FIGURE_END_OPEN);
-    } else if (eye) {
-        sink->BeginFigure({x - 5.6f, y}, D2D1_FIGURE_BEGIN_HOLLOW);
+        line(3.6f, 0);
+        end();
+        begin(-0.4f, 0.4f);
+        line(4.8f, -4.8f);
+        end();
+        begin(1.4f, -4.8f);
+        line(4.8f, -4.8f);
+        line(4.8f, -1.4f);
+        end();
+    } else if (mark == Mark::Refresh) {
+        begin(4.8f, -2.7f);
+        sink->AddArc({point(4.7f, 3.0f), {5.4f, 5.4f}, 0, D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE, D2D1_ARC_SIZE_LARGE});
+        end();
+        begin(4.9f, -5.9f);
+        line(4.9f, -2.1f);
+        line(1.1f, -2.1f);
+        end();
+    } else if (mark == Mark::Show || mark == Mark::Hide) {
+        begin(-5.6f, 0);
         sink->AddQuadraticBezier({{x, y - 6.6f}, {x + 5.6f, y}});
         sink->AddQuadraticBezier({{x, y + 6.6f}, {x - 5.6f, y}});
         sink->EndFigure(D2D1_FIGURE_END_CLOSED);
         if (mark == Mark::Hide) {
-            sink->BeginFigure({x - 4.6f, y + 4.2f}, D2D1_FIGURE_BEGIN_HOLLOW);
-            sink->AddLine({x + 4.6f, y - 4.2f});
-            sink->EndFigure(D2D1_FIGURE_END_OPEN);
+            begin(-4.6f, 4.2f);
+            line(4.6f, -4.2f);
+            end();
         }
     } else {
         constexpr float pi = std::numbers::pi_v<float>;
-        for (int tooth = 0; tooth < 8; ++tooth) {
-            for (int step = 0; step < 4; ++step) {
-                const float angle = (static_cast<float>(tooth) + static_cast<float>(step) / 4) * pi / 4;
-                float radius = (step == 1 || step == 2) ? 6.6f : 5.1f;
-                D2D1_POINT_2F point{x + std::cos(angle) * radius, y + std::sin(angle) * radius};
-                if (tooth == 0 && step == 0)
-                    sink->BeginFigure(point, D2D1_FIGURE_BEGIN_HOLLOW);
-                else
-                    sink->AddLine(point);
-            }
+        for (int i = 0; i < 32; ++i) {
+            const float angle = (static_cast<float>(i) / 4) * pi / 4;
+            const float toothRadius = i % 4 == 1 || i % 4 == 2 ? 6.6f : 5.1f;
+            const auto vertex = point(std::cos(angle) * toothRadius, std::sin(angle) * toothRadius);
+            if (i == 0) sink->BeginFigure(vertex, D2D1_FIGURE_BEGIN_HOLLOW);
+            else sink->AddLine(vertex);
         }
         sink->EndFigure(D2D1_FIGURE_END_CLOSED);
     }
     check(sink->Close());
     if (paths.size() == 64) paths.clear();
-    return paths.emplace_back(mark, x, y, std::move(path)).path.Get();
+    return paths.emplace_back(shape, std::move(path)).second.Get();
 }
-void drawGlyph(ID2D1RenderTarget* target, ID2D1Factory* factory, GlyphPaths& paths, ID2D1SolidColorBrush* brush,
+void drawGlyph(ID2D1RenderTarget* target, ID2D1Factory* factory, Paths& paths, ID2D1SolidColorBrush* brush,
                ID2D1StrokeStyle* stroke, const Item& e) {
     const float x = e.rect.x + e.rect.w / 2, y = e.rect.y + e.rect.h / 2;
     auto line = [&](float x1, float y1, float x2, float y2, float thickness = 1.5f) {
@@ -120,7 +123,7 @@ void drawGlyph(ID2D1RenderTarget* target, ID2D1Factory* factory, GlyphPaths& pat
                 target->FillEllipse({{x + dx, y + static_cast<float>(i) * 4}, 1, 1}, brush);
     } else {
         const auto mark = e.mark == Mark::Reset ? Mark::Refresh : e.mark;
-        auto* path = glyphPath(factory, paths, mark, x, y);
+        auto* path = shapePath(factory, paths, {mark, x, y});
         D2D1_MATRIX_3X2_F previous;
         target->GetTransform(&previous);
         const bool transformed = e.angle != 0 || e.mark == Mark::Reset;
@@ -138,14 +141,10 @@ void drawGlyph(ID2D1RenderTarget* target, ID2D1Factory* factory, GlyphPaths& pat
         if (transformed) target->SetTransform(previous);
     }
 }
-void drawArc(ID2D1RenderTarget* target, ID2D1Factory* factory, ID2D1SolidColorBrush* brush,
+void drawArc(ID2D1RenderTarget* target, ID2D1Factory* factory, Paths& paths, ID2D1SolidColorBrush* brush,
              ID2D1StrokeStyle* roundCaps, const Item& e, bool light) {
     if (e.sweep == 0 || e.radius <= 0) return;
     const float cx = e.rect.x + e.rect.w / 2, cy = e.rect.y + e.rect.h / 2;
-    const auto point = [&](float degrees) {
-        const auto angle = degrees * std::numbers::pi_v<float> / 180;
-        return D2D1::Point2F(cx + e.radius * std::cos(angle), cy + e.radius * std::sin(angle));
-    };
     const auto stroke = [&](float start, float sweep, D2D1_COLOR_F color) {
         brush->SetColor(color);
         // A Direct2D arc with coincident endpoints is empty.
@@ -153,17 +152,8 @@ void drawArc(ID2D1RenderTarget* target, ID2D1Factory* factory, ID2D1SolidColorBr
             target->DrawEllipse({{cx, cy}, e.radius, e.radius}, brush, e.size);
             return;
         }
-        ComPtr<ID2D1PathGeometry> path;
-        check(factory->CreatePathGeometry(&path));
-        ComPtr<ID2D1GeometrySink> sink;
-        check(path->Open(&sink));
-        sink->BeginFigure(point(start), D2D1_FIGURE_BEGIN_HOLLOW);
-        sink->AddArc({point(start + sweep), {e.radius, e.radius}, 0,
-                      sweep > 0 ? D2D1_SWEEP_DIRECTION_CLOCKWISE : D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE,
-                      std::abs(sweep) > 180 ? D2D1_ARC_SIZE_LARGE : D2D1_ARC_SIZE_SMALL});
-        sink->EndFigure(D2D1_FIGURE_END_OPEN);
-        check(sink->Close());
-        target->DrawGeometry(path.Get(), brush, e.size, roundCaps);
+        auto path = shapePath(factory, paths, {Mark::Arc, cx, cy, e.radius, start, sweep});
+        target->DrawGeometry(path, brush, e.size, roundCaps);
     };
     const auto degrees = std::abs(e.sweep);
     const auto active = e.fraction > 0 ? std::copysign(std::min(degrees, std::max(.5f, degrees * e.fraction)), e.sweep) : 0;
@@ -190,20 +180,15 @@ ComPtr<IWICBitmapSource> png(IWICImagingFactory* wic, int id) {
     check(wic->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnDemand, &decoder));
     ComPtr<IWICBitmapFrameDecode> frame;
     check(decoder->GetFrame(0, &frame));
-    ComPtr<IWICBitmapSource> source;
-    check(frame.As(&source));
-    return source;
+    return frame;
 }
 ComPtr<IWICBitmapSource> tray(IWICImagingFactory* wic, int id, int size) {
     IconHandle icon(static_cast<HICON>(
         LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(id), IMAGE_ICON, size, size, LR_DEFAULTCOLOR)));
     if (!icon) throw Failure{HRESULT_FROM_WIN32(GetLastError())};
     ComPtr<IWICBitmap> bmp;
-    const HRESULT hr = wic->CreateBitmapFromHICON(icon.value, &bmp);
-    check(hr);
-    ComPtr<IWICBitmapSource> source;
-    check(bmp.As(&source));
-    return source;
+    check(wic->CreateBitmapFromHICON(icon.value, &bmp));
+    return bmp;
 }
 } // namespace
 
@@ -212,7 +197,7 @@ struct GraphicsContext::Resources {
     ComPtr<IDWriteFactory> write;
     ComPtr<IDWriteTypography> numbers;
     ComPtr<ID2D1StrokeStyle> stroke;
-    GlyphPaths glyphs;
+    Paths paths;
     struct FontKey {
         float size{};
         bool bold{};
@@ -443,7 +428,8 @@ struct Renderer::State {
                     label(e);
                     break;
                 case Mark::Arc:
-                    drawArc(target.Get(), graphics.factory.Get(), brush.Get(), graphics.resources->stroke.Get(), e, light);
+                    drawArc(target.Get(), graphics.factory.Get(), graphics.resources->paths, brush.Get(),
+                            graphics.resources->stroke.Get(), e, light);
                     break;
                 case Mark::Box:
                     target->FillRoundedRectangle(rounded(e.rect, e.radius), brush.Get());
@@ -459,7 +445,7 @@ struct Renderer::State {
                     icon(e, light);
                     break;
                 default:
-                    drawGlyph(target.Get(), graphics.factory.Get(), graphics.resources->glyphs, brush.Get(),
+                    drawGlyph(target.Get(), graphics.factory.Get(), graphics.resources->paths, brush.Get(),
                               graphics.resources->stroke.Get(), e);
                     break;
                 }

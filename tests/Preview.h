@@ -1,7 +1,6 @@
 #pragma once
 #ifdef _WIN32
 #include "ui/Renderer.h"
-#include "ui/GraphicsContext.h"
 #include <wincodec.h>
 #include <wrl/client.h>
 #else

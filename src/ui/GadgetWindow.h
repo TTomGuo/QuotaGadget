@@ -71,7 +71,7 @@ private:
     UINT taskbarDpi = 96;
     WorkerQueue jobs;
 
-    bool isTaskbarActive() const;
+    static bool registerWindowClass(HINSTANCE module, const wchar_t* name, HICON icon);
     bool flyoutOpen() const;
     void dismissFlyout();
     bool widgetVisible() const;
@@ -81,7 +81,7 @@ private:
     void arrange(bool transition = false);
     void rebuildLayout();
     void prepareTaskbarLayout(const TaskbarBounds& tb);
-    void ensureTaskbarWindow(const TaskbarBounds& tb);
+    void presentTaskbar(const TaskbarBounds& tb, bool refreshLayout, bool commit);
     void destroyTaskbarWindow();
     void stopTaskbarMode();
     void restoreSavedFloatingOrigin();

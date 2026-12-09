@@ -38,24 +38,20 @@ std::vector<std::wstring> claudeDesktopDirs() {
 #endif
     if (!standard.empty()) dirs.push_back(std::move(standard));
 #ifdef _WIN32
-    const auto hasAsciiPrefix = [](std::wstring_view value, std::wstring_view prefix) {
-        return value.size() >= prefix.size() && equalAsciiFolded(value.substr(0, prefix.size()), prefix);
+    const auto collect = [&](const wchar_t* folder, bool packages) {
+        const auto dir = under(L"LOCALAPPDATA", folder);
+        if (!isSafeIsolatedPath(dir)) return;
+        visitDirectory(dir, [&](const DirectoryEntry& entry) {
+            if (!entry.directory || entry.reparsePoint) return;
+            constexpr std::wstring_view prefix = L"claude_";
+            if (!equalAsciiFolded(entry.name.substr(0, prefix.size()), prefix) &&
+                (packages || !equalAsciiFolded(entry.name, L"claude"))) return;
+            auto path = joinPath(dir, entry.name);
+            dirs.push_back(packages ? joinPath(path, L"LocalCache/Roaming/Claude") : std::move(path));
+        });
     };
-    const auto packages = under(L"LOCALAPPDATA", L"Packages");
-    if (isSafeIsolatedPath(packages)) {
-        visitDirectory(packages, [&](const DirectoryEntry& entry) {
-            if (entry.directory && !entry.reparsePoint && hasAsciiPrefix(entry.name, L"Claude_"))
-                dirs.push_back(joinPath(joinPath(packages, entry.name), L"LocalCache/Roaming/Claude"));
-        });
-    }
-    const auto claudeData = under(L"LOCALAPPDATA", L"Claude-Data");
-    if (isSafeIsolatedPath(claudeData)) {
-        visitDirectory(claudeData, [&](const DirectoryEntry& entry) {
-            if (entry.directory && !entry.reparsePoint &&
-                (equalAsciiFolded(entry.name, L"claude") || hasAsciiPrefix(entry.name, L"claude_")))
-                dirs.push_back(joinPath(claudeData, entry.name));
-        });
-    }
+    collect(L"Packages", true);
+    collect(L"Claude-Data", false);
 #endif
     return dirs;
 }

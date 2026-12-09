@@ -137,17 +137,19 @@ bool AccountSpec::operator==(const AccountSpec& other) const {
 #endif
 }
 
-std::string_view providerName(ProviderKind provider) {
+namespace {
+struct ProviderLabel { std::string_view name, key; };
+ProviderLabel label(ProviderKind provider) {
     switch (provider) {
-    case ProviderKind::Codex:
-        return "Codex";
-    case ProviderKind::Claude:
-        return "Claude";
-    case ProviderKind::Antigravity:
-        return "Antigravity";
+    case ProviderKind::Codex: return {"Codex", "codex"};
+    case ProviderKind::Claude: return {"Claude", "claude"};
+    case ProviderKind::Antigravity: return {"Antigravity", "antigravity"};
     }
     fail("Invalid provider");
 }
+}
+std::string_view providerName(ProviderKind p) { return label(p).name; }
+std::string_view providerKey(ProviderKind p) { return label(p).key; }
 
 QuotaPeriod quotaPeriod(std::string_view name) {
     const auto separator = name.rfind(' ');

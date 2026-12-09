@@ -5,7 +5,28 @@
 
 namespace qg {
 
+bool trackMouse(HWND window, DWORD flags) {
+    TRACKMOUSEEVENT track{sizeof(track), flags, window, HOVER_DEFAULT};
+    return TrackMouseEvent(&track) != FALSE;
+}
+
 namespace {
+bool workArea(HMONITOR display, RECT& work) {
+    MONITORINFO info{sizeof(info), {}, {}, 0};
+    if (!GetMonitorInfoW(display, &info)) return false;
+    work = info.rcWork;
+    return true;
+}
+bool windowArea(HWND window, RECT& bounds, RECT& work) {
+    return GetWindowRect(window, &bounds) && workArea(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), work);
+}
+bool position(HWND window, HWND z, RECT r, UINT flags) {
+    return SetWindowPos(window, z, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOACTIVATE | flags) != FALSE;
+}
+Hit pixelHit(const Layout& layout, LPARAM point, UINT dpi) {
+    const float scale = 96.0f / dpi;
+    return layout.hit(GET_X_LPARAM(point) * scale, GET_Y_LPARAM(point) * scale);
+}
 TextExtent measureText(const Item& item, float width, void* ctx) {
     const auto metrics = static_cast<Surface*>(ctx)->measureText(item, width);
     return {metrics.widthIncludingTrailingWhitespace, metrics.height};
@@ -87,8 +108,7 @@ void TooltipWindow::showImpl(HWND owner, POINT anchor, UINT dpi, bool light, con
         if (!window) return;
     }
 
-    MONITORINFO monitor;
-    monitor.cbSize = sizeof(monitor);
+    RECT work;
     const HWND targetWindow = anchorWindow ? anchorWindow : owner;
     const bool pointer = placement == TooltipPlacement::Pointer;
     const auto display = pointer ? MonitorFromPoint(anchor, MONITOR_DEFAULTTONEAREST)
@@ -97,10 +117,9 @@ void TooltipWindow::showImpl(HWND owner, POINT anchor, UINT dpi, bool light, con
     RECT bounds;
     if (anchorRect) bounds = *anchorRect;
     else if (!GetWindowRect(targetWindow, &bounds)) return;
-    if (!GetMonitorInfoW(display, &monitor)) return;
-    const auto& work = monitor.rcWork;
+    if (!workArea(display, work)) return;
     if (showing && light == lightTheme && dpi == shownDpi && placement == shownPlacement &&
-        (content ? shownLayout && *shownLayout == *content : text == shownText) &&
+        (content ? shownText.empty() && surface.retains(*content) : text == shownText) &&
         EqualRect(&bounds, &shownOwner) && EqualRect(&work, &shownWork))
         return;
 
@@ -121,8 +140,6 @@ void TooltipWindow::showImpl(HWND owner, POINT anchor, UINT dpi, bool light, con
     }
     if (!showing) ShowWindow(window, SW_SHOWNOACTIVATE);
     showing = true;
-    if (content) shownLayout = *content;
-    else shownLayout.reset();
     shownText = text;
     shownDpi = dpi;
     lightTheme = light;
@@ -135,7 +152,6 @@ void TooltipWindow::hide() {
     if (showing) ShowWindow(window, SW_HIDE);
     showing = false;
     shownText.clear();
-    shownLayout.reset();
 }
 
 HoverBarPlacement placeHoverBarRect(RECT card, RECT work, LONG width, LONG height) {
@@ -147,13 +163,10 @@ HoverBarPlacement placeHoverBarRect(RECT card, RECT work, LONG width, LONG heigh
 }
 
 void HoverBarWindow::show(HWND parent, UINT scaleDpi, bool light, float angle, bool onTop, bool flyout) {
-    RECT card{};
-    MONITORINFO monitor{sizeof(monitor), {}, {}, 0};
-    if (!GetWindowRect(parent, &card) ||
-        !GetMonitorInfoW(MonitorFromWindow(parent, MONITOR_DEFAULTTONEAREST), &monitor))
-        return;
+    RECT card, work;
+    if (!windowArea(parent, card, work)) return;
     const auto size = [scaleDpi](float dip) { return std::lround(dip * scaleDpi / 96.0f); };
-    const auto next = placeHoverBarRect(card, monitor.rcWork, size(hoverBarWidth), size(hoverBarHeight));
+    const auto next = placeHoverBarRect(card, work, size(hoverBarWidth), size(hoverBarHeight));
     const auto& r = next.rect;
     const bool reposition = !showing || !EqualRect(&r, &placement.rect) || topmost != onTop;
     const bool restyle = !window || layout.light != light;
@@ -167,10 +180,9 @@ void HoverBarWindow::show(HWND parent, UINT scaleDpi, bool light, float angle, b
     }
     if (restyle) applyFramelessChrome(window, light);
     if (reposition) {
-        UINT flags = SWP_NOACTIVATE | SWP_NOREDRAW;
+        UINT flags = SWP_NOREDRAW;
         if (topmost == onTop) flags |= SWP_NOZORDER;
-        if (!SetWindowPos(window, onTop ? HWND_TOPMOST : HWND_NOTOPMOST, r.left, r.top, r.right - r.left,
-                          r.bottom - r.top, flags))
+        if (!position(window, onTop ? HWND_TOPMOST : HWND_NOTOPMOST, r, flags))
             return;
         topmost = onTop;
         tooltip.hide();
@@ -191,14 +203,12 @@ void HoverBarWindow::hide() {
     showing = false;
     tooltip.hide();
     hovered = pressed = Action::Surface;
-    TRACKMOUSEEVENT cancel{sizeof(cancel), TME_CANCEL | TME_LEAVE | TME_HOVER, window, 0};
-    TrackMouseEvent(&cancel);
+    trackMouse(window, TME_CANCEL | TME_LEAVE | TME_HOVER);
     ShowWindow(window, SW_HIDE);
 }
 
 Hit HoverBarWindow::hit(LPARAM point) const {
-    const float scale = 96.0f / dpi;
-    return layout.hit(GET_X_LPARAM(point) * scale, GET_Y_LPARAM(point) * scale);
+    return pixelHit(layout, point, dpi);
 }
 
 bool HoverBarWindow::paint(bool commit) {
@@ -233,9 +243,7 @@ LRESULT HoverBarWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
             const auto action = hit(lp).action;
             setPointer(action, action == pressed ? pressed : Action::Surface);
             if (!showing) return 0;
-            TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, window, HOVER_DEFAULT};
-            if (!tooltip.visible()) track.dwFlags |= TME_HOVER;
-            TrackMouseEvent(&track);
+            trackMouse(window, tooltip.visible() ? TME_LEAVE : TME_LEAVE | TME_HOVER);
         }
         return 0;
     case WM_MOUSEHOVER:
@@ -324,8 +332,8 @@ int stepMenuIndex(const MenuItems& items, int active, WPARAM key) {
 void PopupMenuWindow::show(HWND parent, POINT anchor, bool tray, bool light, const MenuItems& model,
                            std::optional<RECT> card) {
     hide();
-    MONITORINFO monitor{sizeof(monitor), {}, {}, 0};
-    if (!GetMonitorInfoW(MonitorFromPoint(anchor, MONITOR_DEFAULTTONEAREST), &monitor)) return;
+    RECT work;
+    if (!workArea(MonitorFromPoint(anchor, MONITOR_DEFAULTTONEAREST), work)) return;
     if (!window) {
         window = createFramelessPopup(parent, L"QuotaGadget.PopupMenu", proc<PopupMenuWindow>, WS_EX_TOPMOST,
                                       {anchor.x, anchor.y, anchor.x + 1, anchor.y + 1}, this);
@@ -341,11 +349,10 @@ void PopupMenuWindow::show(HWND parent, POINT anchor, bool tray, bool light, con
     active = -1;
     mouseActive = false;
     layout = makePopupMenuLayout(surface, items, light, dpi);
-    const auto r = placePopupMenuRect(monitor.rcWork, anchor, {pixels(layout.width, dpi), pixels(layout.height, dpi)},
+    const auto r = placePopupMenuRect(work, anchor, {pixels(layout.width, dpi), pixels(layout.height, dpi)},
                                       pixels(6, dpi), tray, compactCard ? &*compactCard : nullptr);
     applyFramelessChrome(window, light);
-    SetWindowPos(window, HWND_TOPMOST, r.left, r.top, r.right - r.left, r.bottom - r.top,
-                 SWP_NOACTIVATE | SWP_NOREDRAW);
+    position(window, HWND_TOPMOST, r, SWP_NOREDRAW);
     if (!surface.paint(window, layout, dpi, true)) return;
     showing = true;
     ShowWindow(window, SW_SHOWNOACTIVATE);
@@ -361,8 +368,7 @@ void PopupMenuWindow::hide() {
     showing = false;
     pressed = -1;
     if (tracking) {
-        TRACKMOUSEEVENT leave{sizeof(leave), TME_CANCEL | TME_LEAVE, window, 0};
-        TrackMouseEvent(&leave);
+        trackMouse(window, TME_CANCEL | TME_LEAVE);
         tracking = false;
     }
     if (GetCapture() == window) ReleaseCapture();
@@ -374,25 +380,21 @@ void PopupMenuWindow::replace(const MenuItems& model) {
     items = model;
     active = pressed = -1;
     layout = makePopupMenuLayout(surface, items, layout.light, dpi);
-    RECT rect{};
-    MONITORINFO monitor{sizeof(monitor), {}, {}, 0};
-    if (!GetWindowRect(window, &rect) ||
-        !GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &monitor)) {
+    RECT rect, work;
+    if (!windowArea(window, rect, work)) {
         hide();
         return;
     }
     const SIZE size{pixels(layout.width, dpi), pixels(layout.height, dpi)};
     const POINT origin{rect.left, rect.top};
-    rect = compactCard ? placePopupMenuRect(monitor.rcWork, origin, size, pixels(6, dpi), false, &*compactCard)
-                       : clampMenuRect(monitor.rcWork, origin, size);
-    SetWindowPos(window, nullptr, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top,
-                 SWP_NOACTIVATE | SWP_NOZORDER);
+    rect = compactCard ? placePopupMenuRect(work, origin, size, pixels(6, dpi), false, &*compactCard)
+                       : clampMenuRect(work, origin, size);
+    position(window, nullptr, rect, SWP_NOZORDER);
     if (!surface.paint(window, layout, dpi, true)) hide();
 }
 
 int PopupMenuWindow::hit(LPARAM point) const {
-    const float scale = 96.0f / dpi;
-    return layout.hit(GET_X_LPARAM(point) * scale, GET_Y_LPARAM(point) * scale).index;
+    return pixelHit(layout, point, dpi).index;
 }
 
 void PopupMenuWindow::highlight(int index) {
@@ -425,10 +427,7 @@ LRESULT PopupMenuWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
         break;
     case WM_MOUSEMOVE:
         if (showing) {
-            if (!tracking) {
-                TRACKMOUSEEVENT leave{sizeof(leave), TME_LEAVE, window, 0};
-                tracking = TrackMouseEvent(&leave) != FALSE;
-            }
+            if (!tracking) tracking = trackMouse(window, TME_LEAVE);
             mouseActive = true;
             const auto index = hit(lp);
             // Windows suppresses WM_SETCURSOR while the popup holds capture.

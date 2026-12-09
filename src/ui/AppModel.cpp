@@ -186,13 +186,9 @@ const AccountRow* AppModel::confirmResetRow(bool fetching) {
 }
 
 std::optional<ConsumeResetTask> AppModel::prepareReset(bool fetching) {
-    if (!resetTarget) return {};
-    const auto* row = selectedResetRow();
+    const auto* row = confirmResetRow(fetching);
+    if (!row) return {};
     resetTarget.reset();
-    if (const auto reason = resetBlockedReason(row, fetching); !reason.empty()) {
-        view.status = reason;
-        return {};
-    }
     if (options.isolated) {
         view.status = L"Saved resets are unavailable in isolated mode.";
         return {};

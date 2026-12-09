@@ -1,5 +1,4 @@
 #include "Surface.h"
-#include "GraphicsContext.h"
 #include <dwmapi.h>
 
 namespace qg {
@@ -131,7 +130,7 @@ bool Surface::paint(HWND hwnd, const Layout& layout, UINT dpi, bool commit) {
     for (int attempt = 0; attempt < 2; ++attempt) {
         const auto w = static_cast<UINT>(rect.right), h = static_cast<UINT>(rect.bottom);
         const bool newBuffers = width != w || height != h;
-        if (!commit && !newBuffers && dpi == lastDpi && lastLayout && *lastLayout == layout) return true;
+        if (!commit && !newBuffers && dpi == lastDpi && retains(layout)) return true;
         HRESULT hr = buffers(hwnd, w, h, static_cast<float>(dpi));
         if (SUCCEEDED(hr)) {
             ID2D1RenderTarget* rt = layered ? static_cast<ID2D1RenderTarget*>(software.Get()) : screen.Get();

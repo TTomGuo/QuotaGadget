@@ -3,6 +3,10 @@
 #include <algorithm>
 #include <d2d1.h>
 #include <dwrite.h>
+#include <d3d11.h>
+#include <dcomp.h>
+#include <dxgi1_2.h>
+#include <wrl/client.h>
 #include <memory>
 
 namespace qg {
@@ -12,7 +16,25 @@ inline D2D1_COLOR_F d2dColor(Ink ink, bool light) {
     return {color.r, color.g, color.b, color.a};
 }
 
-struct GraphicsContext;
+using Microsoft::WRL::ComPtr;
+
+// All rendering runs on the UI apartment. The last client releases COM resources
+// before apartment teardown; constructing a Surface does not create a device.
+struct GraphicsContext {
+    static std::shared_ptr<GraphicsContext> acquire();
+    ~GraphicsContext();
+    HRESULT initFactory();
+    HRESULT initDevice();
+    void resetDevice();
+
+    ComPtr<ID2D1Factory> factory;
+    ComPtr<ID3D11Device> device;
+    ComPtr<IDXGIFactory2> dxFactory;
+    ComPtr<IDCompositionDevice> composition;
+    unsigned generation{};
+    struct Resources;
+    std::unique_ptr<Resources> resources;
+};
 
 class Renderer {
 public:

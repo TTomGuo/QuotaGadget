@@ -35,9 +35,8 @@ bool authenticateAntigravity(const std::wstring& cli, const std::wstring& home, 
 bool signInCodex(const std::wstring& cli, const std::wstring& profile, CancelToken);
 using Reply = HttpReply;
 using OAuthRequest = decltype(&httpsRequest);
-Reply codexUsageRequest(const Json&, CancelToken, OAuthRequest, bool details);
 std::optional<AccountQuota> fetchCodexCli(const AccountSpec&, const std::wstring& home, CancelToken);
-void loadCodexResetCredits(AccountQuota&, const Json&, CancelToken, OAuthRequest);
+std::string localCodexEmail(const AccountSpec&, const std::wstring& home);
 inline char lowerAscii(char c) noexcept {
     return c >= 'A' && c <= 'Z' ? static_cast<char>(c + ('a' - 'A')) : c;
 }

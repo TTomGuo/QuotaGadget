@@ -10,6 +10,12 @@ void hideChild(NSPanel* p) {
     [p.parentWindow removeChildWindow:p];
     [p orderOut:nil];
 }
+void showChild(NSPanel* panel, NSWindow* owner, NSRect frame) {
+    [panel setFrame:frame display:YES];
+    if (!panel.parentWindow) [owner addChildWindow:panel ordered:NSWindowAbove];
+    [panel orderFront:nil];
+    panel.contentView.needsDisplay = YES;
+}
 NSPoint menuOrigin(NSPoint anchor, NSRect work, const Layout& menu, NSWindow* compactCard) {
     CGFloat y = anchor.y - menu.height;
     if (compactCard) {
@@ -69,10 +75,7 @@ NSPoint menuOrigin(NSPoint anchor, NSRect work, const Layout& menu, NSWindow* co
         NSRect r = NSMakeRect(std::clamp(NSMaxX(owner) - toolbar.width, NSMinX(work), NSMaxX(work) - toolbar.width),
                               below ? std::max(NSMinY(work), NSMinY(owner) - toolbar.height) : NSMaxY(owner),
                               toolbar.width, toolbar.height);
-        [barPanel setFrame:r display:YES];
-        if (!barPanel.parentWindow) [card.window addChildWindow:barPanel ordered:NSWindowAbove];
-        [barPanel orderFront:nil];
-        bar.needsDisplay = YES;
+        showChild(barPanel, card.window, r);
     } else hideChild(barPanel);
     if (state.reorder.dragging()) [NSCursor.closedHandCursor set];
     else if (inside || inBar || bar->trackingPress) {
@@ -90,10 +93,7 @@ NSPoint menuOrigin(NSPoint anchor, NSRect work, const Layout& menu, NSWindow* co
             slotOwner.size.width = slot->w;
         }
         const auto origin = macTooltipOrigin(slotOwner, work, size, config.compact);
-        [tooltip setFrame:{origin, size} display:YES];
-        if (!tooltip.parentWindow) [card.window addChildWindow:tooltip ordered:NSWindowAbove];
-        [tooltip orderFront:nil];
-        tooltip.contentView.needsDisplay = YES;
+        showChild(tooltip, card.window, {origin, size});
     } else hideChild(tooltip);
 }
 - (BOOL)fetchingRow:(const AccountRow*)row {
@@ -107,10 +107,7 @@ NSPoint menuOrigin(NSPoint anchor, NSRect work, const Layout& menu, NSWindow* co
     detail = makeMacTooltipLayout(model->view.status, model->view.light, NSWidth(work), NSHeight(work));
     const auto size = CGSizeMake(detail.width, detail.height);
     const auto origin = macTooltipOrigin(cardPanel.frame, work, size, model->config.compact);
-    [tooltip setFrame:{origin, size} display:YES];
-    if (!tooltip.parentWindow) [cardPanel addChildWindow:tooltip ordered:NSWindowAbove];
-    [tooltip orderFront:nil];
-    tooltip.contentView.needsDisplay = YES;
+    showChild(tooltip, cardPanel, {origin, size});
 }
 - (void)showResetConfirmation {
     const auto* row = model->selectedResetRow();
@@ -149,10 +146,7 @@ NSPoint menuOrigin(NSPoint anchor, NSRect work, const Layout& menu, NSWindow* co
     auto view = [[QuickMenuView alloc] initWithFrame:NSMakeRect(0, 0, menuLayout.width, menuLayout.height)];
     view->app = self;
     view->drawing = &menuLayout;
-    auto effect = [[NSVisualEffectView alloc] initWithFrame:view.bounds];
-    effect.material = NSVisualEffectMaterialMenu;
-    effect.blendingMode = NSVisualEffectBlendingModeBehindWindow;
-    effect.state = NSVisualEffectStateActive;
+    auto effect = visualEffect(view.bounds, NSVisualEffectMaterialMenu);
     effect.wantsLayer = YES;
     effect.layer.cornerRadius = menuLayout.cornerRadius;
     effect.layer.masksToBounds = YES;

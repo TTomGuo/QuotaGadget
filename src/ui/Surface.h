@@ -1,14 +1,7 @@
 #pragma once
 #include "Renderer.h"
-#include <windows.h>
-#include <wrl/client.h>
-#include <dxgi1_2.h>
-#include <dcomp.h>
-#include <d2d1.h>
 
 namespace qg {
-
-using Microsoft::WRL::ComPtr;
 
 // Both presentation paths call the same renderer, in DIPs with premultiplied alpha.
 namespace test { void windowChrome(); }
@@ -37,6 +30,7 @@ class Surface {
 public:
     explicit Surface(bool forceLayered = false) : fixedLayered(forceLayered), layered(forceLayered) {}
     ~Surface();
+    bool retains(const Layout& frame) const { return lastLayout && *lastLayout == frame; }
     bool isLayered() const { return layered; }
     void detachWindow() {
         releaseDevice();

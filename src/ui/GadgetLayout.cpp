@@ -7,95 +7,6 @@
 
 namespace qg {
 
-std::wstring_view View::tooltip(Hit target) const {
-    if (target.action != Action::UpdateApp || !manualUpdateFeedback) return target.tip;
-    if (appUpdateStatus == L"Up to date") return {};
-    return appUpdateStatus;
-}
-
-bool View::setPointer(Hit target, Hit down) {
-    if (down.action != Action::SetOpacity && (target.action != down.action || target.index != down.index)) down = {};
-    const int row = face == Face::Gadget && target.action == Action::Detail ? target.index : -1;
-    if (hoveredAction == target.action && hoveredIndex == target.index && hoveredRow == row &&
-        pressedAction == down.action && pressedIndex == down.index) return false;
-    hoveredAction = target.action;
-    hoveredIndex = target.index;
-    hoveredRow = row;
-    pressedAction = down.action;
-    pressedIndex = down.index;
-    return true;
-}
-void View::setFace(Face next) {
-    if (face != next) manualUpdateFeedback = false;
-    face = next;
-    scroll = 0;
-    setPointer({});
-}
-
-Mark providerMark(ProviderKind p) {
-    if (p == ProviderKind::Codex) return Mark::Codex;
-    return p == ProviderKind::Claude ? Mark::Claude : Mark::Antigravity;
-}
-Builder::Builder(bool light) {
-    out.light = light;
-}
-Item& Builder::add(Mark mark, Rect r, Ink ink, float radius) {
-    auto& e = out.items.emplace_back();
-    e.mark = mark;
-    e.rect = r;
-    e.ink = ink;
-    e.radius = radius;
-    e.clipped = clipped;
-    return e;
-}
-void Builder::box(Rect r, Ink ink, float radius) {
-    add(Mark::Box, r, ink, radius);
-}
-Item& Builder::text(Rect r, std::wstring_view value, float size, Ink ink, bool bold, Align align) {
-    auto& e = add(Mark::Text, r, ink);
-    e.text = value;
-    e.size = size;
-    e.bold = bold;
-    e.align = align;
-    return e;
-}
-void Builder::region(Rect r, Action action, std::wstring_view tip, int i) {
-    out.regions.push_back({r, {action, i, tip}, clipped});
-}
-void Builder::control(Rect r, Mark m, Action a, const wchar_t* tip, float angle) {
-    add(m, r, Ink::Secondary).angle = angle;
-    region(r, a, tip);
-}
-void Builder::vertical(float clipTop, float contentHeight, const View& v) {
-    out.height = std::min(contentHeight, std::max(94.0f, v.maxHeight));
-    out.viewport = {0, clipTop, out.width, out.height - clipTop - 4};
-    out.maxScroll = contentHeight - out.height;
-    out.scroll = std::clamp(v.scroll, 0.0f, out.maxScroll);
-    for (auto& e : out.items)
-        if (e.clipped) e.rect.y -= out.scroll;
-    for (auto& r : out.regions)
-        if (r.clipped) r.rect.y -= out.scroll;
-    for (auto& c : out.cards) c.y -= out.scroll;
-}
-
-bool Rect::contains(float px, float py) const {
-    return px >= x && py >= y && px < x + w && py < y + h;
-}
-
-Hit Layout::hit(float x, float y) const {
-    for (auto it = regions.rbegin(); it != regions.rend(); ++it) {
-        if ((!it->clipped || viewport.contains(x, y)) && it->rect.contains(x, y))
-            return it->hit;
-    }
-    return {};
-}
-
-bool Layout::togglesOnDoubleClick(float x, float y, Face face) const {
-    if (face != Face::Gadget || !Rect{0, 0, width, height}.contains(x, y)) return false;
-    const auto action = hit(x, y).action;
-    return action == Action::Surface || action == Action::Detail;
-}
-
 namespace {
 std::tm localTime(int64_t epoch) {
     std::tm local{};
@@ -162,12 +73,11 @@ PoolWindows poolWindows(const AccountQuota& quota, std::string_view pool) {
     PoolWindows result;
     for (const auto& window : quota.windows) {
         if (!pool.empty() && quotaPool(window.name) != pool) continue;
-        if (quotaPeriod(window.name) == QuotaPeriod::FiveHour)
-            result.five = &window;
-        else if (quotaPeriod(window.name) == QuotaPeriod::Weekly)
-            result.week = &window;
-        else if (!result.other)
-            result.other = &window;
+        switch (quotaPeriod(window.name)) {
+        case QuotaPeriod::FiveHour: result.five = &window; break;
+        case QuotaPeriod::Weekly: result.week = &window; break;
+        case QuotaPeriod::Other: if (!result.other) result.other = &window; break;
+        }
     }
     return result;
 }
@@ -340,6 +250,8 @@ struct GadgetBuilder : Builder {
     void normal() {
         out.width = normalCardWidth;
         clipped = true;
+        out.items.reserve(12 * cfg.rows.size());
+        out.regions.reserve(cfg.rows.size());
         constexpr float firstRow = 12.0f;
         float y = firstRow;
         for (size_t i = 0; i < cfg.rows.size(); ++i) {
@@ -359,6 +271,18 @@ struct GadgetBuilder : Builder {
         }
         vertical(firstRow - 4, y + 12, v);
     }
+    void stripAccount(const AccountRow& row, Rect gauge, Rect value, bool menuBar) {
+        const bool ag = row.account.provider == ProviderKind::Antigravity;
+        const auto windows = poolWindows(row.quota, ag ? "Gemini" : "");
+        if (menuBar) {
+            gaugeArcs(windows, gauge, 2.2f);
+            add(providerMark(row.account.provider), gaugeCenter(gauge, 9));
+        } else gaugeIcon(row, windows, gauge, 2.8f, 13);
+        if (ag) claudeWarning(gauge, row.quota, menuBar);
+        const float size = menuBar ? 11.f : 12.f;
+        if (const auto* primary = windows.primary()) quotaPercent(value, *primary, Align::Left, size);
+        else text(value, L"—", size, Ink::SecondaryText);
+    }
     void menuBar() {
         out.height = 22;
         out.width = cfg.rows.empty() ? 0 : 10 + 56 * static_cast<float>(cfg.rows.size());
@@ -366,15 +290,7 @@ struct GadgetBuilder : Builder {
         out.cornerRadius = 0;
         float x = 6;
         for (const auto& row : cfg.rows) {
-            const bool ag = row.account.provider == ProviderKind::Antigravity;
-            const auto windows = poolWindows(row.quota, ag ? "Gemini" : "");
-            const Rect gauge{x, 2, 18, 18};
-            gaugeArcs(windows, gauge, 2.2f);
-            add(providerMark(row.account.provider), gaugeCenter(gauge, 9));
-            if (ag) claudeWarning(gauge, row.quota, true);
-            const Rect value{x + 21, 0, 35, 22};
-            if (const auto* primary = windows.primary()) quotaPercent(value, *primary, Align::Left, 11);
-            else text(value, L"—", 11, Ink::SecondaryText);
+            stripAccount(row, {x, 2, 18, 18}, {x + 21, 0, 35, 22}, true);
             x += 56;
         }
     }
@@ -399,21 +315,14 @@ struct GadgetBuilder : Builder {
         out.maxScroll = content - (controlsX - left);
         out.scroll = std::clamp(v.scroll, 0.0f, out.maxScroll);
         clipped = true;
+        const size_t visible = std::min(cfg.rows.size(), static_cast<size_t>(std::ceil(out.viewport.w / pitch)) + 1);
+        out.items.reserve(4 * visible + 4);
+        out.regions.reserve(visible + 2);
         float x = left - out.scroll;
         for (size_t i = 0; i < cfg.rows.size() && x < controlsX; ++i, x += pitch) {
             if (x + pitch <= out.viewport.x) continue;
-            const auto& row = cfg.rows[i];
-            const bool ag = row.account.provider == ProviderKind::Antigravity;
-            const auto windows = poolWindows(row.quota, ag ? "Gemini" : "");
             if (static_cast<int>(i) == v.hoveredRow) box({x - 3, 4, pitch - 2, 32}, Ink::Tonal, 14);
-            const Rect gauge{x, 7, 26, 26};
-            gaugeIcon(row, windows, gauge, 2.8f, 13);
-            if (ag) claudeWarning(gauge, row.quota);
-            const Rect value{x + 29, 5, 36, out.height - 10};
-            if (const auto* primary = windows.primary())
-                quotaPercent(value, *primary, Align::Left);
-            else
-                text(value, L"—", 12, Ink::SecondaryText);
+            stripAccount(cfg.rows[i], {x, 7, 26, 26}, {x + 29, 5, 36, out.height - 10}, false);
             region({x, 0, pitch, out.height}, Action::Detail, {}, static_cast<int>(i));
         }
         if (cfg.rows.empty()) text({x, 0, 80, out.height}, L"No accounts", 11, Ink::SecondaryText);
@@ -498,16 +407,9 @@ std::wstring formatTraySummary(const std::vector<AccountRow>& rows, size_t maxCh
 
 MenuItems buildTrayContextMenu(bool visible, bool compact, bool taskbar) {
     MenuItems items{{Action::Refresh, L"Refresh", Mark::Refresh}};
-    if (taskbar) {
-        items.push_back({Action::ModeNormal, L"Float", Mark::Expand});
-        items.push_back({Action::ModeCompact, L"Compact", Mark::Collapse});
-    } else if (compact) {
-        items.push_back({Action::ModeNormal, L"Expand", Mark::Expand});
-        items.push_back({Action::ModeTaskbar, systemBarLabel(), Mark::Taskbar});
-    } else {
-        items.push_back({Action::ModeCompact, L"Compact", Mark::Collapse});
-        items.push_back({Action::ModeTaskbar, systemBarLabel(), Mark::Taskbar});
-    }
+    if (compact || taskbar) items.push_back({Action::ModeNormal, taskbar ? L"Float" : L"Expand", Mark::Expand});
+    if (taskbar || !compact) items.push_back({Action::ModeCompact, L"Compact", Mark::Collapse});
+    if (!taskbar) items.push_back({Action::ModeTaskbar, systemBarLabel(), Mark::Taskbar});
     items.push_back({Action::Settings, L"Settings", Mark::Gear});
     items.push_back({Action::Surface, {}});
     items.push_back({visible ? Action::Hide : Action::Show, visible ? L"Hide" : L"Show",
@@ -553,6 +455,7 @@ MenuItems buildResetConfirmation(const AccountRow& row) {
 Layout makeAccountHoverLayout(const AccountRow& row, const View& view) {
     const AppConfig config;
     GadgetBuilder builder(config, view);
+    builder.out.items.reserve(16);
     builder.out.width = normalCardWidth;
     builder.out.glassOpacity = 1.f;
     builder.out.cornerRadius = 14;

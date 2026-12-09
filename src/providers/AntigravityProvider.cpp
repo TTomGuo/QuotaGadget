@@ -32,25 +32,25 @@ void groups(AccountQuota& q, const Json& data, bool desktop) {
         else if (desktop || !plainText(pool))
             pool = {};
         for (const auto& b : group["buckets"].items()) {
-            auto id = b["bucketId"].stringView();
-            auto period = b["window"].stringView();
-            std::string_view name;
-            if (desktop && id == "gemini-5h")
-                name = "Gemini 5h";
-            else if (desktop && id == "gemini-weekly")
-                name = "Gemini Week";
-            else if (desktop && id == "3p-5h")
-                name = "Claude 5h";
-            else if (desktop && id == "3p-weekly")
-                name = "Claude Week";
-            else if (!pool.empty() && (period == "5h" || period == "weekly" ||
+            struct Bucket { std::string_view id, name; };
+            static constexpr Bucket labels[]{
+                {"gemini-5h", "Gemini 5h"}, {"gemini-weekly", "Gemini Week"},
+                {"3p-5h", "Claude 5h"}, {"3p-weekly", "Claude Week"}};
+            if (desktop) {
+                const auto known = std::ranges::find(labels, b["bucketId"].stringView(), &Bucket::id);
+                if (known != std::end(labels)) {
+                    addFraction(q, known->name, b, true);
+                    continue;
+                }
+            }
+            const auto period = b["window"].stringView();
+            if (!pool.empty() && (period == "5h" || period == "weekly" ||
                                        (!desktop && !period.empty() && plainText(period)))) {
                 std::string qualified(pool);
                 qualified += ' ';
                 qualified += period == "weekly" ? "Week" : period;
                 addFraction(q, qualified, b, desktop);
             }
-            if (!name.empty()) addFraction(q, name, b, desktop);
         }
     }
 }
@@ -216,7 +216,7 @@ constexpr std::string_view acpHello =
 std::optional<std::string> sessionRequest(const Json&, const std::wstring& cwd) {
     Json request = Json::parse(R"({"jsonrpc":"2.0","id":2,"method":"session/new"})");
     Json params = Json::object();
-    params.set("cwd", Json::str(wideToUtf8(cwd)));
+    params.setString("cwd", wideToUtf8(cwd));
     params.set("mcpServers", Json::array());
     request.set("params", std::move(params));
     return request.dump();

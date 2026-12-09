@@ -165,11 +165,17 @@ struct SettingsBuilder : Builder {
             y += 22;
         } else y -= ReorderState::pitch - ReorderState::height;
         y += 6;
-        button({14, y, 82, 27}, L"+ Codex", Action::AddCodex, !v.signingIn);
-        const bool hasClaude = cfg.hasProvider(ProviderKind::Claude);
-        button({102, y, 82, 27}, hasClaude ? L"✓ Claude" : L"+ Claude", Action::AddClaude, !v.signingIn && !hasClaude);
-        const bool hasAg = cfg.hasProvider(ProviderKind::Antigravity);
-        button({190, y, 82, 27}, hasAg ? L"✓ Antigravity" : L"+ Antigravity", Action::AddAntigravity, !v.signingIn && !hasAg);
+        struct AddControl { Action action; ProviderKind provider; const wchar_t* add; const wchar_t* present; };
+        static constexpr AddControl controls[]{
+            {Action::AddCodex, ProviderKind::Codex, L"+ Codex", nullptr},
+            {Action::AddClaude, ProviderKind::Claude, L"+ Claude", L"✓ Claude"},
+            {Action::AddAntigravity, ProviderKind::Antigravity, L"+ Antigravity", L"✓ Antigravity"}};
+        float x = 14;
+        for (const auto& c : controls) {
+            const bool present = c.present && cfg.hasProvider(c.provider);
+            button({x, y, 82, 27}, present ? c.present : c.add, c.action, !v.signingIn && !present);
+            x += 88;
+        }
         y += 27;
         if (v.signingIn || v.canUndoRemove || !v.status.empty()) {
             statusRow(y + 6);

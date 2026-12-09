@@ -1,7 +1,139 @@
-#include "OverlayLayout.h"
+#include "Layout.h"
+#include <array>
 #include <cmath>
 
 namespace qg {
+
+uint32_t quotaGradient(bool light, float fraction, bool arcStroke) {
+    static constexpr std::array positions{0.0f, .20f, .42f, .68f, 1.0f};
+    static constexpr std::array<uint32_t, 5> dark{0xf38ba8, 0xfab387, 0xf9e2af, 0xaee4a2, 0x94e3ae};
+    static constexpr std::array<uint32_t, 5> lightText{0xc81e40, 0xbd3c18, 0xb45309, 0x27753b, 0x047857};
+    static constexpr std::array<uint32_t, 5> lightArc{0xdc264f, 0xee6034, 0xe7970a, 0x72ac41, 0x059669};
+    const auto& colors = light ? (arcStroke ? lightArc : lightText) : dark;
+    const float t = std::clamp(fraction, 0.0f, 1.0f);
+    size_t i = 1;
+    while (i + 1 < positions.size() && t > positions[i]) ++i;
+    const float blend = (t - positions[i - 1]) / (positions[i] - positions[i - 1]);
+    uint32_t rgb = 0;
+    for (auto shift : {16, 8, 0}) {
+        const float start = static_cast<float>((colors[i - 1] >> shift) & 255);
+        const float end = static_cast<float>((colors[i] >> shift) & 255);
+        rgb |= static_cast<uint32_t>(std::lround(std::lerp(start, end, blend))) << shift;
+    }
+    return rgb;
+}
+
+ColorF paletteColor(Ink ink, bool light) {
+    // Dark and light swatches in Ink order. Secondary text has more contrast on light glass.
+    static constexpr ColorF palette[][2] = {
+        {{0x16181e, .86f}, {0xfafbfe, .88f}},  // Glass
+        {{0x181a20, .96f}, {0xfbfcfe, .97f}},  // MenuGlass
+        {{0xf3f5f8},       {0x14171f}},        // Primary
+        {{0xffffff, .52f}, {0x0f172a, .54f}},  // Secondary
+        {{0xffffff, .52f}, {0x0f172a, .69f}},  // SecondaryText
+        {{0x03060b, .36f}, {0x0f172a, .10f}},  // Track
+        {{0xffffff, .07f}, {0x0f172a, .07f}},  // Divider
+        {{0xffffff, .15f}, {0xffffff, .92f}},  // Elevated
+        {{0x38bdf8},       {0x003cff}},        // Accent
+        {{0xffffff, .08f}, {0x0f172a, .06f}},  // Tonal
+        {{0xffffff},       {0xffffff}},        // White
+        {{0x1c1f27},       {0x1c1f27}},        // DarkTaskbar
+        {{0xeef2f8},       {0xeef2f8}},        // LightTaskbar
+        {{0x14171f},       {0x14171f}},        // DarkInk
+        {{0xf8fafc},       {0xf8fafc}},        // LightInk
+    };
+    const auto index = static_cast<size_t>(ink);
+    return index < std::size(palette) ? palette[index][light] : ColorF(0xffffff);
+}
+
+std::wstring_view View::tooltip(Hit target) const {
+    if (target.action != Action::UpdateApp || !manualUpdateFeedback) return target.tip;
+    if (appUpdateStatus == L"Up to date") return {};
+    return appUpdateStatus;
+}
+
+bool View::setPointer(Hit target, Hit down) {
+    if (down.action != Action::SetOpacity && (target.action != down.action || target.index != down.index)) down = {};
+    const int row = face == Face::Gadget && target.action == Action::Detail ? target.index : -1;
+    if (hoveredAction == target.action && hoveredIndex == target.index && hoveredRow == row &&
+        pressedAction == down.action && pressedIndex == down.index) return false;
+    hoveredAction = target.action;
+    hoveredIndex = target.index;
+    hoveredRow = row;
+    pressedAction = down.action;
+    pressedIndex = down.index;
+    return true;
+}
+void View::setFace(Face next) {
+    if (face != next) manualUpdateFeedback = false;
+    face = next;
+    scroll = 0;
+    setPointer({});
+}
+
+Mark providerMark(ProviderKind p) {
+    if (p == ProviderKind::Codex) return Mark::Codex;
+    return p == ProviderKind::Claude ? Mark::Claude : Mark::Antigravity;
+}
+Builder::Builder(bool light) {
+    out.light = light;
+}
+Item& Builder::add(Mark mark, Rect r, Ink ink, float radius) {
+    auto& e = out.items.emplace_back();
+    e.mark = mark;
+    e.rect = r;
+    e.ink = ink;
+    e.radius = radius;
+    e.clipped = clipped;
+    return e;
+}
+void Builder::box(Rect r, Ink ink, float radius) {
+    add(Mark::Box, r, ink, radius);
+}
+Item& Builder::text(Rect r, std::wstring_view value, float size, Ink ink, bool bold, Align align) {
+    auto& e = add(Mark::Text, r, ink);
+    e.text = value;
+    e.size = size;
+    e.bold = bold;
+    e.align = align;
+    return e;
+}
+void Builder::region(Rect r, Action action, std::wstring_view tip, int i) {
+    out.regions.push_back({r, {action, i, tip}, clipped});
+}
+void Builder::control(Rect r, Mark m, Action a, const wchar_t* tip, float angle) {
+    add(m, r, Ink::Secondary).angle = angle;
+    region(r, a, tip);
+}
+void Builder::vertical(float clipTop, float contentHeight, const View& v) {
+    out.height = std::min(contentHeight, std::max(94.0f, v.maxHeight));
+    out.viewport = {0, clipTop, out.width, out.height - clipTop - 4};
+    out.maxScroll = contentHeight - out.height;
+    out.scroll = std::clamp(v.scroll, 0.0f, out.maxScroll);
+    for (auto& e : out.items)
+        if (e.clipped) e.rect.y -= out.scroll;
+    for (auto& r : out.regions)
+        if (r.clipped) r.rect.y -= out.scroll;
+    for (auto& c : out.cards) c.y -= out.scroll;
+}
+
+bool Rect::contains(float px, float py) const {
+    return px >= x && py >= y && px < x + w && py < y + h;
+}
+
+Hit Layout::hit(float x, float y) const {
+    for (auto it = regions.rbegin(); it != regions.rend(); ++it) {
+        if ((!it->clipped || viewport.contains(x, y)) && it->rect.contains(x, y))
+            return it->hit;
+    }
+    return {};
+}
+
+bool Layout::togglesOnDoubleClick(float x, float y, Face face) const {
+    if (face != Face::Gadget || !Rect{0, 0, width, height}.contains(x, y)) return false;
+    const auto action = hit(x, y).action;
+    return action == Action::Surface || action == Action::Detail;
+}
 
 Layout buildPopupMenuLayout(std::span<const MenuItem> items, bool light, float scale, int active,
                             TextMeasureFn measure, void* context) {

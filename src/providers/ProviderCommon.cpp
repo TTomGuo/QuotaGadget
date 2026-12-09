@@ -141,59 +141,6 @@ AccountQuota provider::parseUsage(ProviderKind p, const Json& j) {
     if (q.windows.empty()) q.error = "Quota unavailable";
     return q;
 }
-namespace {
-std::wstring checkedCodexPath(const AccountSpec& a, bool owned) {
-    if (a.provider != ProviderKind::Codex || (!owned && !isDefaultProfile(a))) return {};
-    auto path = joinPath(a.profileDir, L"auth.json");
-    if (owned && !isSafeIsolatedPath(path)) return {};
-    return path;
-}
-
-bool exchange(Json& auth, CancelToken stop, provider::OAuthRequest send) {
-    Json tokens = auth["tokens"];
-    if (tokens["refresh_token"].stringView().empty()) return false;
-    Json form = Json::object();
-    form.setString("grant_type", "refresh_token");
-    form.setString("client_id", "app_EMoamEEZ73f0CkXaXp7hrann");
-    form.set("refresh_token", tokens["refresh_token"]);
-    const auto res = send(L"auth.openai.com", L"/oauth/token", L"Content-Type: application/json", form.dump(), stop);
-    const auto& result = res.data;
-    if (!provider::visibleAscii(result["access_token"].stringView())) return false;
-    tokens.set("access_token", result["access_token"]);
-    if (!result["refresh_token"].stringView().empty()) tokens.set("refresh_token", result["refresh_token"]);
-    if (result["id_token"].kind == Json::String) tokens.set("id_token", result["id_token"]);
-    auth.setString("last_refresh", formatIsoTimestamp(nowEpochSeconds()));
-    auth.set("tokens", std::move(tokens));
-    return true;
-}
-} // namespace
-AccountQuota provider::fetchOAuth(const AccountSpec& a, const std::wstring& home, CancelToken stop,
-                                  OAuthRequest send) {
-    const bool owned = ownedProfilePath(home, a.profileDir);
-    const auto path = checkedCodexPath(a, owned);
-    if (path.empty()) return failed("Invalid profile");
-    if (!fileExists(path)) return failed("Sign in to load quota");
-    const auto original = readFileBytes(path);
-    auto auth = Json::parseFileBytes(original);
-    auto response = codexUsageRequest(auth, stop, send, false);
-    if (response.status == 401 && owned && !stop.stop_requested()) {
-        if (!exchange(auth, stop, send)) return failed("Login expired — re-login");
-        if (!ownedProfilePath(home, a.profileDir) || !isSafeIsolatedPath(path)) return failed("Invalid profile");
-        const auto current = readFileBytes(path);
-        if (current == original)
-            writeFileAtomic(path, auth.dump());
-        else
-            auth = Json::parseFileBytes(current);
-        response = codexUsageRequest(auth, stop, send, false);
-    }
-    if (response.status == 401) return failed("Login expired — re-login");
-    if (response.status == 429) return failed("Rate limited — try again later");
-    if (response.data.kind != Json::Object) return failed("Check login or connection");
-    auto q = provider::parseUsage(a.provider, response.data);
-    loadCodexResetCredits(q, auth, stop, send);
-    readCodexIdentity(auth, q);
-    return q;
-}
 std::string localEmail(const AccountSpec& a, const std::wstring& home) {
     if (a.provider == ProviderKind::Antigravity) return {};
     try {
@@ -203,11 +150,7 @@ std::string localEmail(const AccountSpec& a, const std::wstring& home) {
             if (!isSafeIsolatedPath(path) || !fileExists(path)) return {};
             return provider::address(provider::readJsonFile(path)["oauthAccount"]["emailAddress"]);
         }
-        const auto path = checkedCodexPath(a, ownedProfilePath(home, a.profileDir));
-        if (path.empty() || !fileExists(path)) return {};
-        AccountQuota q;
-        provider::readCodexIdentity(provider::readJsonFile(path), q);
-        return q.email;
+        return provider::localCodexEmail(a, home);
     } catch (const std::exception&) {
         return {};
     }

@@ -63,8 +63,8 @@ flags=(-std=c++20 -mmacosx-version-min=13.0 -O2 -Wall -Wextra -Werror -fobjc-arc
 frameworks=(-framework AppKit -framework CoreGraphics -framework CoreText -framework Foundation
             -framework ImageIO -framework Security -framework ServiceManagement)
 shared=(src/core/*.cpp src/providers/*.cpp src/platform/FileSystem.cpp
-        src/ui/{Theme,GadgetLayout,SettingsLayout,AppModel,OverlayLayout,Workers}.cpp
-        src/mac/{PlatformMac,ProcessMac,HttpMac,AppInstallMac,RendererMac,ViewsMac,OverlaysMac,MainMac,TasksMac}.mm)
+        src/ui/{GadgetLayout,SettingsLayout,AppModel,Layout,Workers}.cpp
+        src/mac/{PlatformMac,ProcessMac,HttpMac,AppInstallMac,RendererMac,ViewsMac,OverlaysMac,MainMac}.mm)
 tests=(tests/{Tests,AppModelTests,ReorderTests,ProviderTests,LayoutTests,RadialLayoutTests,CoreTests,OverlayTests,AppUpdaterTests}.cpp
        tests/mac/*.mm)
 

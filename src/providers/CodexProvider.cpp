@@ -44,14 +44,32 @@ std::string windowName(int64_t seconds, bool primary) {
     result += 'h';
     return result;
 }
+void readWindows(AccountQuota& quota, const Json& limits, bool cli) {
+    for (bool primary : {true, false}) {
+        const auto& win = limits[cli ? (primary ? "primary" : "secondary") :
+                                      (primary ? "primary_window" : "secondary_window")];
+        const int unit = cli ? 60 : 1;
+        const auto seconds = unit * integer(win[cli ? "windowDurationMins" : "limit_window_seconds"], INT32_MAX / unit);
+        const auto reset = std::max(int64_t{0}, integer(win[cli ? "resetsAt" : "reset_at"], 253402300799LL));
+        addPercent(quota, windowName(seconds, primary), win[cli ? "usedPercent" : "used_percent"], reset);
+    }
+}
+void readCredits(AccountQuota& quota, const Json& data, bool cli) {
+    const auto count = integer(data[cli ? "availableCount" : "available_count"], INT32_MAX);
+    if (count < 0) return;
+    quota.savedResets = count ? static_cast<int>(count) : -1;
+    if (!count) return;
+    for (const auto& credit : data["credits"].items()) {
+        const auto expiry = cli ? integer(credit["expiresAt"], 253402300799LL) :
+                                  parseIsoTimestamp(credit["expires_at"].stringView());
+        if ((cli ? expiry > 0 : expiry != 0) && credit["status"].stringView() == "available")
+            quota.resetExpiries.push_back(expiry);
+    }
+    std::ranges::sort(quota.resetExpiries);
+}
 } // namespace
 void provider::parseCodexUsage(AccountQuota& q, const Json& j) {
-    for (auto key : {"primary_window", "secondary_window"}) {
-        const auto& w = j["rate_limit"][key];
-        const auto seconds = integer(w["limit_window_seconds"], INT32_MAX);
-        const auto name = windowName(seconds, std::string_view(key) == "primary_window");
-        addPercent(q, name, w["used_percent"], (std::max)(int64_t{0}, integer(w["reset_at"], 253402300799LL)));
-    }
+    readWindows(q, j["rate_limit"], false);
     auto count = integer(j["rate_limit_reset_credits"]["available_count"], INT32_MAX);
     if (count > 0) q.savedResets = static_cast<int>(count);
 }
@@ -75,21 +93,75 @@ std::optional<std::string> codexRpc(const std::wstring& cli, const std::wstring&
                             arguments, stop, steadyMillis() + 20000, &handshake);
 }
 
-std::wstring codexHeaders(const Json& auth) {
-    const auto token = auth["tokens"]["access_token"].stringView(),
-               account = auth["tokens"]["account_id"].stringView();
+HttpReply codexUsageRequest(const Json& auth, CancelToken stop, OAuthRequest send, bool details) {
+    const auto& tokens = auth["tokens"];
+    const auto token = tokens["access_token"].stringView(), account = tokens["account_id"].stringView();
     if (!visibleAscii(token) || !visibleAscii(account)) return {};
-    return joinText(
-        {L"Authorization: Bearer ", utf8ToWide(token), L"\r\nChatGPT-Account-Id: ", utf8ToWide(account)});
-}
-} // namespace
-
-provider::Reply provider::codexUsageRequest(const Json& auth, CancelToken stop, OAuthRequest send, bool details) {
-    const auto headers = codexHeaders(auth);
-    if (headers.empty()) return {};
+    const auto headers = joinText({L"Authorization: Bearer ", utf8ToWide(token), L"\r\nChatGPT-Account-Id: ", utf8ToWide(account)});
     return send(L"chatgpt.com",
                 details ? L"/backend-api/wham/rate-limit-reset-credits" : L"/backend-api/wham/usage", headers, "",
                 stop);
+}
+
+std::wstring checkedCodexPath(const AccountSpec& a, bool owned) {
+    if (a.provider != ProviderKind::Codex || (!owned && !isDefaultProfile(a))) return {};
+    auto path = joinPath(a.profileDir, L"auth.json");
+    if (owned && !isSafeIsolatedPath(path)) return {};
+    return path;
+}
+
+bool exchange(Json& auth, CancelToken stop, provider::OAuthRequest send) {
+    Json tokens = auth["tokens"];
+    if (tokens["refresh_token"].stringView().empty()) return false;
+    Json form = Json::object();
+    form.setString("grant_type", "refresh_token");
+    form.setString("client_id", "app_EMoamEEZ73f0CkXaXp7hrann");
+    form.set("refresh_token", tokens["refresh_token"]);
+    const auto res = send(L"auth.openai.com", L"/oauth/token", L"Content-Type: application/json", form.dump(), stop);
+    const auto& result = res.data;
+    if (!provider::visibleAscii(result["access_token"].stringView())) return false;
+    tokens.set("access_token", result["access_token"]);
+    if (!result["refresh_token"].stringView().empty()) tokens.set("refresh_token", result["refresh_token"]);
+    if (result["id_token"].kind == Json::String) tokens.set("id_token", result["id_token"]);
+    auth.setString("last_refresh", formatIsoTimestamp(nowEpochSeconds()));
+    auth.set("tokens", std::move(tokens));
+    return true;
+}
+} // namespace
+AccountQuota provider::fetchOAuth(const AccountSpec& a, const std::wstring& home, CancelToken stop,
+                                  OAuthRequest send) {
+    const bool owned = ownedProfilePath(home, a.profileDir);
+    const auto path = checkedCodexPath(a, owned);
+    if (path.empty()) return failed("Invalid profile");
+    if (!fileExists(path)) return failed("Sign in to load quota");
+    const auto original = readFileBytes(path);
+    auto auth = Json::parseFileBytes(original);
+    auto response = codexUsageRequest(auth, stop, send, false);
+    if (response.status == 401 && owned && !stop.stop_requested()) {
+        if (!exchange(auth, stop, send)) return failed("Login expired — re-login");
+        if (!ownedProfilePath(home, a.profileDir) || !isSafeIsolatedPath(path)) return failed("Invalid profile");
+        const auto current = readFileBytes(path);
+        if (current == original)
+            writeFileAtomic(path, auth.dump());
+        else
+            auth = Json::parseFileBytes(current);
+        response = codexUsageRequest(auth, stop, send, false);
+    }
+    if (response.status == 401) return failed("Login expired — re-login");
+    if (response.status == 429) return failed("Rate limited — try again later");
+    if (response.data.kind != Json::Object) return failed("Check login or connection");
+    auto q = provider::parseUsage(a.provider, response.data);
+    if (q.savedResets > 0 && !stop.stop_requested())
+        readCredits(q, codexUsageRequest(auth, stop, send, true).data, false);
+    readCodexIdentity(auth, q);
+    return q;
+}
+std::string provider::localCodexEmail(const AccountSpec& a, const std::wstring& home) {
+    const auto path = checkedCodexPath(a, ownedProfilePath(home, a.profileDir));
+    if (path.empty() || !fileExists(path)) return {};
+    AccountQuota q;
+    readCodexIdentity(readJsonFile(path), q);
+    return q.email;
 }
 
 std::optional<AccountQuota> provider::fetchCodexCli(const AccountSpec& account, const std::wstring& home,
@@ -113,26 +185,12 @@ std::optional<AccountQuota> provider::fetchCodexCli(const AccountSpec& account, 
     const auto& metered = json["rateLimitsByLimitId"]["codex"];
     const auto& limits = metered.kind == Json::Object ? metered : json["rateLimits"];
     AccountQuota quota;
-    for (auto key : {"primary", "secondary"}) {
-        const auto& window = limits[key];
-        const auto minutes = integer(window["windowDurationMins"], INT32_MAX / 60);
-        const auto reset = std::max(int64_t{0}, integer(window["resetsAt"], 253402300799LL));
-        addPercent(quota, windowName(minutes * 60, std::string_view(key) == "primary"), window["usedPercent"],
-                   reset);
-    }
+    readWindows(quota, limits, true);
     if (quota.windows.empty()) return {};
     orderQuotaWindows(quota);
     readCodexIdentity(auth, quota);
     if (quota.tier.empty()) quota.tier = normalizePlan(limits["planType"].stringView());
-    const auto& credits = json["rateLimitResetCredits"];
-    if (const auto count = integer(credits["availableCount"], INT32_MAX); count > 0) {
-        quota.savedResets = static_cast<int>(count);
-        for (const auto& credit : credits["credits"].items()) {
-            const auto expiry = integer(credit["expiresAt"], 253402300799LL);
-            if (expiry > 0 && credit["status"].stringView() == "available") quota.resetExpiries.push_back(expiry);
-        }
-        std::ranges::sort(quota.resetExpiries);
-    }
+    readCredits(quota, json["rateLimitResetCredits"], true);
     return quota;
 }
 
@@ -179,22 +237,6 @@ std::string consumeCodexReset(const AccountSpec& account, const std::wstring& ho
         // A lost response may follow a successful redemption. Never repeat the request.
     }
     return unconfirmed;
-}
-
-void provider::loadCodexResetCredits(AccountQuota& q, const Json& auth, CancelToken stop, OAuthRequest send) {
-    if (q.savedResets > 0 && !stop.stop_requested()) {
-        const auto detail = codexUsageRequest(auth, stop, send, true).data;
-        auto count = integer(detail["available_count"], INT32_MAX);
-        if (count >= 0) {
-            q.savedResets = count == 0 ? -1 : static_cast<int>(count);
-            for (const auto& credit : detail["credits"].items()) {
-                auto expiry = parseIsoTimestamp(credit["expires_at"].stringView());
-                if (count && expiry && credit["status"].stringView() == "available")
-                    q.resetExpiries.push_back(expiry);
-            }
-            std::ranges::sort(q.resetExpiries);
-        }
-    }
 }
 
 bool provider::signInCodex(const std::wstring& cli, const std::wstring& profile, CancelToken stop) {

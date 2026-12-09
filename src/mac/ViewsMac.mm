@@ -16,6 +16,13 @@ NSString* stringValue(std::wstring_view s) {
     const auto bytes = wideToUtf8(s);
     return [[NSString alloc] initWithBytes:bytes.data() length:bytes.size() encoding:NSUTF8StringEncoding];
 }
+NSVisualEffectView* visualEffect(NSRect frame, NSVisualEffectMaterial material) {
+    auto effect = [[NSVisualEffectView alloc] initWithFrame:frame];
+    effect.material = material;
+    effect.blendingMode = NSVisualEffectBlendingModeBehindWindow;
+    effect.state = NSVisualEffectStateActive;
+    return effect;
+}
 NSPanel* panel(NSView* content, BOOL interactive) {
     Class panelClass = interactive ? [InteractivePanel class] : [NSPanel class];
     NSPanel* p = [[panelClass alloc] initWithContentRect:content.bounds
@@ -141,11 +148,10 @@ Layout cardLayout(const AppConfig& config, const View& state) {
 - (void)mouseDragged:(NSEvent*)event {
     if (!trackingPress) return;
     auto owner = app;
+    const NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
     if (pressed.action == Action::SetOpacity) {
-        NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
         if (owner->model->dragOpacity(p.x)) [owner arrange];
     } else if (owner->model->view.reorder.dragging() && !drawing->cards.empty()) {
-        NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
         owner->model->view.reorder.move(p.y - drawing->cards.front().y, grab, steadyMillis());
         [owner arrange];
     } else if (!isBar && (owner->model->view.face == Face::Gadget || pressed.action == Action::Surface)) {

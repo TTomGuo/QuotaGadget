@@ -164,7 +164,7 @@ bool validList(std::string_view ids, bool prerelease) {
                 return digit(c) || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '-';
             }))
             return false;
-        if (prerelease && numeric(id) && !validNumber(id)) return false;
+        if (prerelease && id.size() > 1 && id.front() == '0' && numeric(id)) return false;
     }
     return true;
 }

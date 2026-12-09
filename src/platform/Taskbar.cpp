@@ -79,22 +79,15 @@ bool isWindowCloaked(HWND hwnd) {
 }
 
 bool isIgnoredShellClass(std::wstring_view cls) {
-    return cls == L"Progman" ||
-           cls == L"WorkerW" ||
-           cls == L"Shell_TrayWnd" ||
-           cls == L"Shell_SecondaryTrayWnd" ||
-           cls == L"Windows.UI.Core.CoreWindow" ||
-           cls == L"XamlExplorerHostIslandWindow" ||
-           cls == L"TopLevelWindowForOverflowXamlIsland" ||
-           cls == L"NotifyIconOverflowWindow" ||
-           cls == L"#32768";
+    constexpr std::wstring_view shell[]{L"Progman", L"WorkerW", L"Shell_TrayWnd", L"Shell_SecondaryTrayWnd",
+        L"Windows.UI.Core.CoreWindow", L"XamlExplorerHostIslandWindow", L"TopLevelWindowForOverflowXamlIsland",
+        L"NotifyIconOverflowWindow", L"#32768"};
+    return std::ranges::find(shell, cls) != std::end(shell);
 }
 
 bool rectCoversMonitor(RECT window, RECT monitor) {
-    return window.left <= monitor.left &&
-           window.top <= monitor.top &&
-           window.right >= monitor.right &&
-           window.bottom >= monitor.bottom;
+    return window.left <= monitor.left && window.top <= monitor.top &&
+           window.right >= monitor.right && window.bottom >= monitor.bottom;
 }
 
 bool isFullscreenCoveringMonitor(RECT monitor, HWND ownHwnd, HWND trayHwnd) {

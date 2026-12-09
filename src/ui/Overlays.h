@@ -1,8 +1,9 @@
 #pragma once
-#include "OverlayLayout.h"
 #include "Surface.h"
 
 namespace qg {
+
+bool trackMouse(HWND window, DWORD flags);
 
 // Native lifetime and paint dispatch shared by the three frameless surfaces.
 class PopupHost {
@@ -35,7 +36,6 @@ private:
     friend class PopupHost;
     LRESULT message(UINT, WPARAM, LPARAM);
     std::wstring shownText;
-    std::optional<Layout> shownLayout;
     bool lightTheme = false;
     UINT shownDpi = 0;
     TooltipPlacement shownPlacement = TooltipPlacement::Pointer;
@@ -55,7 +55,6 @@ public:
     explicit HoverBarWindow(TooltipWindow& tooltips) : tooltip(tooltips) {}
     void show(HWND owner, UINT dpi, bool light, float spin, bool topmost, bool flyout = false);
     void hide();
-
 
 private:
     friend class PopupHost;
