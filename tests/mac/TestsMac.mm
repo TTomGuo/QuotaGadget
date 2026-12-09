@@ -409,10 +409,25 @@ void checkMenuBarFlyout(bool alwaysOnTop) {
         [app activate:{Action::ModeTaskbar, -1, {}}];
         require(loadConfigFile(fixture.path).taskbar && !panel.visible && !button.image.isTemplate &&
                     NSEqualSizes(button.image.size, NSMakeSize(66, 22)), "docking replaces the status symbol with quota");
-        NSDate* deadline = [NSDate dateWithTimeIntervalSinceNow:1];
-        while (NSWidth(button.bounds) < 66 && deadline.timeIntervalSinceNow > 0)
+        const auto buttonRect = [&] {
+            NSWindow* window = button.window;
+            return window ? [window convertRectToScreen:[button convertRect:button.bounds toView:nil]] : NSZeroRect;
+        };
+        const auto settled = [&] {
+            NSScreen* screen = button.window.screen;
+            if (NSWidth(button.bounds) < 66 || !screen) return false;
+            const NSRect rect = buttonRect(), screenFrame = screen.frame;
+            return NSIntersectsRect(rect, screenFrame) && NSMinY(rect) >= NSMinY(screenFrame);
+        };
+        NSDate* deadline = [NSDate dateWithTimeIntervalSinceNow:5];
+        while (!settled() && deadline.timeIntervalSinceNow > 0)
             [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
-        require(NSWidth(button.bounds) >= 66, "status button did not resize to fit the quota image");
+        if (!settled()) {
+            NSScreen* screen = button.window.screen;
+            NSString* reason = [NSString stringWithFormat:@"status button did not settle (width %g): button %@, screen %@",
+                NSWidth(button.bounds), NSStringFromRect(buttonRect()), screen ? NSStringFromRect(screen.frame) : @"<none>"];
+            throw std::runtime_error(reason.UTF8String);
+        }
     };
     dock();
     clickStatus(button, NSEventTypeLeftMouseUp);

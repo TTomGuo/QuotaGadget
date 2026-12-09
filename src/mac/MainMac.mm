@@ -164,9 +164,15 @@ using namespace qg;
         topLeft = NSMakePoint(NSMaxX(work) - layout.width - 20, NSMaxY(work) - 20);
     if (anchored && !card->moved) {
         NSView* button = statusItem.button;
-        [button.window layoutIfNeeded];
-        const NSRect rect = [button.window convertRectToScreen:[button convertRect:button.bounds toView:nil]];
-        topLeft = NSMakePoint(NSMidX(rect) - layout.width / 2, std::min(NSMaxY(work), NSMinY(rect)) - 6);
+        NSWindow* window = button.window;
+        [window layoutIfNeeded];
+        const NSRect rect = window.screen ? [window convertRectToScreen:[button convertRect:button.bounds toView:nil]] : NSZeroRect;
+        const NSRect screenFrame = screen.frame;
+        // A parked status item can still overlap the bottom of the screen.
+        if (NSIntersectsRect(rect, screenFrame) && NSMinY(rect) >= NSMinY(screenFrame))
+            topLeft = NSMakePoint(NSMidX(rect) - layout.width / 2, std::min(NSMaxY(work), NSMinY(rect)) - 6);
+        else
+            topLeft = NSMakePoint(NSMaxX(work) - layout.width - 12, NSMaxY(work) - 6);
     }
     NSRect frame = NSMakeRect(topLeft.x, topLeft.y - layout.height, layout.width, layout.height);
     if (!card->moved) {
