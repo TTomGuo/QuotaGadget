@@ -737,9 +737,10 @@ void macPresentationTests() {
             std::ranges::any_of(popup.items, [](const Item& i) { return i.text == L"✓"; }))
             throw std::runtime_error("quick menu hover or trailing checkmark");
         const auto tip = makeMacTooltipLayout(L"Codex · Pro\nfixture@example.test\n5h · 90%", false, 800, 600);
-        const CGRect owner = CGRectMake(-180, 540, 156, 40), screen = CGRectMake(-800, 0, 800, 600);
+        const CGRect owner = CGRectMake(compact ? -380.5 : -180, 540, 156, 40), screen = CGRectMake(-800, 0, 800, 600);
         const CGRect placed{macTooltipOrigin(owner, screen, {tip.width, tip.height}, compact), {tip.width, tip.height}};
-        if (!CGRectContainsRect(screen, placed) || CGRectIntersectsRect(placed, owner))
+        if (!CGRectContainsRect(screen, placed) || CGRectIntersectsRect(placed, owner) ||
+            (compact && std::abs(CGRectGetMidX(placed) - CGRectGetMidX(owner)) > 0.001))
             throw std::runtime_error("tooltip screen placement");
     }
     constexpr int64_t now = 1796167260;

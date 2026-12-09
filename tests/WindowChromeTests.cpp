@@ -110,6 +110,40 @@ void windowChrome() {
     card.model.config.compact = true;
     hoverAction(Action::Detail);
     checkRichHover(card.dpi);
+    {
+        card.model.config.rows.push_back({{ProviderKind::Claude, {}}, {}});
+        card.model.config.rows.push_back({{ProviderKind::Antigravity, {}}, {}});
+        card.layout = makeLayout(card.model.config, card.model.view);
+        RECT original{};
+        require(GetWindowRect(popup.hwnd, &original) != FALSE, "read original account-strip fixture frame");
+        MONITORINFO display{sizeof(display), {}, {}, 0};
+        require(GetMonitorInfoW(MonitorFromWindow(popup.hwnd, MONITOR_DEFAULTTONEAREST), &display) != FALSE,
+                "read account-strip fixture work area");
+        const auto& work = display.rcWork;
+        const LONG width = card.pixels(card.layout.width), height = card.pixels(card.layout.height);
+        const LONG y = work.top + (work.bottom - work.top - height) / 2;
+        for (const LONG x : {work.left, (work.left + work.right - width) / 2, work.right - width}) {
+            require(SetWindowPos(popup.hwnd, nullptr, x, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE) != FALSE,
+                    "position Compact fixture at the edge or center of its monitor");
+            for (const auto& region : card.layout.regions) {
+                if (region.hit.action != Action::Detail) continue;
+                const auto& r = region.rect;
+                const auto slot = MAKELPARAM(card.pixels(r.x + r.w / 2), card.pixels(r.y + r.h / 2));
+                require(card.hit(slot) == region.hit, "native hover point hits the selected account slot");
+                card.message(WM_MOUSEHOVER, 0, slot);
+                RECT placed{};
+                require(card.tooltip.visible() && GetWindowRect(popupFor(card.tooltip), &placed), "read the native account tooltip frame");
+                const LONG tipWidth = placed.right - placed.left;
+                const LONG slotLeft = x + card.pixels(r.x), slotRight = x + card.pixels(r.x + r.w);
+                const LONG expectedX = std::clamp((slotLeft + slotRight - tipWidth) / 2,
+                                                  work.left, std::max(work.left, work.right - tipWidth));
+                require(placed.left == expectedX, "native Compact tooltip centers on each account slot and clamps at the edges");
+            }
+        }
+        SetWindowPos(popup.hwnd, nullptr, original.left, original.top, original.right - original.left,
+                     original.bottom - original.top, SWP_NOZORDER | SWP_NOACTIVATE);
+        card.model.config.rows.resize(1);
+    }
     card.model.config.compact = false;
     card.model.view.setFace(Face::Settings);
     hoverAction(Action::ReorderAccount);

@@ -421,8 +421,18 @@ void GadgetWindow::hover(HWND ownerTarget, LPARAM point, const Hit& target) {
         const auto& row = model.config.rows.at(static_cast<size_t>(target.index));
         View hoverView = strip ? stripView : model.view;
         hoverView.now = model.view.now;
+        std::optional<RECT> anchorRect;
+        if (const auto slot = detailRegionRect(strip ? taskbarLayout : layout, target.index)) {
+            RECT bounds;
+            if (GetWindowRect(ownerTarget, &bounds)) {
+                const LONG left = bounds.left;
+                bounds.left = left + pixels(slot->x, ownerTarget);
+                bounds.right = left + pixels(slot->x + slot->w, ownerTarget);
+                anchorRect = bounds;
+            }
+        }
         tooltip.showLayout(hwnd, anchor, strip ? taskbarDpi : dpi, hoverView.light, makeAccountHoverLayout(row, hoverView),
-                           formatAccountTooltip(row, hoverView.now), TooltipPlacement::HorizontalBar, ownerTarget);
+                           formatAccountTooltip(row, hoverView.now), TooltipPlacement::HorizontalBar, ownerTarget, anchorRect);
     } else {
         tooltip.show(hwnd, anchor, strip ? taskbarDpi : dpi, strip ? stripView.light : model.view.light, model.view.tooltip(target),
                      TooltipPlacement::Pointer, ownerTarget);

@@ -141,7 +141,9 @@ int renderMacPreviews(const char* directory) {
                     const auto hovered = makeLayout(config, view);
                     const auto tip = makeAccountHoverLayout(config.rows[1], view);
                     const auto owner = CGRectMake(100, 500, hovered.width, hovered.height);
-                    const auto anchor = macTooltipOrigin(owner, CGRectMake(0, 0, 1000, 800), CGSizeMake(tip.width, tip.height), compact);
+                    const auto slot = detailRegionRect(hovered, 1).value();
+                    const auto slotOwner = CGRectMake(CGRectGetMinX(owner) + slot.x, CGRectGetMinY(owner), slot.w, CGRectGetHeight(owner));
+                    const auto anchor = macTooltipOrigin(slotOwner, CGRectMake(0, 0, 1000, 800), CGSizeMake(tip.width, tip.height), compact);
                     const CGPoint offset{anchor.x - CGRectGetMinX(owner), CGRectGetMaxY(owner) - anchor.y - tip.height};
                     save(dir / (prefix + "tooltip-compact.png"), hovered, &tip, offset);
                 }

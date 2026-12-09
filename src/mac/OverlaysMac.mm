@@ -84,7 +84,12 @@ NSPoint menuOrigin(NSPoint anchor, NSRect work, const Layout& menu, NSWindow* co
     if (config.compact && hovered >= 0 && static_cast<size_t>(hovered) < config.rows.size()) {
         detail = makeAccountHoverLayout(config.rows[hovered], state);
         const auto size = CGSizeMake(detail.width, detail.height);
-        const auto origin = macTooltipOrigin(owner, work, size, config.compact);
+        CGRect slotOwner = owner;
+        if (const auto slot = detailRegionRect(layout, hovered); slot && slot->w > 0) {
+            slotOwner.origin.x = NSMinX(owner) + slot->x;
+            slotOwner.size.width = slot->w;
+        }
+        const auto origin = macTooltipOrigin(slotOwner, work, size, config.compact);
         [tooltip setFrame:{origin, size} display:YES];
         if (!tooltip.parentWindow) [card.window addChildWindow:tooltip ordered:NSWindowAbove];
         [tooltip orderFront:nil];

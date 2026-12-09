@@ -69,12 +69,14 @@ void TooltipWindow::show(HWND owner, POINT anchor, UINT dpi, bool light, std::ws
 }
 
 void TooltipWindow::showLayout(HWND owner, POINT anchor, UINT dpi, bool light, const Layout& layout,
-                               std::wstring_view cacheKey, TooltipPlacement placement, HWND anchorWindow) {
-    showImpl(owner, anchor, dpi, light, &layout, cacheKey, placement, anchorWindow);
+                               std::wstring_view cacheKey, TooltipPlacement placement, HWND anchorWindow,
+                               std::optional<RECT> anchorRect) {
+    showImpl(owner, anchor, dpi, light, &layout, cacheKey, placement, anchorWindow, anchorRect);
 }
 
 void TooltipWindow::showImpl(HWND owner, POINT anchor, UINT dpi, bool light, const Layout* content,
-                             std::wstring_view key, TooltipPlacement placement, HWND anchorWindow) {
+                             std::wstring_view key, TooltipPlacement placement, HWND anchorWindow,
+                             std::optional<RECT> anchorRect) {
     if (key.empty()) {
         hide();
         return;
@@ -90,9 +92,12 @@ void TooltipWindow::showImpl(HWND owner, POINT anchor, UINT dpi, bool light, con
     const HWND targetWindow = anchorWindow ? anchorWindow : owner;
     const bool pointer = placement == TooltipPlacement::Pointer;
     const auto display = pointer ? MonitorFromPoint(anchor, MONITOR_DEFAULTTONEAREST)
-                                 : MonitorFromWindow(targetWindow, MONITOR_DEFAULTTONEAREST);
+                       : anchorRect ? MonitorFromRect(&*anchorRect, MONITOR_DEFAULTTONEAREST)
+                                    : MonitorFromWindow(targetWindow, MONITOR_DEFAULTTONEAREST);
     RECT bounds;
-    if (!GetWindowRect(targetWindow, &bounds) || !GetMonitorInfoW(display, &monitor)) return;
+    if (anchorRect) bounds = *anchorRect;
+    else if (!GetWindowRect(targetWindow, &bounds)) return;
+    if (!GetMonitorInfoW(display, &monitor)) return;
     const auto& work = monitor.rcWork;
     if (showing && light == lightTheme && dpi == shownDpi && key == shownText && placement == shownPlacement &&
         EqualRect(&bounds, &shownOwner) && EqualRect(&work, &shownWork))

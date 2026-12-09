@@ -31,14 +31,54 @@ void tooltipPlacement() {
     check({-760, 690, -230, 730}, side, {-998, 670}, 230);
     check({-900, 90, -110, 280}, side, {-900, 288});
     check({-890, 660, -90, 730}, side, {-310, 572});
-    check({-900, 90, -720, 130}, bar, {-900, 138});
-    check({-238, 90, -58, 130}, bar, {-278, 138});
-    check({-238, 700, -58, 740}, bar, {-278, 612});
+    check({-900, 90, -720, 130}, bar, {-920, 138});
+    check({-238, 90, -58, 130}, bar, {-258, 138});
+    check({-238, 700, -58, 740}, bar, {-258, 612});
     check({-1040, -55, -860, -15}, bar, {-1000, -7});
-    check({-238, 0, 12, 740}, bar, {-220, -50});
+    check({-218, 0, 32, 740}, bar, {-220, -50});
+    for (int x = work.left; x < work.right; ++x) {
+        const auto pos = placeTooltipOrigin({x - 20, 90, x + 20, 130}, work, {}, 220, 80, 8, bar);
+        require(pos.x == std::clamp(x - 110, -1000, -220), "bar stays centered as its slot crosses the screen");
+    }
+    const auto tooWide = placeTooltipOrigin({-800, 90, -760, 130}, work, {}, 1200, 80, 8, bar);
+    require(tooWide.x == work.left, "bar wider than work area pins to the left edge");
     const auto origin = placeTooltipOrigin({860.5, 90.0, 1000.0, 180.0}, {0, 0, 1000, 800}, {980, 115.5},
                                            220.0, 80.0, 6.0, TooltipPlacement::Pointer);
     require(origin.x == 634.5 && origin.y == 115.5, "pointer tooltip fits left of its owner at fractional coordinates");
+}
+
+void detailSlots() {
+    AppConfig config;
+    config.taskbar = true;
+    config.rows.resize(3);
+    for (const bool narrow : {false, true}) {
+        View view;
+        view.maxWidth = narrow ? 210.f : 400.f;
+        view.scroll = narrow ? 25.f : 0.f;
+        const auto idle = makeTaskbarLayout(config, view);
+        require(!detailRegionRect(idle, -1) && !detailRegionRect(idle, 3), "missing account slots have no anchor");
+        const Rect full[]{{9, 0, 71, 40}, {80, 0, 71, 40}, {151, 0, 71, 40}};
+        const Rect clipped[]{{6, 0, 49, 40}, {55, 0, 71, 40}, {126, 0, 37, 40}};
+        view.hovered = true;
+        for (int row = 0; row < 3; ++row) {
+            const auto slot = detailRegionRect(idle, row);
+            require(slot == (narrow ? clipped[row] : full[row]), "slot anchor uses visible horizontal bounds");
+            view.setPointer({Action::Detail, row, {}});
+            const auto hovered = makeTaskbarLayout(config, view);
+            require(hovered.width - idle.width == compactControlsWidth - taskbarRestPadding &&
+                        detailRegionRect(hovered, row) == slot,
+                    "showing Taskbar controls widens the strip without moving any hover anchor");
+        }
+    }
+    Layout layout;
+    layout.viewport = {10, 12, 20, 16};
+    layout.regions = {{{2, 3, 12, 20}, {Action::Detail, 0, {}}, false},
+                      {{2, 3, 12, 20}, {Action::Detail, 1, {}}, true},
+                      {{2, 3, 8, 20}, {Action::Detail, 2, {}}, true},
+                      {{12, 0, 8, 8}, {Action::Refresh, 3, {}}, false}};
+    require(detailRegionRect(layout, 0) == Rect{2, 3, 12, 20}, "unclipped regions retain their bounds");
+    require(detailRegionRect(layout, 1) == Rect{10, 3, 4, 20}, "only horizontal edges are clipped");
+    require(!detailRegionRect(layout, 2) && !detailRegionRect(layout, 3), "empty and non-detail regions have no anchor");
 }
 
 void hoveredAccountRows() {
@@ -82,6 +122,7 @@ void hoveredAccountRows() {
 
 void accountTooltipTests() {
     tooltipPlacement();
+    detailSlots();
     hoveredAccountRows();
 #ifdef _WIN32
     Surface surface;

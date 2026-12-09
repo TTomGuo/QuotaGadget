@@ -160,7 +160,8 @@ void saveTooltipPreview(Renderer& renderer, const AppConfig& config, View view,
     const auto popup = makeAccountHoverLayout(config.rows[1], view);
     const auto pixels = [](float dip) { return static_cast<LONG>(std::ceil(dip * 2)); };
     const LONG x = 200, y = 200;
-    const ScreenEdges<LONG> owner{x, y, x + pixels(card.width), y + pixels(card.height)};
+    const auto slot = detailRegionRect(card, 1).value();
+    const ScreenEdges<LONG> owner{x + pixels(slot.x), y, x + pixels(slot.x + slot.w), y + pixels(card.height)};
     const auto origin = placeTooltipOrigin(owner, {0, 0, 2000, 1600}, {}, pixels(popup.width), pixels(popup.height),
                                            pixels(8), TooltipPlacement::HorizontalBar);
     savePreviewPng(renderer, card, path, &popup, {(origin.x - x) / 2.0f, (origin.y - y) / 2.0f});

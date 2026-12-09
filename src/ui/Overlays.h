@@ -26,11 +26,12 @@ public:
     void show(HWND owner, POINT anchor, UINT dpi, bool light, std::wstring_view text,
               TooltipPlacement placement = TooltipPlacement::Pointer, HWND anchorWindow = nullptr);
     void showLayout(HWND owner, POINT anchor, UINT dpi, bool light, const Layout& layout, std::wstring_view cacheKey,
-                    TooltipPlacement placement, HWND anchorWindow = nullptr);
+                    TooltipPlacement placement, HWND anchorWindow = nullptr, std::optional<RECT> anchorRect = {});
     void hide();
 
 private:
-    void showImpl(HWND, POINT, UINT, bool, const Layout*, std::wstring_view, TooltipPlacement, HWND);
+    void showImpl(HWND, POINT, UINT, bool, const Layout*, std::wstring_view, TooltipPlacement, HWND,
+                  std::optional<RECT> anchorRect = {});
     friend class PopupHost;
     LRESULT message(UINT, WPARAM, LPARAM);
     std::wstring shownText;
