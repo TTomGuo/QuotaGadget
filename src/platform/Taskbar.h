@@ -13,13 +13,16 @@ struct TaskbarBounds {
     UINT dpi = 96;
     HWND trayWindow{};
     bool visible = true;
+
+    bool vertical() const { return bar.bottom - bar.top > bar.right - bar.left; }
+    RECT placementBounds() const { return vertical() ? monitor : bar; }
 };
 
 inline constexpr int taskbarLeftMargin = 4;
 
 TaskbarBounds getTaskbarBounds();
 bool isTaskbarVisibleOnMonitor(RECT bar, RECT monitor);
-POINT resolveTaskbarPosition(UINT dpi, RECT bar, LONG widthPx, LONG heightPx, bool parentRelative = false,
+POINT resolveTaskbarPosition(const TaskbarBounds& tb, LONG widthPx, LONG heightPx, bool parentRelative = false,
                              std::optional<double> offsetDip = std::nullopt);
 RECT placeTaskbarPopupRect(RECT work, RECT anchor, SIZE size, LONG gap);
 bool isWindowCloaked(HWND hwnd);

@@ -254,6 +254,8 @@ void windowChrome() {
     card.model.options.isolated = false;
     SendMessageW(popup.hwnd, WM_LBUTTONDOWN, MK_LBUTTON, inlineRefresh);
     SendMessageW(popup.hwnd, WM_LBUTTONUP, 0, inlineRefresh);
+    require(card.model.view.hoveredAction == Action::Refresh && card.model.view.pressedAction == Action::Surface,
+            "refresh repaints the released control as hovered, not pressed");
     card.model.options.isolated = true;
     SendMessageW(popup.hwnd, WM_LBUTTONDBLCLK, MK_LBUTTON, inlineRefresh);
     require(card.jobs.fetching(row.account) && card.model.config.compact && !card.tooltip.visible(),
@@ -299,18 +301,57 @@ void windowChrome() {
 
     // Taskbar geometry, horizontal offset clamping, fullscreen shell filters, dragging and mode switching.
     {
-        const RECT bar4k{0, 2064, 3840, 2160};
-        const POINT screenPos = resolveTaskbarPosition(192, bar4k, 680, 80, false);
-        const POINT relPos = resolveTaskbarPosition(192, bar4k, 680, 80, true);
+        const TaskbarBounds bar4k{{0, 2064, 3840, 2160}, {0, 0, 3840, 2160}, 192};
+        const POINT screenPos = resolveTaskbarPosition(bar4k, 680, 80, false);
+        const POINT relPos = resolveTaskbarPosition(bar4k, 680, 80, true);
         require(screenPos.x == 8 && screenPos.y == 2064 + (96 - 80) / 2 &&
                     relPos.x == 8 && relPos.y == (96 - 80) / 2,
                 "taskbar position docks tightly at the left and centers vertically at high DPI");
-        const POINT customRel = resolveTaskbarPosition(192, bar4k, 680, 80, true, 120.0);
-        const POINT clampedLow = resolveTaskbarPosition(192, bar4k, 680, 80, true, -50.0);
-        const POINT clampedHigh = resolveTaskbarPosition(192, bar4k, 680, 80, true, 5000.0);
+        const POINT customRel = resolveTaskbarPosition(bar4k, 680, 80, true, 120.0);
+        const POINT clampedLow = resolveTaskbarPosition(bar4k, 680, 80, true, -50.0);
+        const POINT clampedHigh = resolveTaskbarPosition(bar4k, 680, 80, true, 5000.0);
         require(customRel.x == 240 && customRel.y == (96 - 80) / 2 &&
                     clampedLow.x == 8 && clampedHigh.x == 3840 - 680 - 8,
                 "custom taskbar horizontal offset scales by DPI and clamps within taskbar margins");
+
+        const TaskbarBounds vertical{{-48, 0, 0, 1080}, {-1920, 0, 0, 1080}, 96, popup.hwnd};
+        card.model.config.setDisplayStyle(DisplayStyle::Taskbar);
+        card.prepareTaskbarLayout(vertical);
+        const POINT right = resolveTaskbarPosition(vertical, 320, 40, false, 5000);
+        const POINT left = resolveTaskbarPosition(vertical, 320, 40, false, -50);
+        require(card.model.view.maxWidth == 1912 && right.x == -324 && left.x == -1916 && right.y == 520 &&
+                    resolveTaskbarPosition(vertical, 320, 40).x == right.x,
+                "a vertical tray on a negative-origin monitor uses the monitor width and clamps both ends");
+        card.ensureTaskbarWindow(vertical);
+        require(card.taskbarHwnd && !GetParent(card.taskbarHwnd) &&
+                    (GetWindowLongPtrW(card.taskbarHwnd, GWL_EXSTYLE) & WS_EX_TOPMOST),
+                "a vertical tray does not clip the horizontal pill inside a narrow child window");
+        card.destroyTaskbarWindow();
+        // SetLayeredWindowAttributes prevents UpdateLayeredWindow on this child, not on the fallback popup.
+        static HWND rejectedChild{};
+        const auto originalClass = card.taskbarClassName;
+        WNDCLASSW wc{};
+        wc.hInstance = GetModuleHandleW(nullptr);
+        wc.lpszClassName = L"QuotaGadget.Test.ChildPaintFailure";
+        wc.lpfnWndProc = [](HWND w, UINT msg, WPARAM wp, LPARAM lp) -> LRESULT {
+            if (msg == WM_STYLECHANGED && wp == static_cast<WPARAM>(GWL_STYLE) &&
+                (GetWindowLongPtrW(w, GWL_STYLE) & WS_CHILD) && SetLayeredWindowAttributes(w, 0, 255, LWA_ALPHA))
+                rejectedChild = w;
+            return GadgetWindow::proc(w, msg, wp, lp);
+        };
+        require(RegisterClassW(&wc) != 0, "register layered child paint fixture");
+        card.taskbarClassName = wc.lpszClassName;
+        auto horizontal = bar4k;
+        horizontal.trayWindow = popup.hwnd;
+        card.ensureTaskbarWindow(horizontal);
+        require(rejectedChild && !IsWindow(rejectedChild) && card.failedAttachTray == popup.hwnd &&
+                    card.taskbarHwnd && !card.attachedToTaskbar &&
+                    (GetWindowLongPtrW(card.taskbarHwnd, GWL_EXSTYLE) & WS_EX_TOPMOST),
+                "initial layered child paint failure immediately replaces the child with a topmost popup");
+        card.destroyTaskbarWindow();
+        UnregisterClassW(wc.lpszClassName, wc.hInstance);
+        card.taskbarClassName = originalClass;
+        card.model.config.setDisplayStyle(DisplayStyle::Compact);
 
         const RECT bottomWork{0, 0, 1920, 1032};
         const RECT bottomSettings = placeTaskbarPopupRect(bottomWork, {600, 1036, 850, 1076}, {286, 360}, 6);
@@ -342,6 +383,27 @@ void windowChrome() {
         RECT floatingBefore{};
         require(GetWindowRect(popup.hwnd, &floatingBefore) != FALSE, "read floating card origin before Taskbar");
 
+        card.model.config.hidden = true;
+        card.model.config.setDisplayStyle(DisplayStyle::Taskbar);
+        const auto checkHidden = [&] {
+            card.arrange(true);
+            SendMessageW(popup.hwnd, WM_TIMER, GadgetWindow::taskbarTimer, 0);
+            require(!card.taskbarTimerActive && !card.taskbarHwnd && !IsWindowVisible(popup.hwnd),
+                    "hidden Taskbar does not create a window or restart polling, even on a stale timer tick");
+        };
+        checkHidden();
+        card.visibility(true);
+        require(card.taskbarTimerActive && card.taskbarHwnd, "show resumes Taskbar polling and creates the pill");
+        card.tray.update(popup.hwnd, dpi, GadgetWindow::trayEvent, false, L"Taskbar test");
+        if (card.tray) {
+            card.visibility(false);
+            require(card.model.config.hidden && !card.taskbarTimerActive, "hiding stops the Taskbar timer immediately");
+            card.tray.remove(popup.hwnd);
+        } else {
+            card.model.config.hidden = true; // Headless runners have no notification area.
+        }
+        checkHidden();
+        card.model.config.setDisplayStyle(DisplayStyle::Compact);
         card.model.config.hidden = false;
         card.model.config.left.reset();
         card.model.config.top.reset();

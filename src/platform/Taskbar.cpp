@@ -7,10 +7,10 @@
 namespace qg {
 
 bool isTaskbarVisibleOnMonitor(RECT bar, RECT monitor) {
-    const LONG barHeight = bar.bottom - bar.top;
     const LONG overlapW = std::min(bar.right, monitor.right) - std::max(bar.left, monitor.left);
     const LONG overlapH = std::min(bar.bottom, monitor.bottom) - std::max(bar.top, monitor.top);
-    return overlapW > 0 && overlapH >= std::max<LONG>(1, barHeight / 2);
+    return overlapW >= std::max<LONG>(1, (bar.right - bar.left) / 2) &&
+           overlapH >= std::max<LONG>(1, (bar.bottom - bar.top) / 2);
 }
 
 TaskbarBounds getTaskbarBounds() {
@@ -47,16 +47,20 @@ TaskbarBounds getTaskbarBounds() {
     return {fallbackBar, mon, systemDpi, nullptr, true};
 }
 
-POINT resolveTaskbarPosition(UINT dpi, RECT bar, LONG widthPx, LONG heightPx, bool parentRelative,
+POINT resolveTaskbarPosition(const TaskbarBounds& tb, LONG widthPx, LONG heightPx, bool parentRelative,
                              std::optional<double> offsetDip) {
-    const LONG margin = static_cast<LONG>(std::lround(static_cast<double>(taskbarLeftMargin) * dpi / 96.0));
-    const LONG barWidth = bar.right - bar.left;
-    const LONG barHeight = bar.bottom - bar.top;
-    const LONG desired = offsetDip ? static_cast<LONG>(std::lround(*offsetDip * dpi / 96.0)) : margin;
+    const RECT bounds = tb.placementBounds();
+    const UINT dpi = tb.dpi;
+    const LONG margin = MulDiv(taskbarLeftMargin, dpi, 96);
+    const LONG barWidth = bounds.right - bounds.left;
+    const LONG barHeight = bounds.bottom - bounds.top;
     const LONG maxOffset = std::max(margin, barWidth - widthPx - margin);
+    const LONG docked = tb.vertical() && tb.bar.left > bounds.left + barWidth / 2 ? maxOffset : margin;
+    const LONG desired = offsetDip ? static_cast<LONG>(std::lround(*offsetDip * dpi / 96.0)) : docked;
     const LONG offsetX = std::clamp(desired, margin, maxOffset);
-    const LONG offsetY = (barHeight - heightPx) / 2;
-    return parentRelative ? POINT{offsetX, offsetY} : POINT{bar.left + offsetX, bar.top + offsetY};
+    POINT pos{bounds.left + offsetX, bounds.top + (barHeight - heightPx) / 2};
+    if (parentRelative) { pos.x -= tb.bar.left; pos.y -= tb.bar.top; }
+    return pos;
 }
 
 RECT placeTaskbarPopupRect(RECT work, RECT anchor, SIZE size, LONG gap) {

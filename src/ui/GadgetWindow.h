@@ -33,7 +33,8 @@ private:
     AppModel model;
     HWND hwnd{};
     HWND taskbarHwnd{};
-    HWND attachedTray{};
+    HWND releaseWindow{};
+    LPARAM releasePoint{};
     HWND failedAttachTray{};
     UINT taskbar = RegisterWindowMessageW(L"TaskbarCreated");
     TrayIcon tray;
@@ -77,11 +78,13 @@ private:
     float dips(int px) const;
     Hit hit(LPARAM) const;
     void arrange(bool transition = false);
+    void rebuildLayout();
+    void prepareTaskbarLayout(const TaskbarBounds& tb);
     void ensureTaskbarWindow(const TaskbarBounds& tb);
     void destroyTaskbarWindow();
     void stopTaskbarMode();
     void restoreSavedFloatingOrigin();
-    void syncTaskbar(bool forcePaint = false, const TaskbarBounds* precomputed = nullptr);
+    void syncTaskbar(bool forcePaint = false);
     void theme();
     void updateTray();
     void visibility(bool);
@@ -114,6 +117,7 @@ private:
     void scheduleAppUpdate();
     void checkAppUpdate(bool manual);
     void done(LPARAM);
+    LRESULT inputMessage(HWND, UINT, WPARAM, LPARAM);
     LRESULT message(UINT, WPARAM, LPARAM);
     LRESULT taskbarMessage(HWND, UINT, WPARAM, LPARAM);
     static LRESULT CALLBACK proc(HWND, UINT, WPARAM, LPARAM) noexcept;

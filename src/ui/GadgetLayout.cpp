@@ -573,7 +573,11 @@ MenuItems buildResetConfirmation(const AccountRow& row) {
 Layout makeLayout(const AppConfig& config, const View& view) {
     if (view.face == Face::Settings) return makeSettingsLayout(config, view);
     GadgetBuilder builder(config, view);
-    if (config.compact || config.taskbar)
+    bool compact = config.compact;
+#ifdef _WIN32
+    compact = compact || config.taskbar;
+#endif
+    if (compact)
         builder.compact();
     else
         builder.normal();

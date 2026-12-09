@@ -707,6 +707,12 @@ void radialLayoutTests() {
                 std::ranges::count(taskbarLayout.items, Mark::Collapse, &Item::mark) == 1,
             "Taskbar mode uses the same Compact pill UI with Compact and Expand switches");
 #else
+    cfg.setDisplayStyle(DisplayStyle::Taskbar);
+    const auto imported = makeLayout(cfg, view);
+    cfg.setDisplayStyle(DisplayStyle::Normal);
+    require(imported.height == makeLayout(cfg, view).height && imported.height != compact.height,
+            "a Windows Taskbar configuration uses the Normal card on macOS");
+    cfg.setDisplayStyle(DisplayStyle::Compact);
     for (const auto mark : {Mark::Refresh, Mark::Expand}) {
         const auto button = std::ranges::find_if(compact.items, [=](const Item& item) { return item.mark == mark; });
         const bool refreshMark = mark == Mark::Refresh;

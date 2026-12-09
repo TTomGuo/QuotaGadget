@@ -36,7 +36,6 @@ void GadgetWindow::destroyTaskbarWindow() {
     }
     taskbarHwnd = nullptr;
     attachedToTaskbar = false;
-    attachedTray = nullptr;
     autoHidden = false;
 }
 void GadgetWindow::stopTaskbarMode() {
@@ -78,8 +77,9 @@ void GadgetWindow::ensureTaskbarWindow(const TaskbarBounds& tb) {
     const int h = pixels(layout.height);
     constexpr DWORD baseEx = WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_NOACTIVATE;
 
-    if (tb.trayWindow && tb.trayWindow != failedAttachTray) {
-        const POINT rel = resolveTaskbarPosition(taskbarDpi, tb.bar, w, h, true, model.config.taskbarOffset);
+    // A child would be clipped to the width of a vertical tray.
+    if (!tb.vertical() && tb.trayWindow && tb.trayWindow != failedAttachTray) {
+        const POINT rel = resolveTaskbarPosition(tb, w, h, true, model.config.taskbarOffset);
         HWND candidate = CreateWindowExW(baseEx, taskbarClassName.c_str(), L"QuotaGadget", WS_POPUP,
                                          0, 0, w, h, nullptr, nullptr, module, this);
         if (candidate) {
@@ -87,61 +87,45 @@ void GadgetWindow::ensureTaskbarWindow(const TaskbarBounds& tb) {
                 SetWindowLongPtrW(candidate, GWL_STYLE, static_cast<LONG_PTR>(WS_CHILD | WS_CLIPSIBLINGS));
                 taskbarHwnd = candidate;
                 attachedToTaskbar = true;
-                attachedTray = tb.trayWindow;
-                failedAttachTray = nullptr;
-                SetWindowPos(taskbarHwnd, HWND_TOP, rel.x, rel.y, w, h, SWP_FRAMECHANGED | SWP_NOACTIVATE);
-            } else {
-                failedAttachTray = tb.trayWindow;
-                DestroyWindow(candidate);
+                SetWindowPos(candidate, HWND_TOP, rel.x, rel.y, w, h, SWP_FRAMECHANGED | SWP_NOACTIVATE);
+                if (taskbarSurface.paint(candidate, layout, taskbarDpi, true)) {
+                    ValidateRect(candidate, nullptr);
+                    ShowWindow(candidate, SW_SHOWNOACTIVATE);
+                    return;
+                }
             }
-        } else {
-            failedAttachTray = tb.trayWindow;
+            DestroyWindow(candidate); // WM_DESTROY detaches the surface and clears taskbarHwnd.
         }
+        failedAttachTray = tb.trayWindow;
     }
 
-    if (!taskbarHwnd) {
-        const POINT pos = resolveTaskbarPosition(taskbarDpi, tb.bar, w, h, false, model.config.taskbarOffset);
-        taskbarHwnd = CreateWindowExW(baseEx | WS_EX_TOPMOST, taskbarClassName.c_str(), L"QuotaGadget", WS_POPUP,
-                                      pos.x, pos.y, w, h, nullptr, nullptr, module, this);
-    }
-
-    if (taskbarHwnd && !model.config.hidden && !autoHidden) {
+    const POINT pos = resolveTaskbarPosition(tb, w, h, false, model.config.taskbarOffset);
+    taskbarHwnd = CreateWindowExW(baseEx | WS_EX_TOPMOST, taskbarClassName.c_str(), L"QuotaGadget", WS_POPUP,
+                                  pos.x, pos.y, w, h, nullptr, nullptr, module, this);
+    if (taskbarHwnd) {
         if (taskbarSurface.paint(taskbarHwnd, layout, taskbarDpi, true))
             ValidateRect(taskbarHwnd, nullptr);
-        ShowWindow(taskbarHwnd, SW_SHOWNOACTIVATE);
+        autoHidden = !tb.visible || isFullscreenCoveringMonitor(tb.monitor, taskbarHwnd, tb.trayWindow);
+        if (!autoHidden) ShowWindow(taskbarHwnd, SW_SHOWNOACTIVATE);
     }
 }
-void GadgetWindow::syncTaskbar(bool forcePaint, const TaskbarBounds* precomputed) {
-    if (closing || !hwnd || !isTaskbarActive()) return;
-
-    const auto tb = precomputed ? *precomputed : getTaskbarBounds();
-    const bool canAttachNewTray =
-        tb.trayWindow && tb.trayWindow != failedAttachTray &&
-        (!attachedToTaskbar || attachedTray != tb.trayWindow || GetParent(taskbarHwnd) != tb.trayWindow);
-    const bool needRecreate = !taskbarHwnd || !IsWindow(taskbarHwnd) || canAttachNewTray;
+void GadgetWindow::prepareTaskbarLayout(const TaskbarBounds& tb) {
+    taskbarDpi = tb.dpi;
+    const RECT bounds = tb.placementBounds();
+    model.view.maxWidth = std::max(140.0f, dips(bounds.right - bounds.left) - 2 * taskbarLeftMargin);
+    rebuildLayout();
+}
+void GadgetWindow::syncTaskbar(bool forcePaint) {
+    if (closing || !hwnd || !isTaskbarActive() || model.config.hidden) return;
+    const auto tb = getTaskbarBounds();
+    const bool canAttach = !tb.vertical() && tb.trayWindow && tb.trayWindow != failedAttachTray;
+    const bool needRecreate = !IsWindow(taskbarHwnd) || attachedToTaskbar != canAttach ||
+                              (canAttach && GetParent(taskbarHwnd) != tb.trayWindow);
+    const bool dpiChanged = tb.dpi != taskbarDpi;
+    if (forcePaint || needRecreate || dpiChanged) prepareTaskbarLayout(tb);
     if (needRecreate) {
-        taskbarDpi = tb.dpi;
-        const LONG barWidth = tb.bar.right - tb.bar.left;
-        const LONG marginPx = pixels(static_cast<float>(taskbarLeftMargin));
-        model.view.maxWidth = std::max(140.0f, dips(std::max<LONG>(0, barWidth - 2 * marginPx)));
-        model.view.now = nowEpochSeconds();
-        layout = makeLayout(model.config, model.view);
-        model.view.scroll = layout.scroll;
         ensureTaskbarWindow(tb);
         return;
-    }
-
-    if (model.config.hidden) return;
-
-    const bool dpiChanged = tb.dpi != taskbarDpi;
-    if (dpiChanged) {
-        taskbarDpi = tb.dpi;
-        const LONG barWidth = tb.bar.right - tb.bar.left;
-        const LONG marginPx = pixels(static_cast<float>(taskbarLeftMargin));
-        model.view.maxWidth = std::max(140.0f, dips(std::max<LONG>(0, barWidth - 2 * marginPx)));
-        model.view.now = nowEpochSeconds();
-        layout = makeLayout(model.config, model.view);
-        model.view.scroll = layout.scroll;
     }
 
     const int w = pixels(layout.width);
@@ -152,7 +136,7 @@ void GadgetWindow::syncTaskbar(bool forcePaint, const TaskbarBounds* precomputed
         const bool dragging = captured && moved;
         bool rectChanged = false;
         if (!dragging) {
-            const POINT rel = resolveTaskbarPosition(taskbarDpi, tb.bar, w, h, true, model.config.taskbarOffset);
+            const POINT rel = resolveTaskbarPosition(tb, w, h, true, model.config.taskbarOffset);
             RECT bounds{};
             GetWindowRect(taskbarHwnd, &bounds);
             const int expectedLeft = tb.bar.left + rel.x;
@@ -193,7 +177,7 @@ void GadgetWindow::syncTaskbar(bool forcePaint, const TaskbarBounds* precomputed
     const bool dragging = captured && moved;
     bool topRectChanged = false;
     if (!dragging) {
-        const POINT pos = resolveTaskbarPosition(taskbarDpi, tb.bar, w, h, false, model.config.taskbarOffset);
+        const POINT pos = resolveTaskbarPosition(tb, w, h, false, model.config.taskbarOffset);
         RECT topBounds{};
         GetWindowRect(taskbarHwnd, &topBounds);
         topRectChanged = topBounds.left != pos.x || topBounds.top != pos.y ||
@@ -215,20 +199,16 @@ void GadgetWindow::arrange(bool transition) {
     if (!hwnd || closing) return;
     if (!showsHoverControls()) hideHoverBar();
     if (isTaskbarActive()) {
-        if (!taskbarTimerActive)
-            taskbarTimerActive = SetTimer(hwnd, taskbarTimer, 500, nullptr) != 0;
         if (IsWindowVisible(hwnd)) ShowWindow(hwnd, SW_HIDE);
         taskbarSettingsAnchor.reset();
         restoreSavedFloatingOrigin();
-        const auto tb = getTaskbarBounds();
-        taskbarDpi = tb.dpi;
-        const LONG barWidth = tb.bar.right - tb.bar.left;
-        const LONG marginPx = pixels(static_cast<float>(taskbarLeftMargin));
-        model.view.maxWidth = std::max(140.0f, dips(std::max<LONG>(0, barWidth - 2 * marginPx)));
-        model.view.now = nowEpochSeconds();
-        layout = makeLayout(model.config, model.view);
-        model.view.scroll = layout.scroll;
-        if (!model.config.hidden) syncTaskbar(true, &tb);
+        if (model.config.hidden) {
+            stopTaskbarMode();
+            return;
+        }
+        if (!taskbarTimerActive)
+            taskbarTimerActive = SetTimer(hwnd, taskbarTimer, 500, nullptr) != 0;
+        syncTaskbar(true);
         return;
     }
     bool restoreFloating = false;
@@ -260,9 +240,7 @@ void GadgetWindow::arrange(bool transition) {
         model.view.maxHeight = dips(info.rcWork.bottom - info.rcWork.top) - 8;
         model.view.maxWidth = dips(info.rcWork.right - info.rcWork.left) - 8;
     }
-    model.view.now = nowEpochSeconds();
-    layout = makeLayout(model.config, model.view);
-    model.view.scroll = layout.scroll;
+    rebuildLayout();
     const int w = pixels(layout.width), h = pixels(layout.height);
     int x = r.left, y = r.top;
     if (!captured) {
@@ -303,6 +281,16 @@ void GadgetWindow::arrange(bool transition) {
     }
     if (hoverBar.visible()) updateHoverBar();
 }
+void GadgetWindow::rebuildLayout() {
+    model.view.now = nowEpochSeconds();
+    const bool rehit = releaseWindow && releaseWindow == (isTaskbarActive() ? taskbarHwnd : hwnd);
+    if (rehit) model.view.setPointer(hit(releasePoint));
+    layout = makeLayout(model.config, model.view);
+    // A click can replace the control under the pointer (e.g. Remove -> Undo).
+    if (rehit && model.view.setPointer(hit(releasePoint))) layout = makeLayout(model.config, model.view);
+    releaseWindow = nullptr;
+    model.view.scroll = layout.scroll;
+}
 void GadgetWindow::theme() {
     lightTray = systemUsesLightTheme(L"SystemUsesLightTheme");
     const bool systemLight = isTaskbarActive() ? lightTray : systemUsesLightTheme(L"AppsUseLightTheme");
@@ -327,12 +315,8 @@ void GadgetWindow::visibility(bool show) {
     }
     model.config.hidden = !show;
     if (isTaskbarActive()) {
-        autoHidden = false;
-        if (!show) {
-            if (taskbarHwnd) ShowWindow(taskbarHwnd, SW_HIDE);
-        } else {
-            arrange(true);
-        }
+        if (show) arrange(true);
+        else stopTaskbarMode();
     } else {
         ShowWindow(hwnd, show ? SW_SHOWNOACTIVATE : SW_HIDE);
         if (show) ensureTopmost();
@@ -494,15 +478,10 @@ void GadgetWindow::mouseMove(LPARAM lp) {
         const auto tb = getTaskbarBounds();
         const LONG w = atPress.right - atPress.left;
         const LONG h = atPress.bottom - atPress.top;
-        const LONG margin = pixels(static_cast<float>(taskbarLeftMargin));
-        const LONG maxOffset = std::max(margin, (tb.bar.right - tb.bar.left) - w - margin);
-        const LONG offsetX = std::clamp(atPress.left + (p.x - start.x) - tb.bar.left, margin, maxOffset);
-        const LONG offsetY = ((tb.bar.bottom - tb.bar.top) - h) / 2;
-        if (attachedToTaskbar)
-            SetWindowPos(taskbarHwnd, HWND_TOP, offsetX, offsetY, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
-        else
-            SetWindowPos(taskbarHwnd, HWND_TOPMOST, tb.bar.left + offsetX, tb.bar.top + offsetY, 0, 0,
-                         SWP_NOSIZE | SWP_NOACTIVATE);
+        const auto offset = dips(atPress.left + p.x - start.x - tb.placementBounds().left);
+        const POINT pos = resolveTaskbarPosition(tb, w, h, attachedToTaskbar, offset);
+        SetWindowPos(taskbarHwnd, attachedToTaskbar ? HWND_TOP : HWND_TOPMOST, pos.x, pos.y, 0, 0,
+                     SWP_NOSIZE | SWP_NOACTIVATE);
     } else if (movable(pressed.action)) {
         SetWindowPos(hwnd, nullptr, atPress.left + p.x - start.x, atPress.top + p.y - start.y, 0, 0,
                      SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
@@ -529,21 +508,21 @@ void GadgetWindow::mouseUp(LPARAM lp) {
     if (taskbarSave) {
         RECT r{};
         const auto tb = getTaskbarBounds();
-        if (GetWindowRect(taskbarHwnd, &r)) {
-            const LONG margin = pixels(static_cast<float>(taskbarLeftMargin));
-            const LONG maxOffset = std::max(margin, (tb.bar.right - tb.bar.left) - (r.right - r.left) - margin);
-            const LONG offsetX = std::clamp(r.left - tb.bar.left, margin, maxOffset);
-            model.config.taskbarOffset = static_cast<double>(dips(offsetX));
-        }
+        if (GetWindowRect(taskbarHwnd, &r))
+            model.config.taskbarOffset = dips(r.left - tb.placementBounds().left);
     }
     releasePointer();
     hoverBarLeave();
-    const HWND beforeClick = activeHwnd();
-    if (click) activate(released);
-    if (activeHwnd() == beforeClick)
-        model.view.setPointer(hit(lp));
-    else
-        model.view.setPointer({});
+    if (click) {
+        releaseWindow = activeHwnd();
+        releasePoint = lp;
+        activate(released);
+        // Most actions already consumed the release in rebuildLayout().
+        if (releaseWindow && !closing && !model.config.hidden) arrange();
+        releaseWindow = nullptr;
+        return;
+    }
+    model.view.setPointer(hit(lp));
     if (savePosition && !taskbarSave) {
         taskbarSettingsAnchor.reset();
         savedFloatingOrigin.reset();
@@ -631,7 +610,7 @@ void GadgetWindow::activate(const Hit& button) {
             } else {
                 const auto tb = getTaskbarBounds();
                 const int w = pixels(layout.width), h = pixels(layout.height);
-                const POINT pos = resolveTaskbarPosition(tb.dpi, tb.bar, w, h, false, model.config.taskbarOffset);
+                const POINT pos = resolveTaskbarPosition(tb, w, h, false, model.config.taskbarOffset);
                 taskbarSettingsAnchor = RECT{pos.x, pos.y, pos.x + w, pos.y + h};
             }
         }
@@ -732,10 +711,13 @@ void GadgetWindow::animationFrame(uint64_t now) {
     InvalidateRect(hwnd, nullptr, FALSE);
 }
 void GadgetWindow::cancelDrag() {
-    auto now = steadyMillis();
-    model.view.reorder.finish(false, now);
+    const bool reorder = animating || model.view.reorder.dragging();
     releasePointer();
-    animationFrame(now);
+    if (reorder) {
+        const auto now = steadyMillis();
+        model.view.reorder.finish(false, now);
+        animationFrame(now);
+    }
 }
 void GadgetWindow::moveRow(float clientY) {
     if (layout.cards.empty()) return;

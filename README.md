@@ -64,6 +64,7 @@ QuotaGadget discovers local accounts on first launch. In **Settings**, you can a
 | --- | --- | --- |
 | **Show / Hide** | Click system tray icon | Click menu-bar gauge |
 | **Normal ↔ Compact** | Double-click, click `⌃` / `⌄`, or right-click | Double-click, click `⌃` / `⌄`, or right-click |
+| **Dock to taskbar** | Choose **Taskbar** from the hover bar, Compact pill, or right-click menu. Drag horizontally to reposition. In Auto theme, the pill follows the taskbar. | Not available |
 | **Inspect reset & tier** | Hover any account row or Compact ring | Hover any account row or Compact ring |
 | **Quick menu** | Right-click widget or tray icon | Right-click or `Ctrl`-click menu-bar icon or card |
 | **Move / Reorder** | Drag widget anywhere · Drag `⋮⋮` in **Settings** (`Esc` cancels) | Drag widget anywhere · Drag `⋮⋮` in **Settings** (`Esc` cancels) |

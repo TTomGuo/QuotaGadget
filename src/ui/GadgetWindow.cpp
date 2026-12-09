@@ -130,107 +130,12 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
         updateTray();
         return 0;
     }
-    case WM_SETCURSOR:
-        if (reinterpret_cast<HWND>(wp) == hwnd && LOWORD(lp) == HTCLIENT) {
-            POINT p{};
-            GetCursorPos(&p);
-            ScreenToClient(hwnd, &p);
-            const auto a = layout.hit(dips(p.x), dips(p.y)).action;
-            SetCursor(LoadCursorW(nullptr, a == Action::ReorderAccount ? IDC_SIZEALL :
-                a == Action::Surface || a == Action::Detail ? IDC_ARROW : IDC_HAND));
-            return TRUE;
-        }
-        break;
-    case WM_MOUSEHWHEEL:
-        if (model.view.face != Face::Gadget || (!model.config.compact && !model.config.taskbar)) return 0;
-        [[fallthrough]];
-    case WM_MOUSEWHEEL: {
-        if (layout.maxScroll <= 0) return 0;
-        const float direction = msg == WM_MOUSEHWHEEL ? 1.0f : -1.0f;
-        const auto next = std::clamp(model.view.scroll + direction * 36.0f * GET_WHEEL_DELTA_WPARAM(wp) / WHEEL_DELTA,
-                                     0.0f, layout.maxScroll);
-        if (next == model.view.scroll) return 0;
-        model.view.scroll = next;
-        arrange();
-        POINT p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
-        ScreenToClient(hwnd, &p);
-        const auto point = MAKELPARAM(p.x, p.y);
-        if (model.view.reorder.dragging())
-            moveRow(dips(p.y));
-        else if (!captured && Rect{0, 0, layout.width, layout.height}.contains(dips(p.x), dips(p.y)))
-            mouseMove(point);
-        else if (captured)
-            updatePointer(hit(point));
-        else
-            clearTip();
-        return 0;
-    }
-    case WM_LBUTTONDOWN:
-        clearTip();
-        start = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
-        ClientToScreen(hwnd, &start);
-        pressed = hit(lp);
-        captured = true;
-        moved = false;
-        if (pressed.action == Action::SetOpacity) model.beginOpacity(dips(GET_X_LPARAM(lp)));
-        if (pressed.action == Action::ReorderAccount && pressed.index >= 0)
-            grabOffset =
-                dips(GET_Y_LPARAM(lp)) - layout.cards.at(pressed.index).y - model.view.reorder.offset(pressed.index);
-        GetWindowRect(hwnd, &atPress);
-        SetCapture(hwnd);
-        updatePointer(pressed);
-        return 0;
-    case WM_CONTEXTMENU:
-        if (!captured) {
-            POINT point{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
-            if (point.x == -1 && point.y == -1) {
-                RECT bounds{};
-                GetWindowRect(hwnd, &bounds);
-                point = {bounds.left + pixels(12), bounds.top + pixels(12)};
-            }
-            widgetMenu(point);
-        }
-        return 0;
-    case WM_RBUTTONDOWN:
-        clearTip();
-        break;
     case WM_ACTIVATEAPP:
         if (!wp) {
             if (captured && pressed.action == Action::SetOpacity) cancelDrag();
             clearTip();
         }
         break;
-    case WM_MOUSEMOVE:
-        mouseMove(lp);
-        return 0;
-    case WM_MOUSEHOVER:
-        if (!menu.visible() && !resetStatusAnchor) hover(lp, hit(lp));
-        return 0;
-    case WM_MOUSELEAVE:
-        clearTip();
-        model.view.hovered = false;
-        hoverBarLeave();
-        return 0;
-    case WM_LBUTTONUP:
-        mouseUp(lp);
-        return 0;
-    case WM_LBUTTONDBLCLK:
-        if (hit(lp).action == Action::SetOpacity) return message(WM_LBUTTONDOWN, wp, lp);
-        if (layout.togglesOnDoubleClick(dips(GET_X_LPARAM(lp)), dips(GET_Y_LPARAM(lp)), model.view.face))
-            activate({Action::ToggleCompact, -1, {}});
-        return 0;
-    case WM_KEYDOWN:
-        if (wp != VK_ESCAPE) return 0;
-        if (!captured && model.view.face == Face::Settings) activate({Action::Done, -1, {}});
-        [[fallthrough]];
-    case WM_CANCELMODE:
-    case WM_CAPTURECHANGED:
-        if (captured) {
-            cancelDrag();
-            arrange();
-            hoverBarLeave();
-        }
-        return 0;
     case trayEvent:
         if (lp == WM_LBUTTONUP)
             visibility(!widgetVisible());
@@ -257,7 +162,7 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     }
-    return DefWindowProcW(hwnd, msg, wp, lp);
+    return inputMessage(hwnd, msg, wp, lp);
 }
 
 LRESULT GadgetWindow::taskbarMessage(HWND window, UINT msg, WPARAM wp, LPARAM lp) {
@@ -273,17 +178,40 @@ LRESULT GadgetWindow::taskbarMessage(HWND window, UINT msg, WPARAM wp, LPARAM lp
     }
     case WM_MOUSEACTIVATE:
         return MA_NOACTIVATE;
+    case WM_DPICHANGED:
+        taskbarDpi = HIWORD(wp);
+        arrange(true);
+        return 0;
+    case WM_CLOSE:
+        close();
+        return 0;
+    case WM_DESTROY:
+        taskbarSurface.detachWindow();
+        if (window == taskbarHwnd) {
+            taskbarHwnd = nullptr;
+            attachedToTaskbar = false;
+        }
+        return 0;
+    }
+    return inputMessage(window, msg, wp, lp);
+}
+
+LRESULT GadgetWindow::inputMessage(HWND window, UINT msg, WPARAM wp, LPARAM lp) {
+    switch (msg) {
     case WM_SETCURSOR:
         if (reinterpret_cast<HWND>(wp) == window && LOWORD(lp) == HTCLIENT) {
             POINT p{};
             GetCursorPos(&p);
             ScreenToClient(window, &p);
             const auto a = layout.hit(dips(p.x), dips(p.y)).action;
-            SetCursor(LoadCursorW(nullptr, a == Action::Surface || a == Action::Detail ? IDC_ARROW : IDC_HAND));
+            SetCursor(LoadCursorW(nullptr, a == Action::ReorderAccount ? IDC_SIZEALL :
+                a == Action::Surface || a == Action::Detail ? IDC_ARROW : IDC_HAND));
             return TRUE;
         }
         break;
     case WM_MOUSEHWHEEL:
+        if (model.view.face != Face::Gadget || (!model.config.compact && !model.config.taskbar)) return 0;
+        [[fallthrough]];
     case WM_MOUSEWHEEL: {
         if (layout.maxScroll <= 0) return 0;
         const float direction = msg == WM_MOUSEHWHEEL ? 1.0f : -1.0f;
@@ -295,7 +223,9 @@ LRESULT GadgetWindow::taskbarMessage(HWND window, UINT msg, WPARAM wp, LPARAM lp
         POINT p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
         ScreenToClient(window, &p);
         const auto point = MAKELPARAM(p.x, p.y);
-        if (!captured && Rect{0, 0, layout.width, layout.height}.contains(dips(p.x), dips(p.y)))
+        if (model.view.reorder.dragging())
+            moveRow(dips(p.y));
+        else if (!captured && Rect{0, 0, layout.width, layout.height}.contains(dips(p.x), dips(p.y)))
             mouseMove(point);
         else if (captured)
             updatePointer(hit(point));
@@ -310,30 +240,14 @@ LRESULT GadgetWindow::taskbarMessage(HWND window, UINT msg, WPARAM wp, LPARAM lp
         pressed = hit(lp);
         captured = true;
         moved = false;
+        if (pressed.action == Action::SetOpacity) model.beginOpacity(dips(GET_X_LPARAM(lp)));
+        if (pressed.action == Action::ReorderAccount && pressed.index >= 0)
+            grabOffset =
+                dips(GET_Y_LPARAM(lp)) - layout.cards.at(pressed.index).y - model.view.reorder.offset(pressed.index);
         GetWindowRect(window, &atPress);
         SetCapture(window);
         updatePointer(pressed);
         return 0;
-    case WM_MOUSEMOVE:
-        mouseMove(lp);
-        return 0;
-    case WM_MOUSEHOVER:
-        if (!menu.visible() && !resetStatusAnchor) hover(lp, hit(lp));
-        return 0;
-    case WM_MOUSELEAVE:
-        clearTip();
-        model.view.hovered = false;
-        return 0;
-    case WM_LBUTTONUP:
-        mouseUp(lp);
-        return 0;
-    case WM_LBUTTONDBLCLK:
-        if (layout.togglesOnDoubleClick(dips(GET_X_LPARAM(lp)), dips(GET_Y_LPARAM(lp)), model.view.face))
-            activate({Action::ModeNormal, -1, {}});
-        return 0;
-    case WM_RBUTTONDOWN:
-        clearTip();
-        break;
     case WM_CONTEXTMENU:
         if (!captured) {
             POINT point{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
@@ -345,26 +259,38 @@ LRESULT GadgetWindow::taskbarMessage(HWND window, UINT msg, WPARAM wp, LPARAM lp
             widgetMenu(point);
         }
         return 0;
+    case WM_RBUTTONDOWN:
+        clearTip();
+        break;
+    case WM_MOUSEMOVE:
+        mouseMove(lp);
+        return 0;
+    case WM_MOUSEHOVER:
+        if (!menu.visible() && !resetStatusAnchor) hover(lp, hit(lp));
+        return 0;
+    case WM_MOUSELEAVE:
+        clearTip();
+        model.view.hovered = false;
+        hoverBarLeave();
+        return 0;
+    case WM_LBUTTONUP:
+        mouseUp(lp);
+        return 0;
+    case WM_LBUTTONDBLCLK:
+        if (hit(lp).action == Action::SetOpacity) return inputMessage(window, WM_LBUTTONDOWN, wp, lp);
+        if (layout.togglesOnDoubleClick(dips(GET_X_LPARAM(lp)), dips(GET_Y_LPARAM(lp)), model.view.face))
+            activate({window == hwnd ? Action::ToggleCompact : Action::ModeNormal, -1, {}});
+        return 0;
+    case WM_KEYDOWN:
+        if (wp != VK_ESCAPE) return 0;
+        if (!captured && model.view.face == Face::Settings) activate({Action::Done, -1, {}});
+        [[fallthrough]];
     case WM_CANCELMODE:
     case WM_CAPTURECHANGED:
         if (captured) {
             cancelDrag();
             arrange();
-        }
-        return 0;
-    case WM_DPICHANGED:
-        taskbarDpi = HIWORD(wp);
-        arrange(true);
-        return 0;
-    case WM_CLOSE:
-        close();
-        return 0;
-    case WM_DESTROY:
-        taskbarSurface.detachWindow();
-        if (window == taskbarHwnd) {
-            taskbarHwnd = nullptr;
-            attachedToTaskbar = false;
-            attachedTray = nullptr;
+            hoverBarLeave();
         }
         return 0;
     }
