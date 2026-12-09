@@ -280,7 +280,7 @@ struct GadgetBuilder : Builder {
                 if (const auto* single = claude.single()) {
                     const float subTop = y + 4;
                     const bool dual = claude.five && claude.week;
-                    const Rect gauge{11, subTop + (dual ? 3 : 0), 32, 32};
+                    const Rect gauge{14, subTop + (dual ? 3 : 0), 32, 32};
                     gaugeArcs(claude, gauge, 3.5f);
                     add(Mark::Claude, gaugeCenter(gauge, 14.0f));
                     if (dual) {

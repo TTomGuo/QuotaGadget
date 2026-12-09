@@ -20,17 +20,20 @@ const Item& textItem(const Layout& layout, std::wstring_view value) {
 void checkClaudeGauge(const Layout& layout, float subTop, std::initializer_list<float> fractions) {
     const bool dual = fractions.size() == 2;
     const float subBottom = subTop + (dual ? 38 : 32);
-    const Rect gauge{11, subTop + (dual ? 3 : 0), 32, 32};
+    const Rect gauge{14, subTop + (dual ? 3 : 0), 32, 32};
     auto fraction = fractions.begin();
     int icons = 0;
     for (const auto& item : layout.items) {
         require(item.mark != Mark::Text || item.text != L"Claude", "no standalone Claude label");
+        if (item.mark == Mark::Arc && item.rect.w == 38)
+            require(item.rect.x + item.rect.w / 2 == gauge.x + gauge.w / 2,
+                    "primary and Claude gauges share the same horizontal center");
         if (item.rect.y < subTop || item.rect.y >= subBottom) continue;
         require(item.mark != Mark::Box && item.mark != Mark::Refresh, "no rail, badge or spinner in the Claude sub-row");
         if (item.mark == Mark::Claude) {
             ++icons;
-            require(item.rect == Rect{20, gauge.y + 9, 14, 14} && item.clipped,
-                    "Claude artwork is centered in the left-aligned mini-gauge");
+            require(item.rect == Rect{23, gauge.y + 9, 14, 14} && item.clipped,
+                    "Claude artwork is centered in the mini-gauge");
         } else if (item.mark == Mark::Arc) {
             const bool top = fraction == fractions.begin();
             require(fraction != fractions.end() && item.rect == gauge && item.size == 3.5f && item.radius == 14.25f &&
