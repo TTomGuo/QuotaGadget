@@ -214,7 +214,7 @@ struct GadgetBuilder : Builder {
         for (const auto& w : quota.windows)
             if (quotaPool(w.name) == "Claude") remaining = std::min(remaining, remainingPercent(w));
         if (remaining > 20) return;
-        const Rect dot{gauge.x + 20.5f, gauge.y + 20.5f, 6, 6};
+        const Rect dot{gauge.x + 20.5f, gauge.y - 0.5f, 6, 6};
         const Rect halo{dot.x - 1.5f, dot.y - 1.5f, 9, 9};
         if (!haloFits(halo)) return;
         gaugeHalo(halo, 4.5f);

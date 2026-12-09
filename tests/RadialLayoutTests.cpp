@@ -655,18 +655,25 @@ void radialLayoutTests() {
     auto& pools = warningCfg.rows[2].quota.windows;
     pools[1].usedPercent = pools[3].usedPercent; // Tied Gemini windows have the same displayed percent and ink.
     pools[0].usedPercent = 79;
-    const Rect dot{microArcs[2].rect.x + 20.5f, 27.5f, 6, 6}, halo{dot.x - 1.5f, 26, 9, 9};
+    const Rect dot{microArcs[2].rect.x + 20.5f, 6.5f, 6, 6}, halo{dot.x - 1.5f, 5, 9, 9};
+    warningCfg.rows[2].quota.savedResets = 2;
+    const Rect badge{microArcs[2].rect.x + 15.5f, 23, 12, 12};
     for (int remaining : {1, 20, 21}) {
         pools[2].usedPercent = 100 - remaining;
         const auto pill = makeLayout(warningCfg, view);
         const auto fill = std::ranges::find(pill.items, dot, &Item::rect);
         const auto cutout = std::ranges::find(pill.items, halo, &Item::rect);
-        require(textItem(pill, L"74%").rgb == gemini.rgb && (fill != pill.items.end()) == (remaining <= 20) &&
-                    (cutout != pill.items.end()) == (remaining <= 20), "Claude warning threshold leaves tied Gemini value intact");
+        const auto& reset = textItem(pill, L"2");
+        const auto& value = textItem(pill, L"74%");
+        require(reset.rect == badge && value.rgb == gemini.rgb &&
+                    (fill != pill.items.end()) == (remaining <= 20) && (cutout != pill.items.end()) == (remaining <= 20),
+                "only low Claude quotas get a top-right warning, without moving the reset badge or recoloring Gemini");
         if (remaining <= 20)
             require(cutout < fill && cutout->ink == Ink::Glass && cutout->radius == 4.5f &&
                         cutout->opacity == pill.glassOpacity && fill->radius == 3 &&
-                        fill->rgb == quotaGradient(view.light, remaining / 100.f), "warning dot reflects the lowest Claude pool");
+                        fill->rgb == quotaGradient(view.light, remaining / 100.f) &&
+                        cutout->rect.y + cutout->rect.h < reset.rect.y && cutout->rect.x + cutout->rect.w <= value.rect.x,
+                    "the warning reflects the lowest Claude pool and clears the reset badge and Gemini value");
     }
     pools[0].usedPercent = 99;
     auto clippedView = view;
@@ -737,7 +744,6 @@ void radialLayoutTests() {
         }
     }
     warningCfg.setDisplayStyle(DisplayStyle::Taskbar);
-    warningCfg.rows[0].quota.savedResets = 2;
     for (bool overStrip : {false, true}) {
         for (bool light : {false, true}) {
             auto pointer = view;
@@ -748,7 +754,8 @@ void radialLayoutTests() {
                         strip.width == compact.width - (overStrip ? 0 : 63) &&
                         strip.glassOpacity == (overStrip ? (light ? .48f : .08f) : 0.f),
                     "Taskbar hover changes the surface and controls width without shifting the accounts");
-            require(textItem(strip, L"2").bold && std::ranges::find(strip.items, dot, &Item::rect) != strip.items.end() &&
+            const auto& reset = textItem(strip, L"2");
+            require(reset.rect == badge && reset.bold && std::ranges::find(strip.items, dot, &Item::rect) != strip.items.end() &&
                         std::ranges::none_of(strip.items, [](const Item& i) { return i.ink == Ink::Glass; }),
                     "Taskbar keeps the reset badge and Claude warning dot without glass halos");
             if (overStrip)
