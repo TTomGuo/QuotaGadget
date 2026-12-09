@@ -24,11 +24,11 @@ void checkClaudeGauge(const Layout& layout, float subTop, std::initializer_list<
     auto fraction = fractions.begin();
     int icons = 0;
     for (const auto& item : layout.items) {
-        require(item.mark != Mark::Text || item.text != L"Claude", "no standalone Claude label");
         if (item.mark == Mark::Arc && item.rect.w == 38)
             require(item.rect.x + item.rect.w / 2 == gauge.x + gauge.w / 2,
                     "primary and Claude gauges share the same horizontal center");
         if (item.rect.y < subTop || item.rect.y >= subBottom) continue;
+        require(item.text != L"Claude", "no standalone Claude label in the sub-row");
         require(item.mark != Mark::Box && item.mark != Mark::Refresh, "no rail, badge or spinner in the Claude sub-row");
         if (item.mark == Mark::Claude) {
             ++icons;
@@ -64,7 +64,6 @@ Layout arcScene(bool light) {
     scene.glass = false;
     std::erase_if(scene.items, [](const Item& item) { return item.mark != Mark::Arc; });
     require(scene.items.size() == 10, "render full, empty and partial single rings, a mini-ring and three split gauges");
-    require(scene.height * 2 <= 800, "arc pixel fixture fits the 192-DPI bitmap");
     return scene;
 }
 
@@ -172,7 +171,8 @@ void renderedInkContrast(bool light) {
     struct Uninitialize {
         ~Uninitialize() { CoUninitialize(); }
     } uninitialize;
-    PreviewBitmap image(320, 400, 192);
+    const auto arcs = arcScene(light);
+    PreviewBitmap image(320, std::max(400.f, arcs.height), 192);
     auto& target = image.target;
     auto& bitmap = image.bitmap;
     AppConfig config;
@@ -195,7 +195,6 @@ void renderedInkContrast(bool light) {
         require(SUCCEEDED(bitmap->CopyPixels(&rect, 4, 4, bgra.data())), "read rendered alpha and ink");
         return bgra;
     };
-    const auto arcs = arcScene(light);
     target->BeginDraw();
     target->Clear(D2D1::ColorF(0, 0.f));
     const auto arcsDrawn = renderer.draw(target.Get(), arcs);
@@ -309,7 +308,7 @@ void renderedInkContrast(bool light) {
 
     view.face = Face::Gadget;
     config.rows.front().quota.windows = {{"5h", 14, 3600}, {"Week", 34, 86400}};
-    constexpr int width = 195, height = 200, stride = width * 4;
+    constexpr int width = static_cast<int>(normalCardWidth * 1.25f), height = 200, stride = width * 4;
     target->SetDpi(120, 120);
     const auto pixels = [&] {
         const auto current = makeLayout(config, view);
@@ -324,7 +323,7 @@ void renderedInkContrast(bool light) {
         return data;
     };
     const auto idlePixels = pixels();
-    view.hovered = true;
+    view.setPointer({Action::Detail, 0});
     require(idlePixels == pixels(), "hover leaves every rendered card pixel unchanged at 125% scaling");
 }
 #elif defined(__APPLE__)
@@ -379,7 +378,7 @@ void requireLayoutTextFit(Measure measure) {
     cfg.compact = false;
     auto normal = checkedLayout();
     const auto& normalValue = textItem(normal, L"100%");
-    require(normalValue.rect.x == 70 && normalValue.rect.w == 35 &&
+    require(normalValue.rect.x == 76 && normalValue.rect.w == 42 &&
                 normalValue.rect.x + normalValue.rect.w < textItem(normal, L"6d23h").rect.x &&
                 textItem(normal, L"9+").mono, "normal percentage, countdown and badge fit their columns");
 
@@ -468,6 +467,7 @@ void radialLayoutTests() {
                 {{ProviderKind::Codex, {}}, {}},
                 {{ProviderKind::Antigravity, {}}, {}},
                 {{ProviderKind::Codex, {}}, {}}};
+    for (auto& row : cfg.rows) row.quota.fetchedEpoch = now;
     cfg.rows[0].quota.tier = "Max";
     cfg.rows[0].quota.windows = {{"Week", 62, now + 6 * 86400 + 23 * 3600}, {"5h", 14, now + 4 * 3600 + 48 * 60}};
     cfg.rows[1].quota.error = "Sign in to see quota";
@@ -480,7 +480,7 @@ void radialLayoutTests() {
     View view;
     view.now = now;
     const auto layout = makeLayout(cfg, view);
-    require(layout.width == 156 && layout.cornerRadius == 16 && layout.cards.empty(),
+    require(layout.width == normalCardWidth && layout.cornerRadius == 16 && layout.cards.empty(),
             "the normal stack has a narrow frameless surface");
     std::vector<Item> arcs, icons, dividers;
     for (const auto& e : layout.items) {
@@ -515,7 +515,7 @@ void radialLayoutTests() {
                 std::ranges::all_of(dividers,
                             [](const Item& i) { return i.mark == Mark::Box && i.rect.h == 1; }),
             "one hairline between adjacent accounts");
-    require(arcs.front().rect.y == 12 && layout.height - arcs.back().rect.y - 38 == 12,
+    require(textItem(layout, L"Claude").rect.y == 12 && layout.height - arcs.back().rect.y - 38 == 12,
             "normal view has symmetric idle padding");
     const auto labelX = [&](float y, std::wstring_view label) {
         for (const auto& item : layout.items)
@@ -525,7 +525,7 @@ void radialLayoutTests() {
     const float agTop = arcs[2].rect.y;
     const float subTop = agTop + 42;
     checkClaudeGauge(layout, subTop, {.01f, .88f});
-    require(arcs.back().rect.y == subTop + 38 + 11, "dual Claude windows add 38 DIP before the next divider gap");
+    require(arcs.back().rect.y == subTop + 38 + 11 + 32, "next ring clears the Claude sub-row, divider, header and email");
     const auto first5h = labelX(textItem(layout, L"86%").rect.y, L"5h");
     require(first5h >= 0 && first5h == labelX(textItem(layout, L"74%").rect.y, L"5h") &&
                 first5h == labelX(textItem(layout, L"100%").rect.y, L"Wk") &&
@@ -548,9 +548,9 @@ void radialLayoutTests() {
                 textItem(layout, L"1%").rect.x == textItem(layout, L"100%").rect.x &&
                 textItem(layout, L"88%").rect.y == subTop + 19,
             "provider error and both secondary pool windows");
-    require(std::ranges::none_of(layout.items,
-                         [](const Item& item) { return item.text == L"Max" || item.text == L"second"; }),
-            "tier and account labels stay in tooltips");
+    require(textItem(layout, L"Max").align == Align::Center &&
+                textItem(layout, L"second@example.test").ink == Ink::SecondaryText,
+            "Normal shows the tier and email without a hover");
     auto lastTip = layout.hit(27, icons.back().rect.y + 8);
     require(lastTip.action == Action::Detail && lastTip.index == 3, "hit targets the last normal account");
     for (size_t i = 0; i < dividers.size(); ++i) {
@@ -559,6 +559,35 @@ void radialLayoutTests() {
         require(before.action == Action::Detail && before.index == static_cast<int>(i) &&
                     at.action == Action::Detail && at.index == static_cast<int>(i + 1),
                 "divider midpoint joins adjacent account detail regions without gaps");
+    }
+    auto sample = cfg.rows[2];
+    sample.quota.tier = "Ultra";
+    sample.quota.email = "orbit@example.test";
+    for (bool light : {false, true}) {
+        View state;
+        state.light = light;
+        state.now = now;
+        const auto hover = makeAccountHoverLayout(sample, state);
+        const auto& provider = textItem(hover, L"Antigravity");
+        const auto& tier = textItem(hover, L"Ultra");
+        const auto& email = textItem(hover, L"orbit@example.test");
+        require(hover.width == normalCardWidth && hover.glass && hover.glassOpacity == 1.f && hover.cornerRadius == 14 &&
+                    provider.bold && provider.rect.x + provider.rect.w <= tier.rect.x - 6 &&
+                    tier.bold && tier.align == Align::Center && tier.rgb == (light ? 0x1d4ed8u : 0x93c5fdu) &&
+                    email.rect.y == provider.rect.y + 16 && email.ink == Ink::SecondaryText,
+                "rich hover shows the provider, tier and email above the gauge");
+        require(std::ranges::any_of(hover.items, [&](const Item& item) {
+                    return item.mark == Mark::Box && item.rect == tier.rect && item.radius == 7.5f &&
+                           item.rgb == (light ? 0x2563ebu : 0x93c5fdu) && item.opacity == (light ? .12f : .16f);
+                }), "tier text sits on the provider-tinted pill in both themes");
+        require(std::ranges::count(hover.items, Mark::Arc, &Item::mark) == 4 &&
+                    std::ranges::count(hover.items, Mark::Claude, &Item::mark) == 1 &&
+                    std::ranges::none_of(hover.items, [&](const Item& i) {
+                        return i.clipped || i.rect.y + i.rect.h > hover.height || i.text.starts_with(L"Cached");
+                    }), "fresh single-account preview fits both pools without clipping or stale text");
+        state.now += 1800;
+        require(textItem(makeAccountHoverLayout(sample, state), L"Cached · 30m ago").size == 9.5f,
+                "stale preview identifies the cache age");
     }
     const auto lastText = formatAccountTooltip(cfg.rows[lastTip.index], view.now);
     require(lastText.find(L"\nsecond@example.test\n") != lastText.npos && lastText.find(L" (") != lastText.npos,
@@ -576,19 +605,17 @@ void radialLayoutTests() {
     require(hovered.hit(96, 8).action == Action::Surface &&
                 hovered.togglesOnDoubleClick(27, icons.back().rect.y + 8, view.face) &&
                 layout.togglesOnDoubleClick(135, 15, view.face) &&
-                !layout.togglesOnDoubleClick(156, 15, view.face),
+                !layout.togglesOnDoubleClick(normalCardWidth, 15, view.face),
             "double-click anywhere on the normal body toggles compact mode");
     const Hit agDetail{Action::Detail, 2, {}};
     auto pointerView = view;
     pointerView.setPointer(layout.hit(30, subTop + 19));
     const auto agHovered = makeLayout(cfg, pointerView);
-    const auto agHighlight = std::ranges::find(agHovered.items, Ink::Tonal, &Item::ink);
-    require(std::ranges::count(agHovered.items, Ink::Tonal, &Item::ink) == 1 && agHighlight->mark == Mark::Box &&
-                agHighlight->rect == Rect{5, agTop - 4, 146, 88} &&
+    require(std::ranges::count(agHovered.items, Ink::Tonal, &Item::ink) == 0 &&
                 std::ranges::count(agHovered.regions, agDetail, &Region::hit) == 1 &&
                 agHovered.hit(30, agTop + 19) == agDetail && agHovered.hit(30, subTop - 2) == agDetail &&
                 agHovered.hit(30, subTop + 37.75f) == agDetail && agHovered.regions == layout.regions,
-            "Gemini and Claude share one hover highlight and detail region across the entire row");
+            "Gemini and Claude share one detail region without a hover highlight");
     view.maxHeight = 100;
     view.scroll = 9999;
     const auto scrolled = makeLayout(cfg, view);
@@ -795,10 +822,11 @@ void radialLayoutTests() {
                 hscroll.hit(94, 21) == refresh && hscroll.hit(116, 21) == taskbarBtn,
             "overflow scroll keeps the final account and both controls within reach");
 
+    view.maxHeight = 960;
     cfg.rows = {cfg.rows[2]};
     auto& agRow = cfg.rows.front();
     view.scroll = 0;
-    constexpr float singleAccountSubTop = 12 + 38 + 4;
+    constexpr float singleAccountSubTop = 12 + 19 + 38 + 4;
     for (const auto& [name, label] : {std::pair{"Claude 5h", L"5h"}, std::pair{"Claude Wk", L"Wk"},
                                      std::pair{"Claude/GPT", L""}}) {
         for (bool geminiAvailable : {false, true}) {
@@ -815,14 +843,14 @@ void radialLayoutTests() {
                         std::ranges::count(normal.items, Mark::Arc, &Item::mark) == (geminiAvailable ? 2 : 1) &&
                         std::ranges::count(normal.items, Mark::Refresh, &Item::mark) == 1 &&
                         textItem(normal, L"2").rect.y < singleAccountSubTop &&
-                        textItem(normal, L"56%").rect == Rect{70, valueY, 35, 19} &&
-                        textItem(normal, L"9m").rect == Rect{107, valueY, 38, 19},
+                        textItem(normal, L"56%").rect == Rect{76, valueY, 42, 19} &&
+                        textItem(normal, L"9m").rect == Rect{120, valueY, 53, 19},
                     "single Claude window centers its metrics; the primary ring alone gets reset decoration");
             if (*label)
-                require(textItem(normal, label).rect == Rect{52, valueY, 18, 19}, "single Claude period is centered");
+                require(textItem(normal, label).rect == Rect{56, valueY, 18, 19}, "single Claude period is centered");
             else
                 require(std::ranges::none_of(normal.items, [&](const Item& item) {
-                            return item.mark == Mark::Text && item.rect.x == 52 && item.rect.y == valueY;
+                            return item.mark == Mark::Text && item.rect.x == 56 && item.rect.y == valueY;
                         }), "non-period Claude window has no period label");
             if (!geminiAvailable)
                 require(textItem(normal, L"Gemini unavailable").rect.h == 38, "Normal keeps the Gemini unavailable state");

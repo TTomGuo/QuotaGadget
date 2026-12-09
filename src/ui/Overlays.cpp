@@ -65,7 +65,17 @@ LRESULT TooltipWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
 
 void TooltipWindow::show(HWND owner, POINT anchor, UINT dpi, bool light, std::wstring_view text,
                          TooltipPlacement placement, HWND anchorWindow) {
-    if (text.empty()) {
+    showImpl(owner, anchor, dpi, light, nullptr, text, placement, anchorWindow);
+}
+
+void TooltipWindow::showLayout(HWND owner, POINT anchor, UINT dpi, bool light, const Layout& layout,
+                               std::wstring_view cacheKey, TooltipPlacement placement, HWND anchorWindow) {
+    showImpl(owner, anchor, dpi, light, &layout, cacheKey, placement, anchorWindow);
+}
+
+void TooltipWindow::showImpl(HWND owner, POINT anchor, UINT dpi, bool light, const Layout* content,
+                             std::wstring_view key, TooltipPlacement placement, HWND anchorWindow) {
+    if (key.empty()) {
         hide();
         return;
     }
@@ -84,13 +94,17 @@ void TooltipWindow::show(HWND owner, POINT anchor, UINT dpi, bool light, std::ws
     RECT bounds;
     if (!GetWindowRect(targetWindow, &bounds) || !GetMonitorInfoW(display, &monitor)) return;
     const auto& work = monitor.rcWork;
-    if (showing && light == lightTheme && dpi == shownDpi && text == shownText && placement == shownPlacement &&
+    if (showing && light == lightTheme && dpi == shownDpi && key == shownText && placement == shownPlacement &&
         EqualRect(&bounds, &shownOwner) && EqualRect(&work, &shownWork))
         return;
 
     const auto scale = static_cast<float>(dpi) / 96.0f;
-    const auto layout = makeTooltipLayout(surface, text, light, (work.right - work.left) / scale,
-                                          (work.bottom - work.top) / scale);
+    Layout measured;
+    if (!content) {
+        measured = makeTooltipLayout(surface, key, light, (work.right - work.left) / scale, (work.bottom - work.top) / scale);
+        content = &measured;
+    }
+    const auto& layout = *content;
     const SIZE size{static_cast<LONG>(std::ceil(layout.width * scale)), static_cast<LONG>(std::ceil(layout.height * scale))};
     const auto gap = static_cast<LONG>((dpi * (pointer ? 6 : 8) + 95) / 96);
     const auto origin = placeTooltipOrigin(edges(bounds), edges(work), {anchor.x, anchor.y}, size.cx, size.cy, gap, placement);
@@ -103,7 +117,7 @@ void TooltipWindow::show(HWND owner, POINT anchor, UINT dpi, bool light, std::ws
     }
     if (!showing) ShowWindow(window, SW_SHOWNOACTIVATE);
     showing = true;
-    shownText = text;
+    shownText = key;
     shownDpi = dpi;
     lightTheme = light;
     shownPlacement = placement;

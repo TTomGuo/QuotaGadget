@@ -14,9 +14,9 @@ Persistent, draggable desktop widget for Windows and macOS that tracks live **Co
     </td>
     <td align="center" valign="middle">
       <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark-compact.png">
-        <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/light-compact.png">
-        <img alt="Compact mode" src="docs/screenshots/dark-compact.png" width="215">
+        <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark-tooltip-compact.png">
+        <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/light-tooltip-compact.png">
+        <img alt="Compact ring with its account card open" src="docs/screenshots/dark-tooltip-compact.png" width="215">
       </picture>
       <br><sub><b>Compact</b></sub>
       <br><br>
@@ -67,7 +67,7 @@ QuotaGadget discovers local accounts on first launch. In **Settings**, you can a
 | **Switch modes directly** | Double-click the floating card or pill body to switch between Normal and Compact, or choose a mode from the right-click menu. | Same gestures; Ctrl-click also opens the menu. |
 | **Toggle the flyout** | Click the taskbar strip body to open or close the anchored card. Drag the strip horizontally to reposition it. | Click the menu bar item to open or close the card beneath it. |
 | **Leave the flyout** | Click outside or press Esc to close. Drag the card to float where dropped, or choose **Float** in the toolbar or **Compact** in the right-click menu to return to its previous desktop position. | Same gestures and controls. |
-| **Inspect reset & tier** | Hover any account row or Compact ring | Hover any account row or Compact ring |
+| **Inspect an account** | Normal and the anchored flyout show the provider, tier badge, email, remaining quotas and reset countdowns directly. Hover a Compact or Taskbar ring to see the same account card. | Read the card in Normal or the menu-bar flyout, or hover a Compact ring. |
 | **Quick menu** | Right-click widget or tray icon | Right-click or `Ctrl`-click menu-bar icon or card |
 | **Move / Reorder** | Drag widget anywhere · Drag `⋮⋮` in **Settings** (`Esc` cancels) | Drag widget anywhere · Drag `⋮⋮` in **Settings** (`Esc` cancels) |
 | **Keep above other windows** | Toggle **Always on top** in **Settings** | Toggle **Always on top** in **Settings** |

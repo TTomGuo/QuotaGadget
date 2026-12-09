@@ -146,7 +146,7 @@ void savedResetBadgeTests() {
                 for (auto& row : config.rows) row.quota.savedResets = count;
                 const auto layout = makeLayout(config, view);
                 require(layout.width == empty.width && layout.height == empty.height &&
-                            (compact ? layout.height == 40 : layout.width == 156) &&
+                            (compact ? layout.height == 40 : layout.width == normalCardWidth) &&
                             layout.viewport == empty.viewport && layout.items.size() == empty.items.size() + 9,
                         "the three badges add only paint marks and preserve gadget dimensions");
                 for (size_t i = 0; i < layout.items.size(); ++i) {

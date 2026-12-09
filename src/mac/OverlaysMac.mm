@@ -81,9 +81,8 @@ NSPoint menuOrigin(NSPoint anchor, NSRect work, const Layout& menu, NSWindow* co
         [cursor set];
     }
     const int hovered = state.hoveredRow;
-    if (hovered >= 0 && static_cast<size_t>(hovered) < config.rows.size()) {
-        detail = makeMacTooltipLayout(formatAccountTooltip(config.rows[hovered], state.now), state.light,
-                                      NSWidth(work), NSHeight(work));
+    if (config.compact && hovered >= 0 && static_cast<size_t>(hovered) < config.rows.size()) {
+        detail = makeAccountHoverLayout(config.rows[hovered], state);
         const auto size = CGSizeMake(detail.width, detail.height);
         const auto origin = macTooltipOrigin(owner, work, size, config.compact);
         [tooltip setFrame:{origin, size} display:YES];

@@ -414,11 +414,15 @@ void GadgetWindow::hover(HWND ownerTarget, LPARAM point, const Hit& target) {
     POINT anchor{GET_X_LPARAM(point) + pixels(12, ownerTarget), GET_Y_LPARAM(point) + pixels(18, ownerTarget)};
     ClientToScreen(ownerTarget, &anchor);
     if ((strip || model.view.face == Face::Gadget) && target.action == Action::Detail && target.index >= 0) {
+        if (!strip && !model.config.compact) {
+            tooltip.hide();
+            return;
+        }
         const auto& row = model.config.rows.at(static_cast<size_t>(target.index));
-        const auto placement =
-            (model.config.compact || strip) ? TooltipPlacement::HorizontalBar : TooltipPlacement::SideWing;
-        tooltip.show(hwnd, anchor, strip ? taskbarDpi : dpi, strip ? stripView.light : model.view.light, formatAccountTooltip(row, model.view.now), placement,
-                     ownerTarget);
+        View hoverView = strip ? stripView : model.view;
+        hoverView.now = model.view.now;
+        tooltip.showLayout(hwnd, anchor, strip ? taskbarDpi : dpi, hoverView.light, makeAccountHoverLayout(row, hoverView),
+                           formatAccountTooltip(row, hoverView.now), TooltipPlacement::HorizontalBar, ownerTarget);
     } else {
         tooltip.show(hwnd, anchor, strip ? taskbarDpi : dpi, strip ? stripView.light : model.view.light, model.view.tooltip(target),
                      TooltipPlacement::Pointer, ownerTarget);

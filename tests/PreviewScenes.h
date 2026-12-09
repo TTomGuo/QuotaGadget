@@ -40,8 +40,8 @@ inline void populatePreviewSample(AppConfig& config, View& view) {
                                  "Ultra", "orbit@example.com"));
 }
 
-template<class Save, class Menu, class Tip>
-void renderStressPreviews(Save save, Menu menu, Tip tip) {
+template<class Save, class Menu>
+void renderStressPreviews(Save save, Menu menu) {
     AppConfig config;
     View view;
     populatePreviewSample(config, view);
@@ -62,7 +62,6 @@ void renderStressPreviews(Save save, Menu menu, Tip tip) {
     unavailable.quota = {};
     unavailable.quota.error = "Quota unavailable";
     unavailable.account.profileDir = L"QA_SYNTHETIC_PROFILE";
-    const auto offlineTip = formatAccountTooltip(unavailable, view.now);
     rows.push_back(rows[1]);
     rows.back().quota.email = "alex@work.dev";
     const auto settingsRows = rows;
@@ -94,9 +93,10 @@ void renderStressPreviews(Save save, Menu menu, Tip tip) {
                 view.hoveredRow = 0;
                 const auto offline = makeLayout(config, view);
                 scene(face + "offline", offline);
-                auto tooltip = tip(offlineTip, light);
-                scene(face + "tooltip", offline, &tooltip, compact ? 0 : offline.width + 8,
-                      compact ? offline.height + 8 : 0);
+                if (compact) {
+                    const auto tooltip = makeAccountHoverLayout(unavailable, view);
+                    scene(face + "tooltip", offline, &tooltip, 0, offline.height + 8);
+                }
                 rows = six;
                 view.maxWidth = 180;
                 view.maxHeight = 170;

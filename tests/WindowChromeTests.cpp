@@ -1,6 +1,7 @@
 #include "ui/GadgetWindow.h"
 #include "ProviderFixtures.h"
 #include <algorithm>
+#include <cmath>
 #include <dwmapi.h>
 #include <objbase.h>
 #include <stdexcept>
@@ -40,12 +41,12 @@ void windowChrome() {
     HoverBarWindow bar(tooltip);
     const UINT dpi = GetDpiForWindow(popup.hwnd);
     bar.show(popup.hwnd, dpi, false, 0, false);
-    const auto toolbarFor = [&](const HoverBarWindow& ownerBar) {
+    const auto popupFor = [&](const PopupHost& host) {
         HWND toolbar = GetWindow(popup.hwnd, GW_HWNDPREV);
-        while (toolbar && !ownerBar.ownsPointWindow(toolbar)) toolbar = GetWindow(toolbar, GW_HWNDPREV);
+        while (toolbar && !host.ownsPointWindow(toolbar)) toolbar = GetWindow(toolbar, GW_HWNDPREV);
         return toolbar;
     };
-    const auto toolbar = toolbarFor(bar);
+    const auto toolbar = popupFor(bar);
     require(toolbar && bar.visible(), "create native toolbar for a hidden test owner");
     const auto point = [](int x, UINT scale) { return MAKELPARAM(MulDiv(x, scale, 96), MulDiv(12, scale, 96)); };
     const auto settings = point(60, dpi), mode = point(38, dpi), refresh = point(16, dpi);
@@ -97,9 +98,19 @@ void windowChrome() {
         throw std::runtime_error("missing test account region");
     };
     hoverAction(Action::Detail);
-    require(card.tooltip.visible() && card.layout.maxScroll == 0, "account tooltip opens on a short Normal card");
-    card.message(WM_MOUSEWHEEL, MAKEWPARAM(0, -WHEEL_DELTA), 0);
-    require(card.tooltip.visible(), "scrolling an unscrollable Normal card preserves its open tooltip");
+    require(!card.tooltip.visible(), "Normal account hover leaves the card unobstructed");
+    const auto checkRichHover = [&](UINT scale) {
+        const auto layout = makeAccountHoverLayout(card.model.config.rows.front(), card.model.view);
+        RECT rect{};
+        require(card.tooltip.visible() && GetWindowRect(popupFor(card.tooltip), &rect) &&
+                    rect.right - rect.left == std::ceil(layout.width * scale / 96.f) &&
+                    rect.bottom - rect.top == std::ceil(layout.height * scale / 96.f),
+                "account hover opens the single-account card at the anchor DPI");
+    };
+    card.model.config.compact = true;
+    hoverAction(Action::Detail);
+    checkRichHover(card.dpi);
+    card.model.config.compact = false;
     card.model.view.setFace(Face::Settings);
     hoverAction(Action::ReorderAccount);
     require(!card.tooltip.visible(), "Settings reorder-row hover dismisses account detail");
@@ -381,7 +392,7 @@ void windowChrome() {
                 "taskbar visibility and fullscreen checks ignore Windows shell flyouts");
 
         // Place the floating window at the top-right before switching to Taskbar.
-        const int floatingX = monitor.rcWork.right - card.pixels(156);
+        const int floatingX = monitor.rcWork.right - card.pixels(normalCardWidth);
         const int floatingY = monitor.rcWork.top + 10;
         SetWindowPos(popup.hwnd, nullptr, floatingX, floatingY, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
         card.placedOrigin.reset();
@@ -417,13 +428,15 @@ void windowChrome() {
         card.arrange(true);
         const auto clickMode = [&](Action expected) {
             card.updateHoverBar();
-            const auto modeToolbar = toolbarFor(card.hoverBar);
+            const auto modeToolbar = popupFor(card.hoverBar);
             require(modeToolbar && card.hoverBar.visible(), "create the native mode toolbar");
             const auto spot = point(38, card.dpi);
             SendMessageW(modeToolbar, WM_LBUTTONDOWN, MK_LBUTTON, spot);
             SendMessageW(modeToolbar, WM_LBUTTONUP, 0, spot);
             require(selection(true) == expected, "middle slot dispatches the expected mode action");
         };
+        card.model.config.rows.push_back({{ProviderKind::Antigravity, {}}, {}});
+        card.model.config.rows.front().quota.windows = {{"Gemini 5h", 14, 0}};
         clickMode(Action::ModeCompact);
         require(card.model.config.displayStyle() == DisplayStyle::Compact && !card.hoverBar.visible(),
                 "Normal toolbar click switches to the Compact pill");
@@ -443,6 +456,8 @@ void windowChrome() {
             return rect.right;
         };
         const auto stripAt = [&](float x) { return MAKELPARAM(card.pixels(x, card.taskbarHwnd), card.pixels(21, card.taskbarHwnd)); };
+        SendMessageW(card.taskbarHwnd, WM_MOUSEHOVER, 0, stripAt(25));
+        checkRichHover(card.taskbarDpi);
         const LONG restWidth = stripWidth();
         const auto padding = stripAt(3); // Surface hit both before and after entering.
         SendMessageW(card.taskbarHwnd, WM_MOUSEMOVE, 0, padding);
@@ -508,8 +523,10 @@ void windowChrome() {
                     "the open flyout keeps the exact same frame when the strip returns to its resting width");
         };
         toggle(downPt);
-        require(card.model.view.barFlyout && card.layout.width == 156 && IsWindowVisible(popup.hwnd) &&
+        require(card.model.view.barFlyout && card.layout.width == normalCardWidth && IsWindowVisible(popup.hwnd) &&
                     card.taskbarHwnd == strip, "strip body opens a Normal flyout without replacing the strip");
+        SendMessageW(popup.hwnd, WM_MOUSEHOVER, 0, at(25));
+        require(!card.tooltip.visible(), "anchored Normal flyout does not duplicate the hovered card");
         verifyPinnedFlyout();
         SendMessageW(popup.hwnd, WM_KEYDOWN, VK_ESCAPE, 0);
         require(!IsWindowVisible(popup.hwnd) && card.taskbarHwnd == strip, "Escape hides only the card");
@@ -655,7 +672,7 @@ void resetMenuFixture(const std::wstring& home, const AccountSpec& account) {
         card.model.config.compact = compact;
         card.layout = makeLayout(card.model.config, card.model.view);
         const auto rowPoint = compact ? MAKELPARAM(card.pixels(94), card.pixels(20))
-                                      : MAKELPARAM(card.pixels(25), card.pixels(71));
+                                      : MAKELPARAM(card.pixels(25), card.pixels(90));
         bool above = false;
         const auto checkClearance = [&] {
             if (!compact) return;
@@ -754,7 +771,7 @@ void resetMenuFixture(const std::wstring& home, const AccountSpec& account) {
                 require(!card.tooltip.visible() && !card.resetStatusAnchor && card.model.view.status == expected,
                         "moving past four DIP in either axis restores normal hover");
                 SendMessageW(popup.hwnd, WM_MOUSEHOVER, 0, rowPoint);
-                require(card.tooltip.visible(), "normal account detail can show again after moving");
+                require(card.tooltip.visible() == compact, "after reset feedback, account hover follows the display mode");
                 target.quota.windows.back().usedPercent = 12;
                 card.model.view.resetting.reset();
                 card.model.options.isolated = false;

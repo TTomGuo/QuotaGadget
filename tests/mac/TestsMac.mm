@@ -121,8 +121,8 @@ void checkToolbarPointer(WidgetTestMacApp* app) {
     auto bar = (NSView*)app->bar;
     const auto detail = actionPoint(app->layout, Action::Detail);
     hover(card, detail);
-    if (!app->barPanel.visible || !app->tooltip.visible || NSCursor.currentCursor != NSCursor.arrowCursor)
-        throw std::runtime_error("account hover must open its detail and toolbar with an arrow cursor");
+    if (!app->barPanel.visible || app->tooltip.visible || NSCursor.currentCursor != NSCursor.arrowCursor)
+        throw std::runtime_error("account hover must open only its toolbar with an arrow cursor");
     const auto compact = actionPoint(app->toolbar, Action::ModeCompact);
     const auto gear = actionPoint(app->toolbar, Action::Settings);
     const auto pressed = [&] {
@@ -153,13 +153,15 @@ void checkToolbarPointer(WidgetTestMacApp* app) {
     hover(bar, compact);
     if (pressed() || app->model->config.compact)
         throw std::runtime_error("toolbar Escape must clear the press and discard the release");
+    app->model->config.rows.front().quota.windows = {{"Gemini 5h", 28, 0}};
     click(bar, compact);
     if (!app->model->config.compact || app->barPanel.visible)
         throw std::runtime_error("toolbar single click must switch to Compact and hide the toolbar");
     const auto refresh = actionPoint(app->layout, Action::Refresh);
     const auto menuBar = actionPoint(app->layout, Action::ModeTaskbar);
     hover(card, actionPoint(app->layout, Action::Detail));
-    if (!app->tooltip.visible || card.toolTip || app->barPanel.visible)
+    if (!app->tooltip.visible || card.toolTip || app->barPanel.visible || app->detail.width != normalCardWidth ||
+        std::ranges::none_of(app->detail.items, [](const Item& item) { return item.mark == Mark::Arc; }))
         throw std::runtime_error("Compact account detail must show only the custom tooltip");
     hover(card, refresh);
     if (![card.toolTip isEqualToString:@"Refresh"] || app->tooltip.visible || app->barPanel.visible ||
@@ -181,7 +183,7 @@ void checkToolbarPointer(WidgetTestMacApp* app) {
     clickStatus(app->statusItem.button, NSEventTypeLeftMouseUp);
     hover(card, actionPoint(app->layout, Action::Detail));
     const auto floatControl = actionPoint(app->toolbar, Action::ModeNormal);
-    if (!app->barPanel.visible || !app->model->view.barFlyout || floatControl.x != compact.x ||
+    if (!app->barPanel.visible || app->tooltip.visible || !app->model->view.barFlyout || floatControl.x != compact.x ||
         app->toolbar.hit(floatControl.x, floatControl.y).tip != L"Float")
         throw std::runtime_error("menu bar flyout must offer Float in the same toolbar slot as Compact");
     click(bar, floatControl);
@@ -264,7 +266,7 @@ void checkWidgetControls() {
     const auto spaces = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary;
     if ((panel.collectionBehavior & spaces) != spaces) throw std::runtime_error("widget Spaces behavior");
     const NSRect normal = panel.frame, work = panel.screen.visibleFrame;
-    if (app->layout.width != 156 || NSMaxX(normal) != NSMaxX(work) - 20 || NSMaxY(normal) != NSMaxY(work) - 20)
+    if (app->layout.width != normalCardWidth || NSMaxX(normal) != NSMaxX(work) - 20 || NSMaxY(normal) != NSMaxY(work) - 20)
         throw std::runtime_error("default top-right widget placement");
     auto container = panel.contentView;
     auto effect = (NSVisualEffectView*)container.subviews.firstObject;
@@ -447,7 +449,7 @@ void checkMenuBarFlyout(bool alwaysOnTop) {
     const auto y = std::min(NSMaxY(work), NSMinY(anchor)) - 6;
     const bool positioned = std::abs(NSMinX(panel.frame) - x) <= 1 && std::abs(NSMaxY(panel.frame) - y) <= 1 &&
         NSContainsRect(work, panel.frame);
-    if (!panel.visible || !app->model->view.barFlyout || app->layout.width != 156 || panel.level != NSStatusWindowLevel || !positioned) {
+    if (!panel.visible || !app->model->view.barFlyout || app->layout.width != normalCardWidth || panel.level != NSStatusWindowLevel || !positioned) {
         NSString* reason = [NSString stringWithFormat:
             @"status click anchors the full card below the button (visible %d, barFlyout %d, width %g, level %ld): "
             @"frame %@, anchor %@, work %@", panel.visible, app->model->view.barFlyout, app->layout.width, (long)panel.level,
@@ -567,7 +569,7 @@ void checkResetMenu() {
         };
         const auto open = [&] {
             [app arrange];
-            const NSPoint point = compact ? NSMakePoint(94, 20) : NSMakePoint(25, 71);
+            const NSPoint point = compact ? NSMakePoint(94, 20) : NSMakePoint(25, 90);
             if (compact)
                 [card mouseDown:mouse(card, point, NSEventTypeLeftMouseDown, 1, NSEventModifierFlagControl)];
             else

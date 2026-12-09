@@ -130,18 +130,20 @@ int renderMacPreviews(const char* directory) {
                     view.hoveredRow = -1;
                     const auto card = makeLayout(config, view);
                     save(dir / (prefix + (compact ? "compact.png" : "radial.png")), card);
-                    if (!compact)
+                    if (!compact) {
                         std::filesystem::copy_file(dir / (prefix + "radial.png"), dir / (prefix + "card.png"),
                                                    std::filesystem::copy_options::overwrite_existing);
+                        const auto bar = makeHoverBarLayout(light, true, compact, 0);
+                        save(dir / (prefix + "radial-hover.png"), card, nullptr, {}, &bar);
+                        continue;
+                    }
                     view.hoveredRow = 1;
                     const auto hovered = makeLayout(config, view);
-                    auto bar = makeHoverBarLayout(light, true, compact, 0);
-                    if (!compact) save(dir / (prefix + "radial-hover.png"), hovered, nullptr, {}, &bar);
-                    const auto tip = makeMacTooltipLayout(formatAccountTooltip(config.rows[1], view.now), light, 1000, 800);
-                    const auto owner = CGRectMake(compact ? 100 : 700, 500, hovered.width, hovered.height);
+                    const auto tip = makeAccountHoverLayout(config.rows[1], view);
+                    const auto owner = CGRectMake(100, 500, hovered.width, hovered.height);
                     const auto anchor = macTooltipOrigin(owner, CGRectMake(0, 0, 1000, 800), CGSizeMake(tip.width, tip.height), compact);
                     const CGPoint offset{anchor.x - CGRectGetMinX(owner), CGRectGetMaxY(owner) - anchor.y - tip.height};
-                    save(dir / (prefix + (compact ? "tooltip-compact.png" : "tooltip-normal.png")), hovered, &tip, offset, compact ? nullptr : &bar);
+                    save(dir / (prefix + "tooltip-compact.png"), hovered, &tip, offset);
                 }
                 view.hoveredRow = -1;
                 view.face = Face::Settings;
@@ -155,8 +157,7 @@ int renderMacPreviews(const char* directory) {
                 [&](const std::string& name, const Layout& base, const Layout* top, float x, float y, int dpi) {
                     save(dir / name, base, top, CGPointMake(x, y), nullptr, dpi);
                 },
-                [](const MenuItems& items, bool light, int) { return makeMacPopupMenuLayout(items, light, 0); },
-                [](std::wstring_view heading, bool light) { return makeMacTooltipLayout(heading, light, 800, 800); });
+                [](const MenuItems& items, bool light, int) { return makeMacPopupMenuLayout(items, light, 0); });
             return 0;
         } catch (const std::exception& ex) {
             std::fprintf(stderr, "Preview rendering failed: %s\n", ex.what());

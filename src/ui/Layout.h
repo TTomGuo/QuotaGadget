@@ -157,6 +157,8 @@ struct Layout {
 };
 Layout makeLayout(const AppConfig&, const View&);
 
+inline constexpr float normalCardWidth = 184;
+Layout makeAccountHoverLayout(const AccountRow& row, const View& view);
 Layout makeMenuBarLayout(const AppConfig&, const View&);
 inline constexpr float compactControlWidth = 22, compactControlsWidth = 2 * compactControlWidth + 3;
 inline constexpr float taskbarRestPadding = 6;

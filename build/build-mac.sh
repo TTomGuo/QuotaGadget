@@ -95,7 +95,7 @@ for arch in arm64 x86_64; do
             mkdir -p "$previews"
             "$obj/QuotaGadgetTests" --render-previews "$previews"
             for theme in dark light; do
-                for face in card radial radial-hover compact menubar settings menu reset-menu reset-confirm tooltip-normal tooltip-compact; do
+                for face in card radial radial-hover compact menubar settings menu reset-menu reset-confirm tooltip-compact; do
                     test -s "$previews/$theme-$face.png"
                 done
             done

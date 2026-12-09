@@ -103,7 +103,7 @@ void saveOpacityShowcase(Renderer& renderer, const std::wstring& path) {
     const auto settings = makeLayout(config, view);
     view.face = Face::Gadget;
     const auto cardHeight = makeLayout(config, view).height;
-    constexpr float dpi = 192, margin = 24, column = 180, caption = 28;
+    constexpr float dpi = 192, margin = 24, column = normalCardWidth + margin, caption = 28;
     const float row = cardHeight + caption + 12;
     const float settingsX = margin + 2 * column;
     const float width = settingsX + settings.width + margin;
@@ -153,17 +153,16 @@ void saveOpacityShowcase(Renderer& renderer, const std::wstring& path) {
     image.save(path, dpi);
 }
 
-void saveTooltipPreview(Renderer& renderer, Surface& surface, const AppConfig& config, View view,
+void saveTooltipPreview(Renderer& renderer, const AppConfig& config, View view,
                         const std::wstring& path) {
     view.hoveredRow = 1;
     const auto card = makeLayout(config, view);
-    const auto popup = makeTooltipLayout(surface, formatAccountTooltip(config.rows[1], view.now), view.light, 1000, 800);
+    const auto popup = makeAccountHoverLayout(config.rows[1], view);
     const auto pixels = [](float dip) { return static_cast<LONG>(std::ceil(dip * 2)); };
-    const LONG x = config.compact ? 200 : 1400, y = 200;
+    const LONG x = 200, y = 200;
     const ScreenEdges<LONG> owner{x, y, x + pixels(card.width), y + pixels(card.height)};
-    const auto mode = config.compact ? TooltipPlacement::HorizontalBar : TooltipPlacement::SideWing;
     const auto origin = placeTooltipOrigin(owner, {0, 0, 2000, 1600}, {}, pixels(popup.width), pixels(popup.height),
-                                           pixels(8), mode);
+                                           pixels(8), TooltipPlacement::HorizontalBar);
     savePreviewPng(renderer, card, path, &popup, {(origin.x - x) / 2.0f, (origin.y - y) / 2.0f});
 }
 } // namespace
@@ -279,9 +278,9 @@ int renderAllPreviews(const std::wstring& directory) {
                     const auto bar = makeHoverBarLayout(light, false, compact, 0);
                     savePreviewPng(renderer, card, joinPath(directory, prefix + L"radial-hover.png"), &bar,
                                    {card.width - bar.width, -bar.height});
+                } else {
+                    saveTooltipPreview(renderer, config, view, joinPath(directory, prefix + L"tooltip-compact.png"));
                 }
-                const auto tooltipName = prefix + (compact ? L"tooltip-compact.png" : L"tooltip-normal.png");
-                saveTooltipPreview(renderer, menuSurface, config, view, joinPath(directory, tooltipName));
             }
             config.theme = light ? "light" : "dark";
             view.face = Face::Settings;
@@ -303,8 +302,7 @@ int renderAllPreviews(const std::wstring& directory) {
             },
             [&](const MenuItems& items, bool light, int dpi) {
                 return makePopupMenuLayout(menuSurface, items, light, static_cast<UINT>(dpi), 0);
-            },
-            [&](std::wstring_view heading, bool light) { return makeTooltipLayout(menuSurface, heading, light, 800, 800); });
+            });
         return 0;
     } catch (...) {
         return 1;
