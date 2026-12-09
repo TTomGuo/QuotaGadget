@@ -133,17 +133,17 @@ std::wstring formatFreshnessAge(int64_t age) {
     return std::to_wstring(age / 86400) + L"d ago";
 }
 
-struct PrimaryWindows {
+struct PoolWindows {
     const QuotaWindow* five{};
     const QuotaWindow* week{};
     const QuotaWindow* other{};
     const QuotaWindow* single() const { return five ? five : week ? week : other; }
 };
 
-PrimaryWindows primaryWindows(const AccountRow& row) {
-    PrimaryWindows result;
-    for (const auto& window : row.quota.windows) {
-        if (row.account.provider == ProviderKind::Antigravity && quotaPool(window.name) != "Gemini") continue;
+PoolWindows poolWindows(const AccountQuota& quota, std::string_view pool) {
+    PoolWindows result;
+    for (const auto& window : quota.windows) {
+        if (!pool.empty() && quotaPool(window.name) != pool) continue;
         if (quotaPeriod(window.name) == QuotaPeriod::FiveHour)
             result.five = &window;
         else if (quotaPeriod(window.name) == QuotaPeriod::Weekly)
@@ -171,7 +171,7 @@ struct GadgetBuilder : Builder {
         text({107, y, 38, 19}, formatCountdown(w.resetEpoch, v.now), 11, Ink::SecondaryText, false, Align::Right)
             .mono = true;
     }
-    void gaugeIcon(const AccountRow& row, const PrimaryWindows& windows, Rect gauge, float stroke, float icon) {
+    void gaugeArcs(const PoolWindows& windows, Rect gauge, float stroke) {
         auto arc = [&](const QuotaWindow& w, float start, float sweep) {
             auto& item = add(Mark::Arc, gauge);
             item.radius = (gauge.w - stroke) / 2;
@@ -188,8 +188,14 @@ struct GadgetBuilder : Builder {
         } else if (const auto* single = windows.single()) {
             arc(*single, -90, 360);
         }
+    }
+    static Rect gaugeCenter(Rect gauge, float icon) {
         const float inset = (gauge.w - icon) / 2;
-        const Rect center{gauge.x + inset, gauge.y + inset, icon, icon};
+        return {gauge.x + inset, gauge.y + inset, icon, icon};
+    }
+    void gaugeIcon(const AccountRow& row, const PoolWindows& windows, Rect gauge, float stroke, float icon) {
+        gaugeArcs(windows, gauge, stroke);
+        const auto center = gaugeCenter(gauge, icon);
         if (v.resetting == row.account) add(Mark::Refresh, center, Ink::Accent).angle = v.spin;
         else add(providerMark(row.account.provider), center);
         if (row.quota.savedResets > 0) resetBadge(gauge, row.quota.savedResets);
@@ -242,7 +248,7 @@ struct GadgetBuilder : Builder {
             }
             const auto& row = cfg.rows[i];
             const bool ag = row.account.provider == ProviderKind::Antigravity;
-            const auto windows = primaryWindows(row);
+            const auto windows = poolWindows(row.quota, ag ? "Gemini" : "");
             const float top = y;
             const bool hovered = static_cast<int>(i) == v.hoveredRow;
             const auto highlight = out.items.size();
@@ -270,24 +276,21 @@ struct GadgetBuilder : Builder {
             }
             y += 38;
             if (ag) {
-                const float subTop = y + 4;
-                bool first = true;
-                forEachQuotaWindow(row.quota, [&](const QuotaWindow& w) {
-                    if (quotaPool(w.name) != "Claude") return;
-                    if (first) {
-                        y = subTop;
-                        text({15, y, 34, 19}, L"Claude", 10.0f, Ink::SecondaryText);
+                const auto claude = poolWindows(row.quota, "Claude");
+                if (const auto* single = claude.single()) {
+                    const float subTop = y + 4;
+                    const bool dual = claude.five && claude.week;
+                    const Rect gauge{16, subTop + (dual ? 5 : 0), 28, 28};
+                    gaugeArcs(claude, gauge, 3);
+                    add(Mark::Claude, gaugeCenter(gauge, 13));
+                    if (dual) {
+                        radialValue(*claude.five, L"5h", subTop);
+                        radialValue(*claude.week, L"Wk", subTop + 19);
+                    } else {
+                        radialValue(*single, claude.five ? L"5h" : claude.week ? L"Wk" : L"", subTop + 4.5f);
                     }
-                    const auto kind = quotaPeriod(w.name);
-                    radialValue(w,
-                                kind == QuotaPeriod::FiveHour ? L"5h"
-                                : kind == QuotaPeriod::Weekly ? L"Wk"
-                                                              : L"",
-                                y);
-                    first = false;
-                    y += 19;
-                });
-                if (!first) add(Mark::Box, {11, subTop + 3, 2, y - subTop - 6}, Ink::Secondary, 1).opacity = .45f;
+                    y = subTop + (dual ? 38 : 28);
+                }
             }
             if (hovered) out.items[highlight].rect.h = y - top + 8;
             const float hitTop = i == 0 ? top : top - 5.5f;
@@ -321,11 +324,12 @@ struct GadgetBuilder : Builder {
         for (size_t i = 0; i < cfg.rows.size() && x < controlsX; ++i, x += pitch) {
             if (x + pitch <= out.viewport.x) continue;
             const auto& row = cfg.rows[i];
-            const auto windows = primaryWindows(row);
+            const bool ag = row.account.provider == ProviderKind::Antigravity;
+            const auto windows = poolWindows(row.quota, ag ? "Gemini" : "");
             if (static_cast<int>(i) == v.hoveredRow) box({x - 3, 4, pitch - 2, 32}, Ink::Tonal, 14);
             const Rect gauge{x, 7, 26, 26};
             gaugeIcon(row, windows, gauge, 2.8f, 13);
-            if (row.account.provider == ProviderKind::Antigravity) claudeWarning(gauge, row.quota);
+            if (ag) claudeWarning(gauge, row.quota);
             const Rect value{x + 29, 5, 36, out.height - 10};
             const auto* primary = windows.single();
             if (windows.five && windows.week && remainingPercent(*windows.week) <= remainingPercent(*windows.five))

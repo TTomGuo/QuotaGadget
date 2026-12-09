@@ -17,6 +17,33 @@ const Item& textItem(const Layout& layout, std::wstring_view value) {
     return *it;
 }
 
+void checkClaudeGauge(const Layout& layout, float subTop, std::initializer_list<float> fractions) {
+    const bool dual = fractions.size() == 2;
+    const float subBottom = subTop + (dual ? 38 : 28);
+    const Rect gauge{16, subTop + (dual ? 5 : 0), 28, 28};
+    auto fraction = fractions.begin();
+    int icons = 0;
+    for (const auto& item : layout.items) {
+        require(item.mark != Mark::Text || item.text != L"Claude", "no standalone Claude label");
+        if (item.rect.y < subTop || item.rect.y >= subBottom) continue;
+        require(item.mark != Mark::Box && item.mark != Mark::Refresh, "no rail, badge or spinner in the Claude sub-row");
+        if (item.mark == Mark::Claude) {
+            ++icons;
+            require(item.rect == Rect{23.5f, gauge.y + 7.5f, 13, 13} && item.clipped,
+                    "Claude artwork is centered in the mini-gauge on the primary axis");
+        } else if (item.mark == Mark::Arc) {
+            const bool top = fraction == fractions.begin();
+            require(fraction != fractions.end() && item.rect == gauge && item.size == 3 && item.radius == 12.5f &&
+                        item.angle == (dual ? (top ? -140 : 190) : -90) &&
+                        item.sweep == (dual ? (top ? 100 : -200) : 360) && item.clipped &&
+                        std::abs(item.fraction - *fraction) < .0001f,
+                    "Claude mini-arcs match the primary arc angles and show their own pool's remaining quota");
+            ++fraction;
+        }
+    }
+    require(fraction == fractions.end() && icons == 1, "Claude sub-row has the expected arcs and one icon");
+}
+
 Layout arcScene(bool light) {
     AppConfig config;
     config.rows = {{{ProviderKind::Codex, {}}, {}}, {{ProviderKind::Antigravity, {}}, {}},
@@ -33,7 +60,7 @@ Layout arcScene(bool light) {
     auto scene = makeLayout(config, view);
     scene.glass = false;
     std::erase_if(scene.items, [](const Item& item) { return item.mark != Mark::Arc; });
-    require(scene.items.size() == 9, "render full, empty and partial single rings and three split gauges");
+    require(scene.items.size() == 10, "render full, empty and partial single rings, a mini-ring and three split gauges");
     require(scene.height * 2 <= 800, "arc pixel fixture fits the 192-DPI bitmap");
     return scene;
 }
@@ -65,23 +92,24 @@ void checkArcPixels(const Layout& scene, Sample sample) {
     for (double angle : {-90.0, 0.0, 90.0, 180.0}) {
         check(scene.items[0], angle, opaque(quotaGradient(scene.light, 1.f, true)),
               "full quota paints the active ellipse at every cardinal point");
-        check(scene.items[7], angle, track, "zero quota paints the recessed ellipse at every cardinal point");
+        check(scene.items[8], angle, track, "zero quota paints the recessed ellipse at every cardinal point");
     }
-    active(scene.items[8], -90, 360, .60f);
-    check(scene.items[8], -100, track, "the track precedes the 12 o'clock start");
-    check(scene.items[8], 116, opaque(quotaGradient(scene.light, .60f, true)),
+    active(scene.items[9], -90, 360, .60f);
+    check(scene.items[9], -100, track, "the track precedes the 12 o'clock start");
+    check(scene.items[9], 116, opaque(quotaGradient(scene.light, .60f, true)),
           "the active arc extends past the bottom toward its 126-degree tip");
-    check(scene.items[8], 136, track, "the track follows the 126-degree tip");
+    check(scene.items[9], 136, track, "the track follows the 126-degree tip");
     active(scene.items[1], -140, 100, .42f);
     active(scene.items[2], 190, -200, .10f);
+    active(scene.items[3], -90, 360, .84f);
     for (double angle : {-140.0, -90.0, -40.0})
-        check(scene.items[3], angle, track, "zero quota leaves only the recessed track, including its start");
-    active(scene.items[4], 190, -200, .0005f);
-    check(scene.items[4], 192, opaque(quotaGradient(scene.light, .0005f, true)),
+        check(scene.items[4], angle, track, "zero quota leaves only the recessed track, including its start");
+    active(scene.items[5], 190, -200, .0005f);
+    check(scene.items[5], 192, opaque(quotaGradient(scene.light, .0005f, true)),
           "a sub-degree active arc has a visible rounded cap behind its start");
-    active(scene.items[5], -140, 100, 1.f);
-    active(scene.items[6], 190, -200, 1.f);
-    for (size_t top : {1, 3, 5})
+    active(scene.items[6], -140, 100, 1.f);
+    active(scene.items[7], 190, -200, 1.f);
+    for (size_t top : {1, 4, 6})
         for (double angle : {-155.0, -25.0})
             check(scene.items[top], angle, {}, "both 30-degree breaks between window arcs are transparent");
 }
@@ -453,8 +481,9 @@ void radialLayoutTests() {
             "the normal stack has a narrow frameless surface");
     std::vector<Item> arcs, icons, dividers;
     for (const auto& e : layout.items) {
-        if (e.mark == Mark::Arc) arcs.push_back(e);
-        if (e.mark == Mark::Claude || e.mark == Mark::Codex || e.mark == Mark::Antigravity) icons.push_back(e);
+        if (e.mark == Mark::Arc && e.rect.w == 38) arcs.push_back(e);
+        if ((e.mark == Mark::Claude || e.mark == Mark::Codex || e.mark == Mark::Antigravity) && e.rect.w == 16)
+            icons.push_back(e);
         if (e.ink == Ink::Divider) dividers.push_back(e);
         require(e.mark != Mark::Gear && e.mark != Mark::Refresh && e.mark != Mark::Collapse,
                 "radial at rest is chrome-free");
@@ -490,12 +519,10 @@ void radialLayoutTests() {
             if (item.text == label && item.rect.y == y) return item.rect.x;
         return -1.0f;
     };
-    const auto& claude = textItem(layout, L"Claude");
-    require(claude.rect.x == 15 && claude.rect.w == 34 && claude.size == 10.0f && !claude.bold &&
-                claude.ink == Ink::SecondaryText && std::ranges::any_of(layout.items, [&](const Item& item) {
-                    return item.mark == Mark::Box && item.ink == Ink::Secondary && item.opacity == .45f &&
-                           item.radius == 1 && item.rect == Rect{11, claude.rect.y + 3, 2, 32};
-                }), "the indented Claude group has a rail spanning both sub-rows");
+    const float agTop = arcs[2].rect.y;
+    const float subTop = agTop + 42;
+    checkClaudeGauge(layout, subTop, {.01f, .88f});
+    require(arcs.back().rect.y == subTop + 38 + 11, "dual Claude windows add 38 DIP before the next divider gap");
     const auto first5h = labelX(textItem(layout, L"86%").rect.y, L"5h");
     require(first5h >= 0 && first5h == labelX(textItem(layout, L"74%").rect.y, L"5h") &&
                 first5h == labelX(textItem(layout, L"100%").rect.y, L"Wk") &&
@@ -514,9 +541,9 @@ void radialLayoutTests() {
                     }),
             "right-aligned metrics include full countdowns");
     require(textItem(layout, L"Quota unavailable").ink == Ink::SecondaryText &&
-                textItem(layout, L"Claude").rect.y == textItem(layout, L"1%").rect.y &&
+                textItem(layout, L"1%").rect.y == subTop &&
                 textItem(layout, L"1%").rect.x == textItem(layout, L"100%").rect.x &&
-                textItem(layout, L"88%").rect.y > textItem(layout, L"1%").rect.y,
+                textItem(layout, L"88%").rect.y == subTop + 19,
             "provider error and both secondary pool windows");
     require(std::ranges::none_of(layout.items,
                          [](const Item& item) { return item.text == L"Max" || item.text == L"second"; }),
@@ -548,6 +575,17 @@ void radialLayoutTests() {
                 layout.togglesOnDoubleClick(135, 15, view.face) &&
                 !layout.togglesOnDoubleClick(156, 15, view.face),
             "double-click anywhere on the normal body toggles compact mode");
+    const Hit agDetail{Action::Detail, 2, {}};
+    auto pointerView = view;
+    pointerView.setPointer(layout.hit(30, subTop + 19));
+    const auto agHovered = makeLayout(cfg, pointerView);
+    const auto agHighlight = std::ranges::find(agHovered.items, Ink::Tonal, &Item::ink);
+    require(std::ranges::count(agHovered.items, Ink::Tonal, &Item::ink) == 1 && agHighlight->mark == Mark::Box &&
+                agHighlight->rect == Rect{5, agTop - 4, 146, 88} &&
+                std::ranges::count(agHovered.regions, agDetail, &Region::hit) == 1 &&
+                agHovered.hit(30, agTop + 19) == agDetail && agHovered.hit(30, subTop - 2) == agDetail &&
+                agHovered.hit(30, subTop + 37.75f) == agDetail && agHovered.regions == layout.regions,
+            "Gemini and Claude share one hover highlight and detail region across the entire row");
     view.maxHeight = 100;
     view.scroll = 9999;
     const auto scrolled = makeLayout(cfg, view);
@@ -572,7 +610,7 @@ void radialLayoutTests() {
             microIcons.push_back(item);
     }
     require(microArcs.size() == arcs.size() && microIcons.size() == icons.size(),
-            "both modes show the same providers and windows");
+            "Compact shows only the same primary providers and windows as Normal");
     for (size_t i = 0; i < microArcs.size(); ++i) {
         const auto& arc = microArcs[i];
         const auto& icon = microIcons[iconIndices[i]];
@@ -765,14 +803,46 @@ void radialLayoutTests() {
             "overflow scroll keeps the final account and both controls within reach");
 #endif
 
-    cfg.compact = false;
     cfg.rows = {cfg.rows[2]};
-    cfg.rows[0].quota.windows = {{"Claude/GPT", 44, now + 60}};
+    auto& agRow = cfg.rows.front();
     view.scroll = 0;
-    const auto secondaryOnly = makeLayout(cfg, view);
-    require(textItem(secondaryOnly, L"Gemini unavailable").rect.h == 38 &&
-                textItem(secondaryOnly, L"56%").rect.y == textItem(secondaryOnly, L"Claude").rect.y,
-            "a secondary-only Antigravity account reports both pool states");
+    constexpr float singleAccountSubTop = 12 + 38 + 4;
+    for (const auto& [name, label] : {std::pair{"Claude 5h", L"5h"}, std::pair{"Claude Wk", L"Wk"},
+                                     std::pair{"Claude/GPT", L""}}) {
+        for (bool geminiAvailable : {false, true}) {
+            cfg.compact = false;
+            agRow.quota.windows = {{name, 44, now + 9 * 60}};
+            if (geminiAvailable) agRow.quota.windows.push_back({"Gemini", 60, 0});
+            auto resetView = view;
+            resetView.resetting = agRow.account;
+            agRow.quota.savedResets = 2;
+            const auto normal = makeLayout(cfg, resetView);
+            checkClaudeGauge(normal, singleAccountSubTop, {.56f});
+            constexpr float valueY = singleAccountSubTop + 4.5f;
+            require(normal.height == singleAccountSubTop + 28 + 12 &&
+                        std::ranges::count(normal.items, Mark::Arc, &Item::mark) == (geminiAvailable ? 2 : 1) &&
+                        std::ranges::count(normal.items, Mark::Refresh, &Item::mark) == 1 &&
+                        textItem(normal, L"2").rect.y < singleAccountSubTop &&
+                        textItem(normal, L"56%").rect == Rect{70, valueY, 35, 19} &&
+                        textItem(normal, L"9m").rect == Rect{107, valueY, 38, 19},
+                    "single Claude window centers its metrics; the primary ring alone gets reset decoration");
+            if (*label)
+                require(textItem(normal, label).rect == Rect{52, valueY, 18, 19}, "single Claude period is centered");
+            else
+                require(std::ranges::none_of(normal.items, [&](const Item& item) {
+                            return item.mark == Mark::Text && item.rect.x == 52 && item.rect.y == valueY;
+                        }), "non-period Claude window has no period label");
+            if (!geminiAvailable)
+                require(textItem(normal, L"Gemini unavailable").rect.h == 38, "Normal keeps the Gemini unavailable state");
+            agRow.quota.savedResets = 0;
+            cfg.compact = true;
+            const auto pill = makeLayout(cfg, view);
+            require(std::ranges::count(pill.items, Mark::Arc, &Item::mark) == (geminiAvailable ? 1 : 0) &&
+                        std::ranges::count(pill.items, Mark::Claude, &Item::mark) == 0 &&
+                        textItem(pill, geminiAvailable ? L"40%" : L"—").rect.h == 30,
+                    "Compact displays the primary Gemini value or a dash, never the Claude gauge");
+        }
+    }
     const auto checkSingleGemini = [&](std::initializer_list<QuotaWindow> windows, float fraction,
                                        std::wstring_view label) {
         cfg.rows.front().quota.windows = windows;
@@ -782,7 +852,7 @@ void radialLayoutTests() {
             std::vector<Item> gauges;
             for (const auto& item : surface.items)
                 if (item.mark == Mark::Arc) gauges.push_back(item);
-            require(gauges.size() == 1 && gauges[0].angle == -90 && gauges[0].sweep == 360 &&
+            require(gauges.size() == (compactMode ? 1u : 2u) && gauges[0].angle == -90 && gauges[0].sweep == 360 &&
                         std::abs(gauges[0].fraction - fraction) < .0001f,
                     "a single Gemini window fills a circle from 12 o'clock in both modes");
             if (compactMode)
@@ -792,15 +862,23 @@ void radialLayoutTests() {
     checkSingleGemini({{"Gemini Weekly", 7, 0}, {"Claude Wk", 97, 0}}, .93f, L"93%");
     checkSingleGemini({{"Claude 5h", 50, 0}, {"Gemini", 60, 0}}, .4f, L"40%");
     checkSingleGemini({{"Claude/GPT", 31, 0}, {"Gemini 5h", 19, 0}, {"Gemini", 56, 0}}, .81f, L"81%");
-    cfg.rows.front().quota.windows = {{"Claude/GPT 5h", 84, 0}, {"Claude Wk", 6, 0}};
-    for (bool compactMode : {false, true}) {
-        cfg.compact = compactMode;
-        const auto surface = makeLayout(cfg, view);
-        require(std::ranges::none_of(surface.items,
-                             [](const Item& item) { return item.mark == Mark::Arc; }),
-                "Claude-only Antigravity has no quota arc in either mode");
-        if (compactMode) textItem(surface, L"—");
-    }
+    agRow.quota.windows = {{"Claude/GPT 5h", 84, 0}, {"Claude Wk", 6, 0}};
+    cfg.setDisplayStyle(DisplayStyle::Normal);
+    const auto claudeOnly = makeLayout(cfg, view);
+    checkClaudeGauge(claudeOnly, singleAccountSubTop, {.16f, .94f});
+    require(std::ranges::count(claudeOnly.items, Mark::Arc, &Item::mark) == 2 &&
+                textItem(claudeOnly, L"Gemini unavailable").rect.h == 38,
+            "Claude-only Antigravity has two mini-arcs and an unavailable Gemini state in Normal");
+    const auto checkClaudeOnlyPill = [&](DisplayStyle style) {
+        cfg.setDisplayStyle(style);
+        const auto pill = makeLayout(cfg, view);
+        require(std::ranges::count(pill.items, Mark::Arc, &Item::mark) == 0 && textItem(pill, L"—").rect.h == 30,
+                "Claude-only Antigravity has a dash and no quota arc in Compact-style modes");
+    };
+    checkClaudeOnlyPill(DisplayStyle::Compact);
+#ifdef _WIN32
+    checkClaudeOnlyPill(DisplayStyle::Taskbar);
+#endif
     constexpr std::array positions{0.f, .2f, .42f, .68f, 1.f};
     constexpr std::array<uint32_t, 5> dark{0xf38ba8, 0xfab387, 0xf9e2af, 0xaee4a2, 0x94e3ae};
     constexpr std::array<uint32_t, 5> light{0xc81e40, 0xbd3c18, 0xb45309, 0x27753b, 0x047857};
