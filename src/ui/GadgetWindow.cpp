@@ -293,7 +293,8 @@ LRESULT GadgetWindow::inputMessage(HWND window, UINT msg, WPARAM wp, LPARAM lp) 
     case WM_LBUTTONDBLCLK:
         if (hit(lp, window).action == Action::SetOpacity) return inputMessage(window, WM_LBUTTONDOWN, wp, lp);
         if (strip) return inputMessage(window, WM_LBUTTONDOWN, wp, lp);
-        if (drawing.togglesOnDoubleClick(dips(GET_X_LPARAM(lp)), dips(GET_Y_LPARAM(lp)), model.view.face))
+        if (!model.view.barFlyout &&
+            drawing.togglesOnDoubleClick(dips(GET_X_LPARAM(lp)), dips(GET_Y_LPARAM(lp)), model.view.face))
             activate({Action::ToggleCompact, -1, {}});
         return 0;
     case WM_KEYDOWN:

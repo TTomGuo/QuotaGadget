@@ -367,6 +367,7 @@ void GadgetWindow::releasePointer() {
     captured = false;
     pressed = {};
     model.view.setPointer({});
+    stripView.setPointer({});
     moved = false;
     const HWND target = GetCapture();
     if (GetCapture() == hwnd || (taskbarHwnd && GetCapture() == taskbarHwnd)) ReleaseCapture();

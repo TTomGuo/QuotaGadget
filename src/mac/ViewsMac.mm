@@ -192,7 +192,8 @@ Layout cardLayout(const AppConfig& config, const View& state) {
         const NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
         const Hit hit = drawing->hit(p.x, p.y);
         if (hit.action == down.action && hit.index == down.index) {
-            if (!isBar && event.clickCount == 2 && drawing->togglesOnDoubleClick(p.x, p.y, owner->model->view.face))
+            if (!isBar && !owner->model->view.barFlyout && event.clickCount == 2 &&
+                drawing->togglesOnDoubleClick(p.x, p.y, owner->model->view.face))
                 [owner activate:{Action::ToggleCompact, -1, {}}];
             else [owner activate:hit];
         }

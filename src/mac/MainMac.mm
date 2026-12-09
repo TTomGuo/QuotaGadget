@@ -33,7 +33,6 @@ using namespace qg;
     card.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     cardEffect.autoresizingMask = card.autoresizingMask;
     cardPanel = panel(container, YES);
-    cardPanel.level = model->config.alwaysOnTop ? NSFloatingWindowLevel : NSNormalWindowLevel;
     cardPanel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary;
     [self createOverlays];
     if (!model->options.noTray) {
@@ -80,10 +79,7 @@ using namespace qg;
     (void)notification;
     if (closing) return;
     [self arrange];
-    if (model->config.alwaysOnTop && cardPanel.visible) {
-        cardPanel.level = NSFloatingWindowLevel;
-        [cardPanel orderFrontRegardless];
-    }
+    if (model->config.alwaysOnTop && cardPanel.visible) [cardPanel orderFrontRegardless];
 }
 - (void)animate {
     if (animation) return;
@@ -111,7 +107,7 @@ using namespace qg;
             @[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]];
         View barView;
         barView.light = config.lightTheme([appearance isEqualToString:NSAppearanceNameAqua]);
-        statusItem.length = NSVariableStatusItemLength;
+        if (statusItem.length != NSVariableStatusItemLength) statusItem.length = NSVariableStatusItemLength;
         button.image = renderMenuBarImage(makeMenuBarLayout(config, barView));
     } else if (!button.image.isTemplate) {
         statusItem.length = NSSquareStatusItemLength;
@@ -133,6 +129,7 @@ using namespace qg;
     [self updateStatusItem];
     const bool docked = config.taskbar && statusItem;
     const bool anchored = docked && (state.barFlyout || state.face == Face::Settings);
+    cardPanel.level = anchored ? NSStatusWindowLevel : (config.alwaysOnTop ? NSFloatingWindowLevel : NSNormalWindowLevel);
     const bool firstLayout = layout.height == 0;
     auto primary = NSScreen.screens.firstObject;
     auto screen = firstLayout ? primary : (cardPanel.screen ?: primary);
@@ -167,8 +164,9 @@ using namespace qg;
         topLeft = NSMakePoint(NSMaxX(work) - layout.width - 20, NSMaxY(work) - 20);
     if (anchored && !card->moved) {
         NSView* button = statusItem.button;
+        [button.window layoutIfNeeded];
         const NSRect rect = [button.window convertRectToScreen:[button convertRect:button.bounds toView:nil]];
-        topLeft = NSMakePoint(NSMidX(rect) - layout.width / 2, NSMinY(rect) - 6);
+        topLeft = NSMakePoint(NSMidX(rect) - layout.width / 2, std::min(NSMaxY(work), NSMinY(rect)) - 6);
     }
     NSRect frame = NSMakeRect(topLeft.x, topLeft.y - layout.height, layout.width, layout.height);
     if (!card->moved) {
@@ -189,9 +187,9 @@ using namespace qg;
     card.needsDisplay = YES;
     [statusItem.button highlight:anchored];
     if (docked) {
-
         if (anchored && !cardPanel.visible) {
-            [cardPanel makeKeyAndOrderFront:nil];
+            [cardPanel orderFrontRegardless];
+            [cardPanel makeKeyWindow];
             [cardPanel makeFirstResponder:card];
         } else if (!anchored && cardPanel.visible) [cardPanel orderOut:nil];
     }
@@ -297,7 +295,6 @@ using namespace qg;
         break;
     case Action::AlwaysOnTop:
         model->toggleSetting(model->config.alwaysOnTop);
-        cardPanel.level = model->config.alwaysOnTop ? NSFloatingWindowLevel : NSNormalWindowLevel;
         break;
     case Action::ToggleStartup:
         model->toggleStartup(setLaunchAtStartup, L"Check Login Items in System Settings.");

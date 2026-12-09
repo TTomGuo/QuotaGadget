@@ -395,34 +395,59 @@ void checkWidgetControls() {
         [button.toolTip componentsSeparatedByString:@"\n"].count != rows.size())
         throw std::runtime_error("status item must keep all six account summaries past the Windows size limit");
 }
-void checkMenuBarFlyout() {
+void checkMenuBarFlyout(bool alwaysOnTop) {
     WidgetFixture fixture;
     auto app = fixture.app;
+    app->model->config.alwaysOnTop = alwaysOnTop;
     app->model->config.rows.front().quota.windows = {{"Gemini 5h", 28, 0}, {"Claude Wk", 90, 0}};
     fixture.launch();
     auto button = app->statusItem.button;
     auto panel = app->cardPanel;
     const NSRect floating = panel.frame;
-    [app activate:{Action::ModeTaskbar, -1, {}}];
-    require(loadConfigFile(fixture.path).taskbar && !panel.visible && !button.image.isTemplate &&
-                NSEqualSizes(button.image.size, NSMakeSize(66, 22)), "docking replaces the status symbol with quota");
+    const auto floatingLevel = alwaysOnTop ? NSFloatingWindowLevel : NSNormalWindowLevel;
+    const auto dock = [&] {
+        [app activate:{Action::ModeTaskbar, -1, {}}];
+        require(loadConfigFile(fixture.path).taskbar && !panel.visible && !button.image.isTemplate &&
+                    NSEqualSizes(button.image.size, NSMakeSize(66, 22)), "docking replaces the status symbol with quota");
+        NSDate* deadline = [NSDate dateWithTimeIntervalSinceNow:1];
+        while (NSWidth(button.bounds) < 66 && deadline.timeIntervalSinceNow > 0)
+            [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
+        require(NSWidth(button.bounds) >= 66, "status button did not resize to fit the quota image");
+    };
+    dock();
     clickStatus(button, NSEventTypeLeftMouseUp);
-    NSRect anchor = [button.window convertRectToScreen:[button convertRect:button.bounds toView:nil]];
-    NSRect work = button.window.screen.visibleFrame;
+    const NSRect anchor = [button.window convertRectToScreen:[button convertRect:button.bounds toView:nil]];
+    const NSRect work = button.window.screen.visibleFrame;
     const auto x = std::clamp(NSMidX(anchor) - NSWidth(panel.frame) / 2, NSMinX(work), NSMaxX(work) - NSWidth(panel.frame));
-    require(panel.visible && app->model->view.barFlyout && app->layout.width == 156 &&
-                std::abs(NSMinX(panel.frame) - x) <= 1 && std::abs(NSMaxY(panel.frame) - NSMinY(anchor) + 6) <= 1 &&
-                NSContainsRect(work, panel.frame), "status click anchors the full card below the button");
+    const auto y = std::min(NSMaxY(work), NSMinY(anchor)) - 6;
+    const bool positioned = std::abs(NSMinX(panel.frame) - x) <= 1 && std::abs(NSMaxY(panel.frame) - y) <= 1 &&
+        NSContainsRect(work, panel.frame);
+    if (!panel.visible || !app->model->view.barFlyout || app->layout.width != 156 || panel.level != NSStatusWindowLevel || !positioned) {
+        NSString* reason = [NSString stringWithFormat:
+            @"status click anchors the full card below the button (visible %d, barFlyout %d, width %g, level %ld): "
+            @"frame %@, anchor %@, work %@", panel.visible, app->model->view.barFlyout, app->layout.width, (long)panel.level,
+            NSStringFromRect(panel.frame), NSStringFromRect(anchor), NSStringFromRect(work)];
+        throw std::runtime_error(reason.UTF8String);
+    }
+    for (const auto point : {NSMakePoint(25, 5), actionPoint(app->layout, Action::Detail)}) {
+        require(app->layout.togglesOnDoubleClick(point.x, point.y, Face::Gadget), "double-click fixture must hit the card");
+        click(app->card, point, 2);
+        require(panel.visible && app->model->view.barFlyout && app->model->config.displayStyle() == DisplayStyle::Taskbar,
+                "double-click inside the flyout must not undock it");
+    }
+    [NSWorkspace.sharedWorkspace.notificationCenter postNotificationName:NSWorkspaceDidWakeNotification object:nil];
+    require(panel.visible && panel.level == NSStatusWindowLevel, "wake must retain the anchored flyout level");
     escape(app->card);
     require(!panel.visible && !app->model->view.barFlyout, "Escape dismisses the anchored card");
     [app activate:{Action::Settings, -1, {}}];
-    require(panel.visible && app->model->view.face == Face::Settings, "Settings opens while docked");
+    require(panel.visible && panel.level == NSStatusWindowLevel && app->model->view.face == Face::Settings,
+            "Settings opens at the anchored level while docked");
     [app applicationDidResignActive:[NSNotification notificationWithName:NSApplicationDidResignActiveNotification object:NSApp]];
     require(!panel.visible && !button.image.isTemplate, "resigning active closes Settings without undocking");
     [app activate:{Action::ModeNormal, -1, {}}];
-    require(panel.visible && NSEqualRects(panel.frame, floating) && button.image.isTemplate,
-            "Float restores the original desktop frame and monochrome symbol");
-    [app activate:{Action::ModeTaskbar, -1, {}}];
+    require(panel.visible && panel.level == floatingLevel && NSEqualRects(panel.frame, floating) && button.image.isTemplate,
+            "Float restores the original window level, desktop frame and monochrome symbol");
+    dock();
     clickStatus(button, NSEventTypeLeftMouseUp);
     const auto row = actionPoint(app->layout, Action::Detail);
     [app->card mouseDown:mouse(app->card, row, NSEventTypeLeftMouseDown)];
@@ -432,7 +457,8 @@ void checkMenuBarFlyout() {
     const auto saved = loadConfigFile(fixture.path);
     require(saved.displayStyle() == DisplayStyle::Normal && saved.left == NSMinX(drop) &&
                 saved.top == NSMaxY(NSScreen.screens.firstObject.frame) - NSMaxY(drop) &&
-                NSEqualRects(drop, panel.frame) && button.image.isTemplate, "drag detaches at the drop point");
+                NSEqualRects(drop, panel.frame) && panel.level == floatingLevel && button.image.isTemplate,
+            "drag detaches at the drop point and restores the floating level");
     app->model->config.rows.clear();
     [app activate:{Action::ModeTaskbar, -1, {}}];
     require(button.image.isTemplate && !panel.visible, "zero accounts still leave a usable square status item");
@@ -485,9 +511,10 @@ void checkCardRecovery() {
 
             [panel orderOut:nil];
             panel.level = NSNormalWindowLevel;
+            key = NSApp.keyWindow;
             [center postNotificationName:name object:nil];
-            if (panel.visible || panel.level != NSNormalWindowLevel)
-                throw std::runtime_error("screen and wake recovery must not raise a hidden card");
+            if (panel.visible || panel.level != expectedLevel || NSApp.keyWindow != key)
+                throw std::runtime_error("screen and wake recovery must restore the level without showing a hidden card");
             [app setCardVisible:YES];
         }
     }
@@ -706,7 +733,7 @@ void macPresentationTests() {
             throw std::runtime_error("Antigravity quota tooltip must show each window on one line");
     }
     checkWidgetControls();
-    checkMenuBarFlyout();
+    for (bool alwaysOnTop : {false, true}) checkMenuBarFlyout(alwaysOnTop);
     checkWidgetStartup();
     checkCardRecovery();
     checkResetMenu();
