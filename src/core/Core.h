@@ -7,8 +7,8 @@ namespace qg {
 
 [[noreturn]] void fail(const char* message);
 
-inline constexpr std::string_view appVersion = "1.4.0";
-inline constexpr std::wstring_view appVersionWide = L"v1.4.0";
+inline constexpr std::string_view appVersion = "1.5.0";
+inline constexpr std::wstring_view appVersionWide = L"v1.5.0";
 
 namespace appUpdate {
 constexpr int64_t interval = 12 * 60 * 60, retryInterval = 60 * 60, startupDelay = 10;
