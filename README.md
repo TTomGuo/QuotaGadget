@@ -63,10 +63,10 @@ QuotaGadget discovers local accounts on first launch. In **Settings**, you can a
 | Action | Windows | macOS |
 | --- | --- | --- |
 | **Show / Hide** | Click system tray icon | Click menu-bar gauge |
-| **Normal ↔ Compact** | Double-click, click `⌃` / `⌄`, or right-click | Double-click, click `⌃` / `⌄`, or right-click |
-| **Dock to the system bar** | Choose **Taskbar** from the toolbar, Compact pill, or right-click menu. Drag the strip horizontally to reposition it. | Choose **Menu Bar** from the same controls to show quota rings and percentages in the status item. |
-| **Expand or float** | Click the taskbar strip or its **Expand** control to open the full card. | Click the menu bar item to open the full card beneath it. |
-| **Leave the flyout** | Click the strip again, click outside, or press Esc to close. Drag the card to float where dropped, or choose **Float** or **Compact** to return to its previous desktop position. | Same gestures and controls; click the menu bar item again to close. |
+| **Cycle display modes** | Click **Compact** in the Normal hover toolbar, **Taskbar** on the Compact pill, then **Float** in the taskbar flyout toolbar to return to Normal. | Same cycle, using **Menu Bar** on the Compact pill. |
+| **Switch modes directly** | Double-click the floating card or pill body to switch between Normal and Compact, or choose a mode from the right-click menu. | Same gestures; Ctrl-click also opens the menu. |
+| **Open the flyout** | Click the taskbar strip or its **Expand** control to open the full card. Drag the strip horizontally to reposition it. | Click the menu bar item to open the full card beneath it. |
+| **Leave the flyout** | Click the strip again, click outside, or press Esc to close. Drag the card to float where dropped, or choose **Float** in the toolbar or **Compact** in the right-click menu to return to its previous desktop position. | Same gestures and controls; click the menu bar item again to close. |
 | **Inspect reset & tier** | Hover any account row or Compact ring | Hover any account row or Compact ring |
 | **Quick menu** | Right-click widget or tray icon | Right-click or `Ctrl`-click menu-bar icon or card |
 | **Move / Reorder** | Drag widget anywhere · Drag `⋮⋮` in **Settings** (`Esc` cancels) | Drag widget anywhere · Drag `⋮⋮` in **Settings** (`Esc` cancels) |

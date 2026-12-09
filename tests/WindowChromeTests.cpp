@@ -40,15 +40,21 @@ void windowChrome() {
     HoverBarWindow bar(tooltip);
     const UINT dpi = GetDpiForWindow(popup.hwnd);
     bar.show(popup.hwnd, dpi, false, 0, false);
-    HWND toolbar = GetWindow(popup.hwnd, GW_HWNDPREV);
-    while (toolbar && !bar.ownsPointWindow(toolbar)) toolbar = GetWindow(toolbar, GW_HWNDPREV);
+    const auto toolbarFor = [&](const HoverBarWindow& ownerBar) {
+        HWND toolbar = GetWindow(popup.hwnd, GW_HWNDPREV);
+        while (toolbar && !ownerBar.ownsPointWindow(toolbar)) toolbar = GetWindow(toolbar, GW_HWNDPREV);
+        return toolbar;
+    };
+    const auto toolbar = toolbarFor(bar);
     require(toolbar && bar.visible(), "create native toolbar for a hidden test owner");
-    const auto point = [dpi](int x) { return MAKELPARAM(MulDiv(x, dpi, 96), MulDiv(12, dpi, 96)); };
-    const auto settings = point(82), taskbarBtn = point(60), refresh = point(16);
-    const auto selection = [&] {
+    const auto point = [](int x, UINT scale) { return MAKELPARAM(MulDiv(x, scale, 96), MulDiv(12, scale, 96)); };
+    const auto settings = point(60, dpi), mode = point(38, dpi), refresh = point(16, dpi);
+    const auto selection = [&](bool dispatch = false) {
         MSG msg{};
-        return PeekMessageW(&msg, popup.hwnd, HoverBarWindow::selected, HoverBarWindow::selected, PM_REMOVE)
-                   ? static_cast<Action>(msg.wParam) : Action::Surface;
+        if (!PeekMessageW(&msg, popup.hwnd, HoverBarWindow::selected, HoverBarWindow::selected, PM_REMOVE))
+            return Action::Surface;
+        if (dispatch) DispatchMessageW(&msg);
+        return static_cast<Action>(msg.wParam);
     };
     SendMessageW(toolbar, WM_MOUSEMOVE, 0, settings);
     SendMessageW(toolbar, WM_LBUTTONUP, 0, settings);
@@ -62,9 +68,9 @@ void windowChrome() {
     SendMessageW(toolbar, WM_MOUSELEAVE, 0, 0);
     SendMessageW(toolbar, WM_LBUTTONUP, 0, settings);
     require(selection() == Action::Surface, "toolbar rejects unpaired, dragged-off and cancelled releases");
-    SendMessageW(toolbar, WM_LBUTTONDOWN, MK_LBUTTON, taskbarBtn);
-    SendMessageW(toolbar, WM_LBUTTONUP, 0, taskbarBtn);
-    require(selection() == Action::ModeTaskbar, "toolbar posts the matching Taskbar click");
+    SendMessageW(toolbar, WM_LBUTTONDOWN, MK_LBUTTON, mode);
+    SendMessageW(toolbar, WM_LBUTTONUP, 0, mode);
+    require(selection() == Action::ModeCompact, "floating toolbar posts Compact from its middle slot");
     SendMessageW(toolbar, WM_LBUTTONDOWN, MK_LBUTTON, settings);
     SendMessageW(toolbar, WM_LBUTTONUP, 0, settings);
     require(selection() == Action::Settings, "toolbar posts the matching Settings click");
@@ -238,14 +244,12 @@ void windowChrome() {
     card.model.view.spin = 348;
     card.arrange(true);
     const auto at = [&](float x) { return MAKELPARAM(card.pixels(x), card.pixels(21)); };
-    const auto inlineRefresh = at(card.layout.width - 58), inlineTaskbar = at(card.layout.width - 36),
-               inlineExpand = at(card.layout.width - 14);
+    const auto inlineRefresh = at(card.layout.width - 36), inlineTaskbar = at(card.layout.width - 14);
     require(card.hit(inlineRefresh) == Hit{Action::Refresh, -1, L"Refresh"} &&
-                card.hit(inlineTaskbar) == Hit{Action::ModeTaskbar, -1, L"Taskbar"} &&
-                card.hit(inlineExpand) == Hit{Action::ModeNormal, -1, L"Expand"},
-            "Compact has separate native Refresh, Taskbar and Expand hits and tips");
+                card.hit(inlineTaskbar) == Hit{Action::ModeTaskbar, -1, L"Taskbar"},
+            "Compact has native Refresh and Taskbar hits and tips");
     SendMessageW(popup.hwnd, WM_MOUSEHOVER, 0, at(25));
-    for (auto target : {inlineRefresh, inlineTaskbar, inlineExpand, inlineRefresh}) {
+    for (auto target : {inlineRefresh, inlineTaskbar, inlineRefresh}) {
         SendMessageW(popup.hwnd, WM_MOUSEMOVE, 0, target);
         require(card.tooltip.visible() && !card.hoverBar.visible() && card.model.view.hoveredRow == -1 &&
                     card.model.view.hoveredAction == card.hit(target).action,
@@ -281,6 +285,8 @@ void windowChrome() {
     }
     require(card.jobs.empty() && row.quota.error == "Invalid profile", "the native refresh worker finished locally");
     checkSpin(0);
+    SendMessageW(popup.hwnd, WM_LBUTTONDBLCLK, MK_LBUTTON, at(25));
+    require(card.model.config.displayStyle() == DisplayStyle::Normal, "Compact body double-click returns to Normal");
 
     card.activate({Action::Settings, -1, {}});
     const auto clickSettings = [&](Action action) {
@@ -403,12 +409,27 @@ void windowChrome() {
             card.model.config.hidden = true; // Headless runners have no notification area.
         }
         checkHidden();
-        card.model.config.setDisplayStyle(DisplayStyle::Compact);
+        card.model.config.setDisplayStyle(DisplayStyle::Normal);
         card.model.config.hidden = false;
         card.model.config.left.reset();
         card.model.config.top.reset();
         card.model.config.taskbarOffset.reset();
-        card.activate({Action::ModeTaskbar, -1, {}});
+        card.arrange(true);
+        const auto clickMode = [&](Action expected) {
+            card.updateHoverBar();
+            const auto modeToolbar = toolbarFor(card.hoverBar);
+            require(modeToolbar && card.hoverBar.visible(), "create the native mode toolbar");
+            const auto spot = point(38, card.dpi);
+            SendMessageW(modeToolbar, WM_LBUTTONDOWN, MK_LBUTTON, spot);
+            SendMessageW(modeToolbar, WM_LBUTTONUP, 0, spot);
+            require(selection(true) == expected, "middle slot dispatches the expected mode action");
+        };
+        clickMode(Action::ModeCompact);
+        require(card.model.config.displayStyle() == DisplayStyle::Compact && !card.hoverBar.visible(),
+                "Normal toolbar click switches to the Compact pill");
+        const auto dockPoint = at(card.layout.width - 14);
+        SendMessageW(popup.hwnd, WM_LBUTTONDOWN, MK_LBUTTON, dockPoint);
+        SendMessageW(popup.hwnd, WM_LBUTTONUP, 0, dockPoint);
         require(card.isTaskbarActive() && card.model.config.displayStyle() == DisplayStyle::Taskbar &&
                     card.taskbarHwnd != nullptr && IsWindow(card.taskbarHwnd) &&
                     !IsWindowVisible(popup.hwnd) && card.taskbarLayout.height == 40 && card.movable(Action::Surface),
@@ -502,18 +523,18 @@ void windowChrome() {
         toggle(at(card.taskbarLayout.width - 14));
         require(!card.flyoutOpen(), "Collapse closes the flyout");
         toggle(downPt);
-        card.activate({Action::ModeNormal, -1, {}});
+        clickMode(Action::ModeNormal);
         RECT normalAfter{};
         require(card.model.config.displayStyle() == DisplayStyle::Normal && !card.taskbarHwnd && IsWindowVisible(popup.hwnd) &&
                     GetWindowRect(popup.hwnd, &normalAfter) != FALSE &&
                     normalAfter.left == floatingBefore.left && normalAfter.top == floatingBefore.top,
-                "switching back to Normal after closing Taskbar Settings restores the original floating position");
+                "Float from the flyout toolbar restores the original floating position");
 
         card.activate({Action::ModeTaskbar, -1, {}});
         card.activate({Action::ToggleFlyout, -1, {}});
         card.activate({Action::ModeCompact, -1, {}});
         require(card.model.config.displayStyle() == DisplayStyle::Compact && !card.taskbarHwnd && IsWindowVisible(popup.hwnd),
-                "the hovered Compact button undocks to floating Compact");
+                "the explicit Compact command still undocks to floating Compact");
 
         // Opening Settings from Taskbar and switching directly to Compact also restores the original floating corner.
         card.activate({Action::ModeTaskbar, -1, {}});

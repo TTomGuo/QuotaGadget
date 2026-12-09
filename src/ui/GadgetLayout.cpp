@@ -338,7 +338,7 @@ struct GadgetBuilder : Builder {
         constexpr float pitch = 71, left = 9, clipLeft = 6, buttonWidth = 22, right = 3;
         out.cornerRadius = 20;
         const bool showControls = !cfg.taskbar || v.hovered;
-        const float controlsWidth = showControls ? (cfg.taskbar ? 2 : 3) * buttonWidth + right : 6;
+        const float controlsWidth = showControls ? 2 * buttonWidth + right : 6;
         if (cfg.taskbar) {
             out.cornerRadius = 8;
             out.glassOpacity = !showControls ? 0.0f : v.light ? 0.48f : 0.08f;
@@ -380,12 +380,10 @@ struct GadgetBuilder : Builder {
             control({buttonX, 0, buttonWidth, out.height}, mark, action, tip, angle);
         };
         inlineControl(controlsX, Mark::Refresh, Action::Refresh, L"Refresh", v.spin);
-        if (cfg.taskbar) {
+        if (cfg.taskbar)
             inlineControl(controlsX + buttonWidth, Mark::Expand, Action::ToggleFlyout, v.barFlyout ? L"Collapse" : L"Expand");
-        } else {
+        else
             inlineControl(controlsX + buttonWidth, Mark::Taskbar, Action::ModeTaskbar, systemBarLabel());
-            inlineControl(controlsX + 2 * buttonWidth, Mark::Expand, Action::ModeNormal, L"Expand");
-        }
     }
 };
 } // namespace

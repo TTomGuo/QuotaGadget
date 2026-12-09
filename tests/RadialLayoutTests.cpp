@@ -677,9 +677,8 @@ void radialLayoutTests() {
     }
     pools[0].usedPercent = 99;
     auto clippedView = view;
-    constexpr float controlsWidth = 69.0f;
-    const Hit refresh{Action::Refresh, -1, L"Refresh"}, taskbarBtn{Action::ModeTaskbar, -1, systemBarLabel()},
-              expand{Action::ModeNormal, -1, L"Expand"};
+    constexpr float controlsWidth = 47.0f;
+    const Hit refresh{Action::Refresh, -1, L"Refresh"}, taskbarBtn{Action::ModeTaskbar, -1, systemBarLabel()};
     clippedView.maxWidth = halo.x + 4 + controlsWidth;
     const auto clippedDot = makeLayout(warningCfg, clippedView);
     require(std::ranges::none_of(clippedDot.items, [&](const Item& i) { return i.rect == halo || i.rect == dot; }),
@@ -689,17 +688,16 @@ void radialLayoutTests() {
         require(pill.viewport.x + pill.viewport.w == seam &&
                     pill.hit(seam, 21) == refresh && pill.hit(seam + 11, 21) == refresh &&
                     pill.hit(seam + 21.75f, 21) == refresh && pill.hit(seam + 22, 21) == taskbarBtn &&
-                    pill.hit(seam + 33, 21) == taskbarBtn && pill.hit(seam + 44, 21) == expand &&
-                    pill.hit(seam + 55, 21) == expand && pill.hit(pill.width - 3, 21).action == Action::Surface &&
+                    pill.hit(seam + 33, 21) == taskbarBtn && pill.hit(seam + 43.75f, 21) == taskbarBtn &&
+                    pill.hit(seam + 44, 21).action == Action::Surface &&
                     !pill.togglesOnDoubleClick(seam + 11, 21, view.face) &&
-                    !pill.togglesOnDoubleClick(seam + 33, 21, view.face) &&
-                    !pill.togglesOnDoubleClick(seam + 55, 21, view.face),
+                    !pill.togglesOnDoubleClick(seam + 33, 21, view.face),
                 "Compact control hit and tooltip boundaries match the end of the account viewport");
     };
     checkControls(compact);
     require(compact.togglesOnDoubleClick(25, 21, view.face), "the Compact body double-click returns to Normal");
-    for (const auto& [mark, offset] : {std::pair{Mark::Refresh, 69.f}, std::pair{Mark::Taskbar, 47.f},
-                                       std::pair{Mark::Expand, 25.f}}) {
+    require(std::ranges::count(compact.items, Mark::Expand, &Item::mark) == 0, "Compact has no separate Expand button");
+    for (const auto& [mark, offset] : {std::pair{Mark::Refresh, 47.f}, std::pair{Mark::Taskbar, 25.f}}) {
         const auto button = std::ranges::find_if(compact.items, [=](const Item& item) { return item.mark == mark; });
         const bool refreshMark = mark == Mark::Refresh;
         require(std::ranges::count(compact.items, mark, &Item::mark) == 1 && !button->clipped &&
@@ -710,8 +708,7 @@ void radialLayoutTests() {
     require(std::ranges::none_of(compact.items, [](const Item& item) { return item.mark == Mark::Box && !item.clipped; }),
             "Compact controls have no resting highlight");
     for (bool light : {false, true}) {
-        for (const auto& [target, offset] : {std::pair{refresh, 68.f}, std::pair{taskbarBtn, 46.f},
-                                             std::pair{expand, 24.f}}) {
+        for (const auto& [target, offset] : {std::pair{refresh, 46.f}, std::pair{taskbarBtn, 24.f}}) {
             for (const auto down : {Hit{}, target}) {
                 auto pointer = view;
                 pointer.light = light;
@@ -745,36 +742,40 @@ void radialLayoutTests() {
             pointer.light = light;
             const auto strip = makeTaskbarLayout(warningCfg, pointer);
             require(strip.cornerRadius == 8 && strip.height == 40 && strip.viewport == compact.viewport &&
-                        strip.width == compact.width - (overStrip ? 22 : 63) &&
+                        strip.width == compact.width - (overStrip ? 0 : 41) &&
                         strip.glassOpacity == (overStrip ? (light ? .48f : .08f) : 0.f),
                     "Taskbar hover changes the surface and controls width without shifting the accounts");
             const auto& reset = textItem(strip, L"2");
             require(reset.rect == badge && reset.bold && std::ranges::find(strip.items, dot, &Item::rect) != strip.items.end() &&
                         std::ranges::none_of(strip.items, [](const Item& i) { return i.ink == Ink::Glass; }),
                     "Taskbar keeps the reset badge and Claude warning dot without glass halos");
-            if (overStrip)
-                require(strip.hit(strip.width - 36, 21) == refresh &&
-                            strip.hit(strip.width - 14, 21) == Hit{Action::ToggleFlyout, -1, L"Expand"},
-                        "hover exposes Refresh and Expand with their tooltips");
-            else
+            if (overStrip) {
+                pointer.barFlyout = true;
+                const auto open = makeTaskbarLayout(warningCfg, pointer);
+                require(open.width == strip.width && strip.hit(strip.width - 36, 21) == refresh &&
+                            strip.hit(strip.width - 14, 21) == Hit{Action::ToggleFlyout, -1, L"Expand"} &&
+                            open.hit(open.width - 14, 21) == Hit{Action::ToggleFlyout, -1, L"Collapse"},
+                        "the strip's second slot toggles the flyout without changing strip width");
+            } else {
                 require(std::ranges::all_of(strip.regions, [](const Region& r) { return r.hit.action == Action::Detail; }),
                         "only accounts have hit regions on the resting taskbar strip");
+            }
         }
     }
     auto scrolling = view;
-    for (float maxWidth : {90.f, 127.f, 152.f, 192.5f, 999.f}) {
+    for (float maxWidth : {90.f, 127.f, 130.f, 192.5f, 999.f}) {
         scrolling.maxWidth = maxWidth;
         for (float scroll : {-1.f, 17.f, 9999.f}) {
             scrolling.scroll = scroll;
             checkControls(makeLayout(cfg, scrolling));
         }
     }
-    view.maxWidth = 152;
+    view.maxWidth = 130;
     view.scroll = 9999;
     const auto hscroll = makeLayout(cfg, view);
-    require(hscroll.width == 152 && hscroll.scroll == hscroll.maxScroll && hscroll.hit(50, 21).index == 3 &&
-                hscroll.hit(94, 21) == refresh && hscroll.hit(116, 21) == taskbarBtn && hscroll.hit(138, 21) == expand,
-            "overflow scroll keeps the final account and all three controls within reach");
+    require(hscroll.width == 130 && hscroll.scroll == hscroll.maxScroll && hscroll.hit(50, 21).index == 3 &&
+                hscroll.hit(94, 21) == refresh && hscroll.hit(116, 21) == taskbarBtn,
+            "overflow scroll keeps the final account and both controls within reach");
 
     cfg.rows = {cfg.rows[2]};
     auto& agRow = cfg.rows.front();

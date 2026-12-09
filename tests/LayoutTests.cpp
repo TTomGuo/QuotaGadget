@@ -221,18 +221,13 @@ void hoverBarLayoutTests() {
         const auto bar = makeHoverBarLayout(below, below, false, 57, Action::ModeCompact);
         const float pillY = below ? 4.0f : 0.0f;
         const auto& pill = bar.items.front();
-        require(bar.width == hoverBarWidth && bar.height == 26 && !bar.glass && bar.light == below &&
+        require(bar.width == 76 && bar.width == hoverBarWidth && bar.height == 26 && !bar.glass && bar.light == below &&
                     pill.mark == Mark::Box && pill.ink == Ink::Glass && pill.radius == 11 &&
                     pill.rect == Rect{0, pillY, hoverBarWidth, 22},
                 "the hover bar leaves four transparent DIPs on the card side of the pill");
         const auto refresh = bar.hit(16, pillY + 11), compact = bar.hit(38, pillY + 11),
                    settings = bar.hit(hoverBarWidth - 16, pillY + 11);
-        const auto taskbarBtn = bar.hit(60, pillY + 11);
-        require(taskbarBtn.action == Action::ModeTaskbar && taskbarBtn.tip == systemBarLabel(),
-                "the Windows hover bar exposes a Taskbar dock action");
-        constexpr size_t expectedItems = 6;
-        const auto flyout = makeHoverBarLayout(below, below, false, 0, Action::Surface, Action::Surface, true);
-        require(flyout.hit(60, pillY + 11) == Hit{Action::ModeNormal, -1, L"Float"}, "flyout offers Float instead of docking");
+        constexpr size_t expectedItems = 5;
         require(refresh.action == Action::Refresh && refresh.tip == L"Refresh" &&
                     compact.action == Action::ModeCompact && compact.tip == L"Compact" &&
                     settings.action == Action::Settings && settings.tip == L"Settings" &&
@@ -249,9 +244,19 @@ void hoverBarLayoutTests() {
         require(pressed.items.at(2).opacity == .65f && outside.items.at(2).opacity == 1 &&
                     pressed.items.at(2).rect == highlight.rect,
                 "only pressing the hovered toolbar control dims its highlight");
-        const auto expandedControl = makeHoverBarLayout(below, below, true, 0);
-        require(expandedControl.hit(38, pillY + 11).tip == L"Expand" && expandedControl.items.at(2).mark == Mark::Expand,
-                "the compact hover bar offers the expand action");
+        for (bool isCompact : {false, true}) {
+            for (bool isFlyout : {false, true}) {
+                const auto idle = makeHoverBarLayout(below, below, isCompact, 0, Action::Surface, Action::Surface, isFlyout);
+                const Hit mode = isFlyout ? Hit{Action::ModeNormal, -1, L"Float"}
+                    : isCompact ? Hit{Action::ModeTaskbar, -1, systemBarLabel()} : Hit{Action::ModeCompact, -1, L"Compact"};
+                const auto mark = isFlyout ? Mark::Expand : isCompact ? Mark::Taskbar : Mark::Collapse;
+                require(idle.regions.size() == 3 && idle.items.size() == 4 && idle.items.at(2).mark == mark &&
+                            idle.hit(26.75f, pillY + 11) == refresh && idle.hit(27, pillY + 11) == mode &&
+                            idle.hit(38, pillY + 11) == mode && idle.hit(48.75f, pillY + 11) == mode &&
+                            idle.hit(49, pillY + 11) == settings && idle.hit(71, pillY + 11).action == Action::Surface,
+                        "only the middle slot changes with display mode, and Float takes priority in a flyout");
+            }
+        }
     }
 }
 
