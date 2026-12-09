@@ -268,11 +268,13 @@ LRESULT GadgetWindow::inputMessage(HWND window, UINT msg, WPARAM wp, LPARAM lp) 
     case WM_MOUSEHOVER:
         if (!menu.visible() && !resetStatusAnchor) hover(lp, hit(lp));
         return 0;
-    case WM_MOUSELEAVE:
-        clearTip();
+    case WM_MOUSELEAVE: {
+        const bool wasHovered = model.view.hovered;
         model.view.hovered = false;
+        clearTip(isTaskbarActive() && wasHovered);
         hoverBarLeave();
         return 0;
+    }
     case WM_LBUTTONUP:
         mouseUp(lp);
         return 0;

@@ -203,6 +203,12 @@ struct GadgetBuilder : Builder {
     bool haloFits(Rect halo) const {
         return halo.x >= out.viewport.x && halo.x + halo.w <= out.viewport.x + out.viewport.w;
     }
+    void gaugeHalo(Rect halo, float radius) {
+#ifdef _WIN32
+        if (cfg.taskbar) return;
+#endif
+        add(Mark::Box, halo, Ink::Glass, radius).opacity = *out.glassOpacity;
+    }
     void claudeWarning(Rect gauge, const AccountQuota& quota) {
         int remaining = 100;
         for (const auto& w : quota.windows)
@@ -211,7 +217,7 @@ struct GadgetBuilder : Builder {
         const Rect dot{gauge.x + 20.5f, gauge.y + 20.5f, 6, 6};
         const Rect halo{dot.x - 1.5f, dot.y - 1.5f, 9, 9};
         if (!haloFits(halo)) return;
-        add(Mark::Box, halo, Ink::Glass, 4.5f).opacity = *out.glassOpacity;
+        gaugeHalo(halo, 4.5f);
         add(Mark::Box, dot, Ink::Primary, 3).rgb = quotaGradient(v.light, remaining / 100.f);
     }
     void resetBadge(Rect gauge, int count) {
@@ -229,7 +235,7 @@ struct GadgetBuilder : Builder {
         const Rect pill{right - width, gauge.y + style.bottom - style.height, width, style.height};
         const Rect halo{pill.x - 1.5f, pill.y - 1.5f, pill.w + 3, pill.h + 3};
         if (compact && !haloFits(halo)) return;
-        add(Mark::Box, halo, Ink::Glass, radius + 1.5f).opacity = *out.glassOpacity;
+        gaugeHalo(halo, radius + 1.5f);
         auto& fill = add(Mark::Box, pill, Ink::Accent, radius);
         if (v.light) fill.rgb = 0x2563eb;
         static constexpr wchar_t digits[] = L"0123456789+";
@@ -304,17 +310,22 @@ struct GadgetBuilder : Builder {
         vertical(firstRow - 4, y + 12, v);
     }
     void compact() {
+        constexpr float pitch = 71, left = 9, clipLeft = 6, buttonWidth = 22, right = 3;
+        out.cornerRadius = 20;
 #ifdef _WIN32
-        constexpr float pitch = 71, left = 9, clipLeft = 6, buttonWidth = 22, right = 3;
-        constexpr float controlsWidth = 3 * buttonWidth + right, chrome = left + controlsWidth;
+        const bool showControls = !cfg.taskbar || v.hovered;
+        const float controlsWidth = showControls ? 3 * buttonWidth + right : 6;
+        if (cfg.taskbar) {
+            out.cornerRadius = 8;
+            out.glassOpacity = !showControls ? 0.0f : v.light ? 0.48f : 0.08f;
+        }
 #else
-        constexpr float pitch = 71, left = 9, clipLeft = 6, buttonWidth = 22, right = 3;
-        constexpr float controlsWidth = 2 * buttonWidth + right, chrome = left + controlsWidth;
+        constexpr float controlsWidth = 2 * buttonWidth + right;
 #endif
+        const float chrome = left + controlsWidth;
         const float content = cfg.rows.empty() ? 80.0f : pitch * static_cast<float>(cfg.rows.size());
         out.width = std::min(content + chrome, std::max(pitch + chrome, v.maxWidth));
         out.height = 40;
-        out.cornerRadius = out.height / 2;
         const float controlsX = out.width - controlsWidth;
         out.viewport = {clipLeft, 0, controlsX - clipLeft, out.height};
         out.maxScroll = content - (out.width - chrome);
@@ -342,6 +353,9 @@ struct GadgetBuilder : Builder {
         }
         if (cfg.rows.empty()) text({x, 0, 80, out.height}, L"No accounts", 11, Ink::SecondaryText);
         clipped = false;
+#ifdef _WIN32
+        if (!showControls) return;
+#endif
         const auto inlineControl = [&](float buttonX, Mark mark, Action action, const wchar_t* tip, float angle = 0) {
             if (v.hoveredAction == action)
                 add(Mark::Box, {buttonX + 1, 9, 20, 22}, v.light ? Ink::Tonal : Ink::Elevated, 7).opacity =

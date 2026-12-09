@@ -416,6 +416,26 @@ void windowChrome() {
         require(SendMessageW(card.taskbarHwnd, WM_MOUSEACTIVATE, 0, 0) == MA_NOACTIVATE,
                 "clicking the taskbar strip does not activate it");
 
+        const auto stripWidth = [&] {
+            RECT rect{};
+            require(GetClientRect(card.taskbarHwnd, &rect) != FALSE, "read taskbar strip width");
+            return rect.right;
+        };
+        const LONG restWidth = stripWidth();
+        const auto padding = at(3); // Surface hit both before and after entering.
+        SendMessageW(card.taskbarHwnd, WM_MOUSEMOVE, 0, padding);
+        require(stripWidth() > restWidth && card.hit(at(card.layout.width - 36)).action == Action::ModeCompact &&
+                    card.hit(at(card.layout.width - 14)).action == Action::ModeNormal,
+                "entering taskbar padding widens the native window and exposes both undock buttons");
+        SendMessageW(card.taskbarHwnd, WM_MOUSELEAVE, 0, 0);
+        require(stripWidth() == restWidth && card.layout.glassOpacity == 0,
+                "leaving taskbar padding immediately restores the transparent rest width");
+        SendMessageW(card.taskbarHwnd, WM_MOUSEMOVE, 0, padding);
+        SendMessageW(card.taskbarHwnd, WM_LBUTTONDOWN, MK_LBUTTON, at(card.layout.width - 36));
+        SendMessageW(card.taskbarHwnd, WM_LBUTTONUP, 0, at(-10));
+        require(stripWidth() == restWidth && card.layout.glassOpacity == 0,
+                "releasing an undock button outside the strip returns to rest without undocking");
+
         // Drag the taskbar pill right while applying vertical pointer delta: X moves and saves, Y stays centered.
         RECT tbBefore{}, tbMoved{}, tbAfter{};
         require(GetWindowRect(card.taskbarHwnd, &tbBefore) != FALSE, "read initial taskbar pill frame");
@@ -465,12 +485,24 @@ void windowChrome() {
                 "closing Settings returns to Taskbar at the saved offset and restores the hidden floating origin");
 
         // Closing Settings back to Taskbar and then switching to Normal restores the original floating corner.
-        card.activate({Action::ModeNormal, -1, {}});
+        const auto clickUndock = [&](float fromRight) {
+            SendMessageW(card.taskbarHwnd, WM_MOUSEMOVE, 0, padding);
+            const auto button = at(card.layout.width - fromRight);
+            SendMessageW(card.taskbarHwnd, WM_MOUSEMOVE, 0, button);
+            SendMessageW(card.taskbarHwnd, WM_LBUTTONDOWN, MK_LBUTTON, button);
+            SendMessageW(card.taskbarHwnd, WM_LBUTTONUP, 0, button);
+        };
+        clickUndock(14);
         RECT normalAfter{};
-        require(!card.isTaskbarActive() && card.taskbarHwnd == nullptr && IsWindowVisible(popup.hwnd) &&
+        require(card.model.config.displayStyle() == DisplayStyle::Normal && !card.taskbarHwnd && IsWindowVisible(popup.hwnd) &&
                     GetWindowRect(popup.hwnd, &normalAfter) != FALSE &&
                     normalAfter.left == floatingBefore.left && normalAfter.top == floatingBefore.top,
                 "switching back to Normal after closing Taskbar Settings restores the original floating position");
+
+        card.activate({Action::ModeTaskbar, -1, {}});
+        clickUndock(36);
+        require(card.model.config.displayStyle() == DisplayStyle::Compact && !card.taskbarHwnd && IsWindowVisible(popup.hwnd),
+                "the hovered Compact button undocks to floating Compact");
 
         // Opening Settings from Taskbar and switching directly to Compact also restores the original floating corner.
         card.activate({Action::ModeTaskbar, -1, {}});

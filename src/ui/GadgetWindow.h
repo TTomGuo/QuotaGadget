@@ -92,9 +92,9 @@ private:
     void trayMenu();
     void widgetMenu(POINT screenPoint);
     void close();
-    void clearTip();
+    void clearTip(bool forceArrange = false);
     void showResetStatus();
-    void updatePointer(Hit target);
+    void updatePointer(Hit target, bool forceArrange = false);
     void hover(LPARAM, const Hit&);
     void activate(const Hit&);
     void add(ProviderKind);

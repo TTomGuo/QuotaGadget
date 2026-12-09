@@ -362,10 +362,10 @@ void GadgetWindow::releasePointer() {
         TrackMouseEvent(&track);
     }
 }
-void GadgetWindow::clearTip() {
+void GadgetWindow::clearTip(bool forceArrange) {
     resetStatusAnchor.reset();
     tooltip.hide();
-    updatePointer({});
+    updatePointer({}, forceArrange);
 }
 
 void GadgetWindow::showResetStatus() {
@@ -379,8 +379,8 @@ void GadgetWindow::showResetStatus() {
     resetStatusAnchor = anchor;
 }
 
-void GadgetWindow::updatePointer(Hit target) {
-    if (model.view.setPointer(target, captured ? pressed : Hit{})) arrange();
+void GadgetWindow::updatePointer(Hit target, bool forceArrange) {
+    if (model.view.setPointer(target, captured ? pressed : Hit{}) || forceArrange) arrange();
 }
 
 void GadgetWindow::hover(LPARAM point, const Hit& target) {
@@ -446,11 +446,12 @@ void GadgetWindow::mouseMove(LPARAM lp) {
                 std::abs(dips(p.y - resetStatusAnchor->y)) <= 4) return;
             resetStatusAnchor.reset();
         }
+        const bool wasHovered = model.view.hovered;
         model.view.hovered = true;
         cancelHoverCheck();
         if (showsHoverControls()) updateHoverBar();
         const auto target = hit(lp);
-        updatePointer(target);
+        updatePointer(target, isTaskbarActive() && !wasHovered);
         if (tooltip.visible()) hover(lp, target);
         TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, targetWindow, HOVER_DEFAULT};
         if (!tooltip.visible()) track.dwFlags |= TME_HOVER;
@@ -674,7 +675,10 @@ void GadgetWindow::activate(const Hit& button) {
     default:
         return;
     }
-    if (isTaskbarActive() != previousTaskbarActive) theme();
+    if (isTaskbarActive() != previousTaskbarActive) {
+        view.hovered = false; // The pointer was over a different window.
+        theme();
+    }
     arrange(view.face != previousFace || config.displayStyle() != previousStyle);
     updateTray();
 }

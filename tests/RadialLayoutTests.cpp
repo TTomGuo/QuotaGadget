@@ -736,17 +736,31 @@ void radialLayoutTests() {
             }
         }
     }
-    // Verify Taskbar mode reuses the exact same Compact UI geometry with a Compact undock button.
-    cfg.setDisplayStyle(DisplayStyle::Taskbar);
-    const auto taskbarLayout = makeLayout(cfg, view);
-    cfg.setDisplayStyle(DisplayStyle::Compact);
-    require(taskbarLayout.width == compact.width && taskbarLayout.height == 40 &&
-                taskbarLayout.cornerRadius == 20 && taskbarLayout.viewport == compact.viewport &&
-                taskbarLayout.hit(taskbarLayout.width - 58, 21) == refresh &&
-                taskbarLayout.hit(taskbarLayout.width - 36, 21) == Hit{Action::ModeCompact, -1, L"Compact"} &&
-                taskbarLayout.hit(taskbarLayout.width - 14, 21) == expand &&
-                std::ranges::count(taskbarLayout.items, Mark::Collapse, &Item::mark) == 1,
-            "Taskbar mode uses the same Compact pill UI with Compact and Expand switches");
+    warningCfg.setDisplayStyle(DisplayStyle::Taskbar);
+    warningCfg.rows[0].quota.savedResets = 2;
+    for (bool overStrip : {false, true}) {
+        for (bool light : {false, true}) {
+            auto pointer = view;
+            pointer.hovered = overStrip;
+            pointer.light = light;
+            const auto strip = makeLayout(warningCfg, pointer);
+            require(strip.cornerRadius == 8 && strip.height == 40 && strip.viewport == compact.viewport &&
+                        strip.width == compact.width - (overStrip ? 0 : 63) &&
+                        strip.glassOpacity == (overStrip ? (light ? .48f : .08f) : 0.f),
+                    "Taskbar hover changes the surface and controls width without shifting the accounts");
+            require(textItem(strip, L"2").bold && std::ranges::find(strip.items, dot, &Item::rect) != strip.items.end() &&
+                        std::ranges::none_of(strip.items, [](const Item& i) { return i.ink == Ink::Glass; }),
+                    "Taskbar keeps the reset badge and Claude warning dot without glass halos");
+            if (overStrip)
+                require(strip.hit(strip.width - 58, 21) == refresh &&
+                            strip.hit(strip.width - 36, 21) == Hit{Action::ModeCompact, -1, L"Compact"} &&
+                            strip.hit(strip.width - 14, 21) == expand,
+                        "hover exposes Refresh, Compact and Expand with their tooltips");
+            else
+                require(std::ranges::all_of(strip.regions, [](const Region& r) { return r.hit.action == Action::Detail; }),
+                        "only accounts have hit regions on the resting taskbar strip");
+        }
+    }
 #else
     cfg.setDisplayStyle(DisplayStyle::Taskbar);
     const auto imported = makeLayout(cfg, view);
