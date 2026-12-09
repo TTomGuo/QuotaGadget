@@ -6,6 +6,13 @@
 
 namespace qg {
 
+namespace {
+int taskbarDockWidth(const Layout& strip, UINT dpi) {
+    // Keep room for the controls even at rest so clamping cannot move the strip on hover.
+    return static_cast<int>(std::lround((strip.viewport.x + strip.viewport.w + compactControlsWidth) * dpi / 96));
+}
+}
+
 bool GadgetWindow::isTaskbarActive() const {
     return model.config.taskbar;
 }
@@ -79,9 +86,10 @@ void GadgetWindow::ensureTaskbarWindow(const TaskbarBounds& tb) {
     const int h = static_cast<int>(std::lround(taskbarLayout.height * taskbarDpi / 96));
     constexpr DWORD baseEx = WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_NOACTIVATE;
 
+    const int dockWidth = taskbarDockWidth(taskbarLayout, taskbarDpi);
     // A child would be clipped to the width of a vertical tray.
     if (!tb.vertical() && tb.trayWindow && tb.trayWindow != failedAttachTray) {
-        const POINT rel = resolveTaskbarPosition(tb, w, h, true, model.config.taskbarOffset);
+        const POINT rel = resolveTaskbarPosition(tb, dockWidth, h, true, model.config.taskbarOffset);
         HWND candidate = CreateWindowExW(baseEx, taskbarClassName.c_str(), L"QuotaGadget", WS_POPUP,
                                          0, 0, w, h, nullptr, nullptr, module, this);
         if (candidate) {
@@ -101,7 +109,7 @@ void GadgetWindow::ensureTaskbarWindow(const TaskbarBounds& tb) {
         failedAttachTray = tb.trayWindow;
     }
 
-    const POINT pos = resolveTaskbarPosition(tb, w, h, false, model.config.taskbarOffset);
+    const POINT pos = resolveTaskbarPosition(tb, dockWidth, h, false, model.config.taskbarOffset);
     taskbarHwnd = CreateWindowExW(baseEx | WS_EX_TOPMOST, taskbarClassName.c_str(), L"QuotaGadget", WS_POPUP,
                                   pos.x, pos.y, w, h, nullptr, nullptr, module, this);
     if (taskbarHwnd) {
@@ -116,7 +124,6 @@ void GadgetWindow::prepareTaskbarLayout(const TaskbarBounds& tb) {
     const RECT bounds = tb.placementBounds();
     stripView.maxWidth = std::max(140.0f, (bounds.right - bounds.left) * 96.f / tb.dpi - 2 * taskbarLeftMargin);
     stripView.light = model.config.lightTheme(lightTray);
-    stripView.barFlyout = flyoutOpen();
     stripView.spin = model.view.spin;
     stripView.resetting = model.view.resetting;
     taskbarLayout = makeTaskbarLayout(model.config, stripView);
@@ -138,12 +145,13 @@ void GadgetWindow::syncTaskbar(bool forcePaint) {
     const int w = static_cast<int>(std::lround(taskbarLayout.width * taskbarDpi / 96));
     const int h = static_cast<int>(std::lround(taskbarLayout.height * taskbarDpi / 96));
 
+    const int dockWidth = taskbarDockWidth(taskbarLayout, taskbarDpi);
     if (attachedToTaskbar) {
         autoHidden = false;
         const bool dragging = captured && moved;
         bool rectChanged = false;
         if (!dragging) {
-            const POINT rel = resolveTaskbarPosition(tb, w, h, true, model.config.taskbarOffset);
+            const POINT rel = resolveTaskbarPosition(tb, dockWidth, h, true, model.config.taskbarOffset);
             RECT bounds{};
             GetWindowRect(taskbarHwnd, &bounds);
             const int expectedLeft = tb.bar.left + rel.x;
@@ -184,7 +192,7 @@ void GadgetWindow::syncTaskbar(bool forcePaint) {
     const bool dragging = captured && moved;
     bool topRectChanged = false;
     if (!dragging) {
-        const POINT pos = resolveTaskbarPosition(tb, w, h, false, model.config.taskbarOffset);
+        const POINT pos = resolveTaskbarPosition(tb, dockWidth, h, false, model.config.taskbarOffset);
         RECT topBounds{};
         GetWindowRect(taskbarHwnd, &topBounds);
         topRectChanged = topBounds.left != pos.x || topBounds.top != pos.y ||
@@ -256,6 +264,8 @@ void GadgetWindow::arrange(bool transition) {
     int x = r.left, y = r.top;
     if (!captured) {
         if (anchorToTaskbar && monitor) {
+            const LONG restRight = anchor.left + pixels(taskbarLayout.viewport.x + taskbarLayout.viewport.w + taskbarRestPadding, taskbarHwnd);
+            if (restRight > anchor.left && restRight < anchor.right) anchor.right = restRight;
             const RECT placed = placeTaskbarPopupRect(info.rcWork, anchor, {w, h}, pixels(6));
             x = placed.left;
             y = placed.top;
@@ -498,10 +508,9 @@ void GadgetWindow::mouseMove(HWND targetWindow, LPARAM lp) {
         moveRow(dips(GET_Y_LPARAM(lp), targetWindow));
     } else if (taskbarDrag && taskbarHwnd) {
         const auto tb = getTaskbarBounds();
-        const LONG w = atPress.right - atPress.left;
         const LONG h = atPress.bottom - atPress.top;
         const auto offset = dips(atPress.left + p.x - start.x - tb.placementBounds().left, targetWindow);
-        const POINT pos = resolveTaskbarPosition(tb, w, h, attachedToTaskbar, offset);
+        const POINT pos = resolveTaskbarPosition(tb, taskbarDockWidth(taskbarLayout, taskbarDpi), h, attachedToTaskbar, offset);
         SetWindowPos(taskbarHwnd, attachedToTaskbar ? HWND_TOP : HWND_TOPMOST, pos.x, pos.y, 0, 0,
                      SWP_NOSIZE | SWP_NOACTIVATE);
     } else if (movable(pressed.action)) {

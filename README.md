@@ -63,10 +63,10 @@ QuotaGadget discovers local accounts on first launch. In **Settings**, you can a
 | Action | Windows | macOS |
 | --- | --- | --- |
 | **Show / Hide** | Click system tray icon | Click menu-bar gauge |
-| **Cycle display modes** | Click **Compact** in the Normal hover toolbar, **Taskbar** on the Compact pill, then **Float** in the taskbar flyout toolbar to return to Normal. | Same cycle, using **Menu Bar** on the Compact pill. |
+| **Cycle display modes** | Click **Compact** in the Normal hover toolbar, **Taskbar** on the Compact pill, then **Float** on the hovered strip or in the flyout toolbar to undock to Normal. | Use **Compact**, then **Menu Bar**, then **Float** in the flyout toolbar. |
 | **Switch modes directly** | Double-click the floating card or pill body to switch between Normal and Compact, or choose a mode from the right-click menu. | Same gestures; Ctrl-click also opens the menu. |
-| **Open the flyout** | Click the taskbar strip or its **Expand** control to open the full card. Drag the strip horizontally to reposition it. | Click the menu bar item to open the full card beneath it. |
-| **Leave the flyout** | Click the strip again, click outside, or press Esc to close. Drag the card to float where dropped, or choose **Float** in the toolbar or **Compact** in the right-click menu to return to its previous desktop position. | Same gestures and controls; click the menu bar item again to close. |
+| **Toggle the flyout** | Click the taskbar strip body to open or close the anchored card. Drag the strip horizontally to reposition it. | Click the menu bar item to open or close the card beneath it. |
+| **Leave the flyout** | Click outside or press Esc to close. Drag the card to float where dropped, or choose **Float** in the toolbar or **Compact** in the right-click menu to return to its previous desktop position. | Same gestures and controls. |
 | **Inspect reset & tier** | Hover any account row or Compact ring | Hover any account row or Compact ring |
 | **Quick menu** | Right-click widget or tray icon | Right-click or `Ctrl`-click menu-bar icon or card |
 | **Move / Reorder** | Drag widget anywhere · Drag `⋮⋮` in **Settings** (`Esc` cancels) | Drag widget anywhere · Drag `⋮⋮` in **Settings** (`Esc` cancels) |

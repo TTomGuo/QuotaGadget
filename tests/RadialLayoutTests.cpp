@@ -735,6 +735,22 @@ void radialLayoutTests() {
                 std::ranges::none_of(menuBar.items, [](const Item& i) { return i.ink == Ink::Glass; }),
             "menu bar preserves quota colors, rings and low-Claude dot without glass halos");
     warningCfg.setDisplayStyle(DisplayStyle::Taskbar);
+    for (float maxWidth : {90.f, 117.5f, 127.f, 192.5f, 999.f}) {
+        for (float scroll : {-1.f, 17.f, 9999.f}) {
+            auto pointer = view;
+            pointer.maxWidth = maxWidth;
+            pointer.scroll = scroll;
+            pointer.hovered = false;
+            const auto resting = makeTaskbarLayout(warningCfg, pointer);
+            pointer.hovered = true;
+            const auto expanded = makeTaskbarLayout(warningCfg, pointer);
+            require(resting.width == resting.viewport.x + resting.viewport.w + 6 &&
+                        expanded.width == resting.width + 41 && expanded.viewport == resting.viewport &&
+                        expanded.maxScroll == resting.maxScroll && expanded.scroll == resting.scroll,
+                    "Taskbar hover adds only controls, even when the account viewport is width-capped or scrolled");
+        }
+    }
+    const Hit floatBtn{Action::ModeNormal, -1, L"Float"};
     for (bool overStrip : {false, true}) {
         for (bool light : {false, true}) {
             auto pointer = view;
@@ -752,10 +768,12 @@ void radialLayoutTests() {
             if (overStrip) {
                 pointer.barFlyout = true;
                 const auto open = makeTaskbarLayout(warningCfg, pointer);
+                const auto glyph = std::ranges::find(strip.items, Mark::Expand, &Item::mark);
                 require(open.width == strip.width && strip.hit(strip.width - 36, 21) == refresh &&
-                            strip.hit(strip.width - 14, 21) == Hit{Action::ToggleFlyout, -1, L"Expand"} &&
-                            open.hit(open.width - 14, 21) == Hit{Action::ToggleFlyout, -1, L"Collapse"},
-                        "the strip's second slot toggles the flyout without changing strip width");
+                            strip.hit(strip.width - 14, 21) == floatBtn && open.hit(open.width - 14, 21) == floatBtn &&
+                            glyph != strip.items.end() && !glyph->clipped &&
+                            glyph->rect == Rect{strip.width - 25, 0, 22, 40},
+                        "the strip's second slot is Float with a pop-out glyph whether or not the flyout is open");
             } else {
                 require(std::ranges::all_of(strip.regions, [](const Region& r) { return r.hit.action == Action::Detail; }),
                         "only accounts have hit regions on the resting taskbar strip");

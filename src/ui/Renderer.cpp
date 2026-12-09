@@ -26,10 +26,10 @@ void drawGlyph(ID2D1RenderTarget* target, ID2D1Factory* factory, ID2D1SolidColor
     } else if (e.mark == Mark::Check) {
         line(-4.2f, .3f, -1.3f, 3.2f);
         line(-1.3f, 3.2f, 4.4f, -3.0f);
-    } else if (e.mark == Mark::Collapse || e.mark == Mark::Expand) {
-        const float rise = e.mark == Mark::Collapse ? 2.4f : -2.4f;
-        line(-4, rise, 0, -rise);
-        line(0, -rise, 4, rise);
+    } else if (e.mark == Mark::Collapse) {
+        target->DrawRoundedRectangle(rounded({x - 5.5f, y - 3.0f, 11.0f, 6.0f}, 3.0f), brush, 1.35f, stroke);
+        target->FillEllipse({{x - 2.3f, y}, 1.0f, 1.0f}, brush);
+        line(0.2f, 0, 3.2f, 0, 1.35f);
     } else if (e.mark == Mark::Taskbar) {
         target->DrawRoundedRectangle(rounded({x - 5.5f, y - 4.2f, 11.0f, 8.4f}, 1.6f), brush, 1.35f, stroke);
         line(-5.1f, 1.3f, 5.1f, 1.3f, 1.25f);
@@ -45,7 +45,29 @@ void drawGlyph(ID2D1RenderTarget* target, ID2D1Factory* factory, ID2D1SolidColor
         check(path->Open(&sink));
         const bool arrow = e.mark == Mark::Refresh || e.mark == Mark::Reset;
         const bool eye = e.mark == Mark::Show || e.mark == Mark::Hide;
-        if (arrow) {
+        const bool popOut = e.mark == Mark::Expand;
+        if (popOut) {
+            const auto corner = [&](float dx, float dy) {
+                sink->AddArc({{x + dx, y + dy}, {1.4f, 1.4f}, 0,
+                              D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE, D2D1_ARC_SIZE_SMALL});
+            };
+            sink->BeginFigure({x, y - 3.6f}, D2D1_FIGURE_BEGIN_HOLLOW);
+            sink->AddLine({x - 3.4f, y - 3.6f});
+            corner(-4.8f, -2.2f);
+            sink->AddLine({x - 4.8f, y + 3.4f});
+            corner(-3.4f, 4.8f);
+            sink->AddLine({x + 2.2f, y + 4.8f});
+            corner(3.6f, 3.4f);
+            sink->AddLine({x + 3.6f, y});
+            sink->EndFigure(D2D1_FIGURE_END_OPEN);
+            sink->BeginFigure({x - 0.4f, y + 0.4f}, D2D1_FIGURE_BEGIN_HOLLOW);
+            sink->AddLine({x + 4.8f, y - 4.8f});
+            sink->EndFigure(D2D1_FIGURE_END_OPEN);
+            sink->BeginFigure({x + 1.4f, y - 4.8f}, D2D1_FIGURE_BEGIN_HOLLOW);
+            sink->AddLine({x + 4.8f, y - 4.8f});
+            sink->AddLine({x + 4.8f, y - 1.4f});
+            sink->EndFigure(D2D1_FIGURE_END_OPEN);
+        } else if (arrow) {
             sink->BeginFigure({x + 4.8f, y - 2.7f}, D2D1_FIGURE_BEGIN_HOLLOW);
             sink->AddArc({{x + 4.7f, y + 3.0f},
                           {5.4f, 5.4f},
@@ -92,7 +114,7 @@ void drawGlyph(ID2D1RenderTarget* target, ID2D1Factory* factory, ID2D1SolidColor
                 transform = D2D1::Matrix3x2F::Scale(-1, 1, {x, y}) * transform;
             target->SetTransform(transform * previous);
         }
-        target->DrawGeometry(path.Get(), brush, e.mark == Mark::Gear ? 1.3f : 1.4f, stroke);
+        target->DrawGeometry(path.Get(), brush, popOut ? 1.35f : e.mark == Mark::Gear ? 1.3f : 1.4f, stroke);
         if (eye)
             target->FillEllipse({{x, y}, 1.5f, 1.5f}, brush);
         else if (e.mark == Mark::Gear)

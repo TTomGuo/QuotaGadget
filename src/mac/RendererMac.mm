@@ -159,14 +159,28 @@ void drawGlyph(CGContextRef context, const Item& item) {
         CGContextAddLineToPoint(context, -1.3, 3.2);
         CGContextAddLineToPoint(context, 4.4, -3.0);
         break;
-    case Mark::Collapse:
-    case Mark::Expand: {
-        const CGFloat rise = item.mark == Mark::Collapse ? 2.4 : -2.4;
-        CGContextMoveToPoint(context, -4, rise);
-        CGContextAddLineToPoint(context, 0, -rise);
-        CGContextAddLineToPoint(context, 4, rise);
+    case Mark::Collapse: {
+        CGContextSetLineWidth(context, 1.35);
+        CGContextFillEllipseInRect(context, CGRectMake(-3.3, -1, 2, 2));
+        auto path = owned(CGPathCreateWithRoundedRect(CGRectMake(-5.5, -3, 11, 6), 3, 3, nullptr));
+        CGContextAddPath(context, path.get());
+        CGContextMoveToPoint(context, 0.2, 0);
+        CGContextAddLineToPoint(context, 3.2, 0);
         break;
     }
+    case Mark::Expand:
+        CGContextSetLineWidth(context, 1.35);
+        CGContextMoveToPoint(context, 0, -3.6);
+        CGContextAddArcToPoint(context, -4.8, -3.6, -4.8, 4.8, 1.4);
+        CGContextAddArcToPoint(context, -4.8, 4.8, 3.6, 4.8, 1.4);
+        CGContextAddArcToPoint(context, 3.6, 4.8, 3.6, 0, 1.4);
+        CGContextAddLineToPoint(context, 3.6, 0);
+        CGContextMoveToPoint(context, -0.4, 0.4);
+        CGContextAddLineToPoint(context, 4.8, -4.8);
+        CGContextMoveToPoint(context, 1.4, -4.8);
+        CGContextAddLineToPoint(context, 4.8, -4.8);
+        CGContextAddLineToPoint(context, 4.8, -1.4);
+        break;
     case Mark::Taskbar: {
         auto path = owned(CGPathCreateWithRoundedRect(CGRectMake(-5.5, -4.5, 11, 9), 1.5, 1.5, nullptr));
         CGContextAddPath(context, path.get());

@@ -442,20 +442,22 @@ void windowChrome() {
             require(GetClientRect(card.taskbarHwnd, &rect) != FALSE, "read taskbar strip width");
             return rect.right;
         };
+        const auto stripAt = [&](float x) { return MAKELPARAM(card.pixels(x, card.taskbarHwnd), card.pixels(21, card.taskbarHwnd)); };
         const LONG restWidth = stripWidth();
-        const auto padding = at(3); // Surface hit both before and after entering.
+        const auto padding = stripAt(3); // Surface hit both before and after entering.
         SendMessageW(card.taskbarHwnd, WM_MOUSEMOVE, 0, padding);
-        require(stripWidth() > restWidth && card.hit(at(card.taskbarLayout.width - 36), card.taskbarHwnd).action == Action::Refresh &&
-                    card.hit(at(card.taskbarLayout.width - 14), card.taskbarHwnd).action == Action::ToggleFlyout,
-                "entering taskbar padding widens the native window and exposes Refresh and Expand");
+        require(stripWidth() > restWidth &&
+                    card.hit(stripAt(card.taskbarLayout.width - 36), card.taskbarHwnd) == Hit{Action::Refresh, -1, L"Refresh"} &&
+                    card.hit(stripAt(card.taskbarLayout.width - 14), card.taskbarHwnd) == Hit{Action::ModeNormal, -1, L"Float"},
+                "entering taskbar padding widens the native window and exposes Refresh and Float");
         SendMessageW(card.taskbarHwnd, WM_MOUSELEAVE, 0, 0);
         require(stripWidth() == restWidth && card.taskbarLayout.glassOpacity == 0,
                 "leaving taskbar padding immediately restores the transparent rest width");
         SendMessageW(card.taskbarHwnd, WM_MOUSEMOVE, 0, padding);
-        SendMessageW(card.taskbarHwnd, WM_LBUTTONDOWN, MK_LBUTTON, at(card.taskbarLayout.width - 36));
-        SendMessageW(card.taskbarHwnd, WM_LBUTTONUP, 0, at(-10));
-        require(stripWidth() == restWidth && card.taskbarLayout.glassOpacity == 0,
-                "releasing a hover button outside the strip returns to rest without undocking");
+        SendMessageW(card.taskbarHwnd, WM_LBUTTONDOWN, MK_LBUTTON, stripAt(card.taskbarLayout.width - 14));
+        SendMessageW(card.taskbarHwnd, WM_LBUTTONUP, 0, stripAt(-10));
+        require(card.isTaskbarActive() && card.taskbarHwnd && stripWidth() == restWidth && card.taskbarLayout.glassOpacity == 0,
+                "releasing Float outside the strip returns to rest without undocking");
 
         // Drag the taskbar pill right while applying vertical pointer delta: X moves and saves, Y stays centered.
         RECT tbBefore{}, tbMoved{}, tbAfter{};
@@ -488,14 +490,45 @@ void windowChrome() {
             SendMessageW(strip, WM_LBUTTONDOWN, MK_LBUTTON, where);
             SendMessageW(strip, WM_LBUTTONUP, 0, where);
         };
+        const auto verifyPinnedFlyout = [&] {
+            RECT resting{}, hovered{}, left{}, stripResting{}, stripHovered{};
+            const float restingDip = card.taskbarLayout.width;
+            require(!card.stripView.hovered && GetWindowRect(popup.hwnd, &resting) != FALSE &&
+                        GetWindowRect(strip, &stripResting) != FALSE,
+                    "read resting frames with the taskbar flyout open");
+            SendMessageW(strip, WM_MOUSEMOVE, 0, padding);
+            require(card.taskbarLayout.width == restingDip + 41 && stripWidth() == card.pixels(restingDip + 41, strip) &&
+                        GetWindowRect(popup.hwnd, &hovered) != FALSE && EqualRect(&resting, &hovered),
+                    "the open flyout keeps the exact same frame when hover widens the strip by 41 DIP");
+            require(GetWindowRect(strip, &stripHovered) != FALSE && stripHovered.left == stripResting.left,
+                    "hover leaves the strip origin fixed even at the right placement limit");
+            SendMessageW(strip, WM_MOUSELEAVE, 0, 0);
+            require(stripWidth() == card.pixels(restingDip, strip) &&
+                        GetWindowRect(popup.hwnd, &left) != FALSE && EqualRect(&resting, &left) && card.flyoutOpen(),
+                    "the open flyout keeps the exact same frame when the strip returns to its resting width");
+        };
         toggle(downPt);
         require(card.model.view.barFlyout && card.layout.width == 156 && IsWindowVisible(popup.hwnd) &&
                     card.taskbarHwnd == strip, "strip body opens a Normal flyout without replacing the strip");
+        verifyPinnedFlyout();
         SendMessageW(popup.hwnd, WM_KEYDOWN, VK_ESCAPE, 0);
         require(!IsWindowVisible(popup.hwnd) && card.taskbarHwnd == strip, "Escape hides only the card");
         toggle(padding);
         SendMessageW(popup.hwnd, WM_ACTIVATE, WA_INACTIVE, reinterpret_cast<LPARAM>(peer.hwnd));
         require(!card.flyoutOpen() && card.taskbarHwnd == strip, "outside activation dismisses only the flyout");
+
+        const auto savedOffset = card.model.config.taskbarOffset;
+        card.model.config.taskbarOffset = 1'000'000;
+        card.arrange();
+        toggle(padding);
+        require(card.flyoutOpen(), "the strip's Surface hit opens the flyout at the right placement limit");
+        verifyPinnedFlyout();
+        toggle(padding);
+        require(!card.flyoutOpen() && !IsWindowVisible(popup.hwnd) && card.taskbarHwnd == strip,
+                "clicking the strip body a second time closes only the flyout");
+        card.model.config.taskbarOffset = savedOffset;
+        card.arrange();
+
         card.activate({Action::Settings, -1, {}});
         RECT settingsFromTb{};
         MONITORINFO tbMon{sizeof(tbMon), {}, {}, 0};
@@ -516,19 +549,24 @@ void windowChrome() {
                     GetWindowRect(card.taskbarHwnd, &tbRestored) != FALSE && tbRestored.left == tbAfter.left && card.taskbarHwnd == strip,
                 "closing Settings returns to Taskbar at the saved offset without recreating the strip");
 
-        // Closing Settings back to Taskbar and then switching to Normal restores the original floating corner.
+        const auto restoredFloatingNormal = [&] {
+            RECT normalAfter{};
+            return card.model.config.displayStyle() == DisplayStyle::Normal && !card.taskbarHwnd &&
+                   !card.model.view.barFlyout && IsWindowVisible(popup.hwnd) &&
+                   GetWindowRect(popup.hwnd, &normalAfter) != FALSE &&
+                   normalAfter.left == floatingBefore.left && normalAfter.top == floatingBefore.top;
+        };
         SendMessageW(strip, WM_MOUSEMOVE, 0, padding);
-        toggle(at(card.taskbarLayout.width - 14));
-        require(card.model.view.barFlyout, "Expand opens the flyout");
-        toggle(at(card.taskbarLayout.width - 14));
-        require(!card.flyoutOpen(), "Collapse closes the flyout");
-        toggle(downPt);
+        require(!card.flyoutOpen(), "the flyout is closed before clicking the strip's Float button");
+        toggle(stripAt(card.taskbarLayout.width - 14));
+        require(restoredFloatingNormal(), "Float on the strip undocks directly to Normal at the original floating position");
+
+        card.activate({Action::ModeTaskbar, -1, {}});
+        SendMessageW(card.taskbarHwnd, WM_LBUTTONDOWN, MK_LBUTTON, stripAt(20));
+        SendMessageW(card.taskbarHwnd, WM_LBUTTONUP, 0, stripAt(20));
+        require(card.flyoutOpen(), "the strip can reopen a flyout after redocking");
         clickMode(Action::ModeNormal);
-        RECT normalAfter{};
-        require(card.model.config.displayStyle() == DisplayStyle::Normal && !card.taskbarHwnd && IsWindowVisible(popup.hwnd) &&
-                    GetWindowRect(popup.hwnd, &normalAfter) != FALSE &&
-                    normalAfter.left == floatingBefore.left && normalAfter.top == floatingBefore.top,
-                "Float from the flyout toolbar restores the original floating position");
+        require(restoredFloatingNormal(), "Float from the flyout toolbar restores the original floating position");
 
         card.activate({Action::ModeTaskbar, -1, {}});
         card.activate({Action::ToggleFlyout, -1, {}});

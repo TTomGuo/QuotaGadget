@@ -335,22 +335,24 @@ struct GadgetBuilder : Builder {
         }
     }
     void compact() {
-        constexpr float pitch = 71, left = 9, clipLeft = 6, buttonWidth = 22, right = 3;
+        constexpr float pitch = 71, left = 9, clipLeft = 6;
         out.cornerRadius = 20;
         const bool showControls = !cfg.taskbar || v.hovered;
-        const float controlsWidth = showControls ? 2 * buttonWidth + right : 6;
+        const float controlsWidth = showControls ? compactControlsWidth : taskbarRestPadding;
         if (cfg.taskbar) {
             out.cornerRadius = 8;
             out.glassOpacity = !showControls ? 0.0f : v.light ? 0.48f : 0.08f;
         }
 
-        const float chrome = left + controlsWidth;
+        // Fit accounts against the expanded width so hover never clips or scrolls them.
+        constexpr float expandedChrome = left + compactControlsWidth;
         const float content = cfg.rows.empty() ? 80.0f : pitch * static_cast<float>(cfg.rows.size());
-        out.width = std::min(content + chrome, std::max(pitch + chrome, v.maxWidth));
+        const float expandedWidth = std::min(content + expandedChrome, std::max(pitch + expandedChrome, v.maxWidth));
+        const float controlsX = expandedWidth - compactControlsWidth;
+        out.width = controlsX + controlsWidth;
         out.height = 40;
-        const float controlsX = out.width - controlsWidth;
         out.viewport = {clipLeft, 0, controlsX - clipLeft, out.height};
-        out.maxScroll = content - (out.width - chrome);
+        out.maxScroll = content - (controlsX - left);
         out.scroll = std::clamp(v.scroll, 0.0f, out.maxScroll);
         clipped = true;
         float x = left - out.scroll;
@@ -377,13 +379,13 @@ struct GadgetBuilder : Builder {
             if (v.hoveredAction == action)
                 add(Mark::Box, {buttonX + 1, 9, 20, 22}, v.light ? Ink::Tonal : Ink::Elevated, 7).opacity =
                     v.pressedAction == action ? .65f : 1.f;
-            control({buttonX, 0, buttonWidth, out.height}, mark, action, tip, angle);
+            control({buttonX, 0, compactControlWidth, out.height}, mark, action, tip, angle);
         };
         inlineControl(controlsX, Mark::Refresh, Action::Refresh, L"Refresh", v.spin);
         if (cfg.taskbar)
-            inlineControl(controlsX + buttonWidth, Mark::Expand, Action::ToggleFlyout, v.barFlyout ? L"Collapse" : L"Expand");
+            inlineControl(controlsX + compactControlWidth, Mark::Expand, Action::ModeNormal, L"Float");
         else
-            inlineControl(controlsX + buttonWidth, Mark::Taskbar, Action::ModeTaskbar, systemBarLabel());
+            inlineControl(controlsX + compactControlWidth, Mark::Taskbar, Action::ModeTaskbar, systemBarLabel());
     }
 };
 } // namespace

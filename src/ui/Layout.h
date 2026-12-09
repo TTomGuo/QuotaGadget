@@ -158,6 +158,8 @@ struct Layout {
 Layout makeLayout(const AppConfig&, const View&);
 
 Layout makeMenuBarLayout(const AppConfig&, const View&);
+inline constexpr float compactControlWidth = 22, compactControlsWidth = 2 * compactControlWidth + 3;
+inline constexpr float taskbarRestPadding = 6;
 Layout makeTaskbarLayout(const AppConfig&, const View&);
 constexpr const wchar_t* systemBarLabel() {
 #ifdef _WIN32
