@@ -158,27 +158,26 @@ void accountTooltipTests() {
     codex.quota.savedResets = 1;
     codex.quota.fetchedEpoch = now - 901;
     codex.quota.windows = {{"5h", 14, now + 17280}, {"Week", 34, now + 597600}};
-    const auto tip = formatAccountTooltip(codex, now);
-    require(tip.starts_with(L"Codex · Pro\nsample@example.test") && tip.find(L"5h · 86%") != tip.npos &&
-                tip.find(L"in 4h48m") != tip.npos && tip.find(L"Wk · 66%") != tip.npos &&
-                tip.find(L"in 6d22h") != tip.npos && tip.find(L" (") != tip.npos &&
-                tip.find(L"1 saved reset") != tip.npos && tip.ends_with(L"\nCached quota · 15m ago"),
-            "Compact tooltip includes identity, remaining percentages and reset information");
+    View view;
+    view.now = now;
+    const auto tip = makeAccountHoverLayout(codex, view);
+    for (auto text : {L"Codex", L"Pro", L"sample@example.test", L"86%", L"4h48m", L"66%", L"6d22h", L"1"})
+        require(std::ranges::count(tip.items, text, &Item::text) == 1, "account hover shows identity, quotas, countdowns and badge");
 
     const auto freshness = [&](int64_t fetched, std::wstring_view expected) {
-        auto row = codex;
-        row.quota.fetchedEpoch = fetched;
-        const auto detail = formatAccountTooltip(row, now);
-        require(detail.substr(detail.rfind(L'\n') + 1) == expected, "freshness reflects the timestamp and stale threshold");
+        codex.quota.fetchedEpoch = fetched;
+        const auto hover = makeAccountHoverLayout(codex, view);
+        const auto cached = std::ranges::find_if(hover.items, [](const Item& i) { return i.text.starts_with(L"Cached"); });
+        require(expected.empty() ? cached == hover.items.end() : cached != hover.items.end() && cached->text == expected,
+                "account hover marks only stale quotas and reports the cache age");
     };
-    freshness(now - 59, L"Updated just now");
-    freshness(now - 60, L"Updated 1m ago");
-    freshness(now - 900, L"Updated 15m ago");
-    freshness(now - 3599, L"Cached quota · 59m ago");
-    freshness(now - 3600, L"Cached quota · 1h ago");
-    freshness(now - 86400, L"Cached quota · 1d ago");
-    freshness(0, L"Cached quota");
-    freshness(now + 1, L"1 saved reset");
+    freshness(now + 1, {});
+    freshness(now - 900, {});
+    freshness(now - 901, L"Cached · 15m ago");
+    freshness(now - 3599, L"Cached · 59m ago");
+    freshness(now - 3600, L"Cached · 1h ago");
+    freshness(now - 86400, L"Cached · 1d ago");
+    freshness(0, L"Cached");
 
     const auto localDecember = [](int day) {
         std::tm date{};
@@ -190,16 +189,9 @@ void accountTooltipTests() {
         date.tm_isdst = -1;
         return static_cast<int64_t>(std::mktime(&date));
     };
-    const auto dec1 = localDecember(1), dec2 = localDecember(2);
-    AccountRow earlyDate{{ProviderKind::Codex, {}}, {}};
-    earlyDate.quota.fetchedEpoch = dec1;
-    earlyDate.quota.windows = {{"5h", 14, dec2}};
-    earlyDate.quota.savedResets = 1;
-    earlyDate.quota.resetExpiries = {dec2};
-    const auto earlyTip = formatAccountTooltip(earlyDate, dec1);
-    require(earlyTip.find(L"(Dec 2 01:22)") != earlyTip.npos && earlyTip.ends_with(L"exp. Dec 2\nUpdated just now") &&
-                earlyTip.find(L"  ") == earlyTip.npos,
-            "Single-digit reset dates and expiries have no padding spaces");
+    codex.quota.resetExpiries = {localDecember(10), localDecember(2)};
+    require(buildResetConfirmation(codex).at(1).label == L"Reset to 100%? · exp. Dec 2",
+            "confirmation shows the earliest local expiry without padding the day");
 
     AccountRow ag{{ProviderKind::Antigravity, {}}, {}};
     ag.quota.tier = "Ultra";
@@ -208,23 +200,21 @@ void accountTooltipTests() {
     AppConfig config;
     config.compact = true;
     config.rows = {codex, ag};
-    View view;
-    view.now = now;
     const auto layout = makeLayout(config, view);
     require(layout.hit(20, 20).index == 0 && layout.hit(86, 20).index == 1,
             "Adjacent micro-rings expose their own accounts");
-    const auto secondary = formatAccountTooltip(config.rows[layout.hit(86, 20).index], now);
-    require(secondary.starts_with(L"Antigravity · Ultra") &&
-                secondary.find(L"Claude 5h · 75%") < secondary.find(L"Claude Wk · 91% · due") &&
-                makeTooltip(secondary, 300).width <= 320,
-            "Legacy secondary pool uses consistent order and fits the tooltip");
+    const auto secondary = makeAccountHoverLayout(config.rows[layout.hit(86, 20).index], view);
+    for (auto text : {L"Antigravity", L"Ultra", L"Gemini unavailable", L"75%", L"30m", L"91%", L"due"})
+        require(std::ranges::count(secondary.items, text, &Item::text) == 1, "legacy secondary pool keeps both windows");
     require(formatTraySummary({}) == L"QuotaGadget" &&
                 formatTraySummary({ag}) == L"Antigravity · Claude 5h 75% Claude Wk 91%",
             "tray names the provider and keeps complete windows in canonical order");
     AccountRow offline{{ProviderKind::Codex, L"synthetic-profile-directory"}, {}};
     offline.quota.error = "Quota unavailable";
-    require(formatAccountTooltip(offline, now) == L"Codex\nQuota unavailable",
-            "unavailable account tooltip omits the profile directory");
+    const auto missing = makeAccountHoverLayout(offline, view);
+    require(std::ranges::count(missing.items, L"Quota unavailable", &Item::text) == 1 &&
+                std::ranges::none_of(missing.items, [](const Item& i) { return i.text.find(L"synthetic-profile") != i.text.npos; }),
+            "unavailable account hover omits the profile directory");
     const std::vector<AccountRow> many{codex, ag, offline, codex, ag, offline};
     const auto full = formatTraySummary(many, 1024);
     require(full.size() > 127 && full.starts_with(L"Codex (sample) · 5h 86% Wk 66%\nAntigravity · ") &&

@@ -138,11 +138,7 @@ AccountQuota provider::parseDaemon(const Json& summary, const Json& data) {
         for (const auto& m : status["cascadeModelConfigData"]["clientModelConfigs"].items()) {
             if (!enabled(m)) continue;
             auto label = m["label"].text();
-#ifdef __APPLE__
-            std::transform(label.begin(), label.end(), label.begin(), lowerAscii);
-#else
-            CharLowerBuffA(label.data(), static_cast<DWORD>(label.size()));
-#endif
+            std::ranges::transform(label, label.begin(), lowerAscii);
             if (label.starts_with("gemini") && label.find("argon") == label.npos)
                 addFraction(q, "Gemini", m["quotaInfo"], true);
             if (label.starts_with("claude") || label.starts_with("gpt"))

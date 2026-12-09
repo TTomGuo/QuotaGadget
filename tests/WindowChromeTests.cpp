@@ -34,7 +34,7 @@ void windowChrome() {
     {
         Popup peer;
         Surface main, secondary;
-        auto frame = makeHoverBarLayout(false, false, false, 0);
+        auto frame = makeHoverBarLayout(false, false, 0);
         require(main.paint(popup.hwnd, frame, 96) && secondary.paint(peer.hwnd, frame, 96), "paint sibling surfaces");
         if (!main.isLayered() && !secondary.isLayered()) {
             auto shared = GraphicsContext::acquire();
@@ -49,7 +49,7 @@ void windowChrome() {
         Popup peer;
         SetWindowLongPtrW(peer.hwnd, GWL_EXSTYLE, WS_EX_TOOLWINDOW | WS_EX_LAYERED);
         Surface layered(true);
-        auto frame = makeHoverBarLayout(false, false, false, 0);
+        auto frame = makeHoverBarLayout(false, false, 0);
         require(layered.paint(peer.hwnd, frame, 96), "prime the layered frame");
         const auto red = RGB(255, 0, 0);
         const auto markBuffer = [&] {
@@ -88,6 +88,23 @@ void windowChrome() {
         while (toolbar && !host.ownsPointWindow(toolbar)) toolbar = GetWindow(toolbar, GW_HWNDPREV);
         return toolbar;
     };
+    {
+        Layout frame;
+        frame.height = 40;
+        for (auto width : {140, 180, 140}) {
+            frame.width = static_cast<float>(width);
+            tooltip.showLayout(popup.hwnd, {}, 96, false, frame, TooltipPlacement::Pointer);
+            RECT rect{};
+            require(GetWindowRect(popupFor(tooltip), &rect) && rect.right - rect.left == width,
+                    "rich tooltip tracks layout changes at a fixed anchor");
+        }
+        tooltip.show(popup.hwnd, {}, 96, false, L"Tip");
+        RECT rect{};
+        require(GetWindowRect(popupFor(tooltip), &rect) && rect.right - rect.left < 140, "text replaces rich content");
+        tooltip.showLayout(popup.hwnd, {}, 96, false, frame, TooltipPlacement::Pointer);
+        require(GetWindowRect(popupFor(tooltip), &rect) && rect.right - rect.left == 140, "rich content replaces text");
+        tooltip.hide();
+    }
     const auto toolbar = popupFor(bar);
     require(toolbar && bar.visible(), "create native toolbar for a hidden test owner");
     const auto point = [](int x, UINT scale) { return MAKELPARAM(MulDiv(x, scale, 96), MulDiv(12, scale, 96)); };

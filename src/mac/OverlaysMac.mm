@@ -65,7 +65,7 @@ NSPoint menuOrigin(NSPoint anchor, NSRect work, const Layout& menu, NSWindow* co
         auto action = inBar ? toolbar.hit(p.x, p.y).action : Action::Surface;
         if (inBar) cursorAction = action;
         const bool below = NSMaxY(owner) + hoverBarHeight > NSMaxY(work);
-        toolbar = makeHoverBarLayout(state.light, below, config.compact, state.spin, action, bar->pressed.action, state.barFlyout);
+        toolbar = makeHoverBarLayout(state.light, below, state.spin, action, bar->pressed.action, state.barFlyout);
         NSRect r = NSMakeRect(std::clamp(NSMaxX(owner) - toolbar.width, NSMinX(work), NSMaxX(work) - toolbar.width),
                               below ? std::max(NSMinY(work), NSMinY(owner) - toolbar.height) : NSMaxY(owner),
                               toolbar.width, toolbar.height);

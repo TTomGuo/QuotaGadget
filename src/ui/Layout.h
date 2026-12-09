@@ -182,10 +182,8 @@ bool canUseSavedReset(const AccountRow&);
 MenuItems buildWidgetContextMenu(bool compact, const AccountRow* row = nullptr, bool busy = false, bool taskbar = false);
 MenuItems buildResetConfirmation(const AccountRow&);
 MenuItems buildTrayContextMenu(bool visible, bool compact, bool taskbar = false);
-std::wstring formatAccountTooltip(const AccountRow&, int64_t now);
 std::string_view shortAccountLabel(const std::vector<AccountRow>&, size_t index);
 std::wstring formatTraySummary(const std::vector<AccountRow>&, size_t maxChars = 127);
-std::wstring quotaWindowLabel(std::string_view name);
 Layout makeSettingsLayout(const AppConfig&, const View&);
 int opacityFromSliderDip(float dipX);
 

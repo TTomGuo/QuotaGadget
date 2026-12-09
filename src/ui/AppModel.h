@@ -14,6 +14,16 @@ struct WorkerEffects {
     bool relaunch = false;
 };
 
+struct ActionEffects {
+    bool handled = false;
+    bool transition = false; // A display-mode selection succeeded, even if the style was already active.
+    bool themeChanged = false;
+    bool alwaysOnTopChanged = false;
+    std::optional<bool> autoUpdateEnabled; // Reschedule on enable, cancel the timer on disable.
+    bool cancelReorder = false;
+    bool showFloatingCard = false;
+};
+
 struct AppModel {
     explicit AppModel(AppOptions);
     AppOptions options;
@@ -42,7 +52,7 @@ struct AppModel {
     void beginOpacity(float dipX);
     bool dragOpacity(float dipX);
     void finishOpacity(bool commit);
-    bool setTheme(Action, bool rollbackOnFailure);
+    ActionEffects applyAction(Hit, bool canDock, bool rollbackThemeOnFailure);
     bool toggleStartup(bool (*setStartup)(bool), std::wstring_view failureMessage);
 
 private:

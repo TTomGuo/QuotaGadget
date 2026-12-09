@@ -275,7 +275,7 @@ int renderAllPreviews(const std::wstring& directory) {
                 if (!compact) {
                     if (!CopyFileW(joinPath(directory, name).c_str(),
                                    joinPath(directory, prefix + L"card.png").c_str(), FALSE)) return 1;
-                    const auto bar = makeHoverBarLayout(light, false, compact, 0);
+                    const auto bar = makeHoverBarLayout(light, false, 0);
                     savePreviewPng(renderer, card, joinPath(directory, prefix + L"radial-hover.png"), &bar,
                                    {card.width - bar.width, -bar.height});
                 } else {

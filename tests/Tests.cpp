@@ -1,6 +1,7 @@
 #ifdef _WIN32
 #include "Preview.h"
 #include "PreviewScenes.h"
+#include "platform/AppInstall.h"
 #include "ui/Overlays.h"
 #include <chrono>
 #include <cmath>
@@ -54,7 +55,7 @@ void popupMenuNavigation();
 #ifdef _WIN32
 int smokeRelaunch(const std::wstring& path);
 
-// Run from the repository root in a fresh process, using only the synthetic preview accounts.
+// Run in a fresh process, using only the synthetic preview accounts.
 static int bench() {
     using Clock = std::chrono::steady_clock;
     AppConfig config;
@@ -97,7 +98,7 @@ static int bench() {
     open(0, card);
     open(1, makeLayout(taskbar, view));
     open(2, makeAccountHoverLayout(config.rows.front(), view));
-    open(3, makeHoverBarLayout(false, false, false, 0));
+    open(3, makeHoverBarLayout(false, false, 0));
     open(4, makePopupMenuLayout(surfaces[4], buildWidgetContextMenu(false), false, 96));
     PROCESS_MEMORY_COUNTERS_EX mem{};
     check(K32GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&mem),
@@ -110,10 +111,14 @@ static int bench() {
         });
         std::printf("%s %.3f us/op\n", changed ? "Changed" : "Unchanged", us);
     }
-    std::printf("dist/QuotaGadget.exe %llu bytes\n", std::filesystem::file_size("dist/QuotaGadget.exe"));
+    const auto root = std::filesystem::path(installedAppPath()).parent_path().parent_path().parent_path();
+    const auto exe = root / "dist/QuotaGadget.exe";
+    if (std::filesystem::is_regular_file(exe))
+        std::printf("dist/QuotaGadget.exe %llu bytes\n", std::filesystem::file_size(exe));
     for (auto dir : {"src", "tests"}) {
+        if (!std::filesystem::is_directory(root / dir)) continue;
         size_t loc = 0;
-        for (const auto& entry : std::filesystem::recursive_directory_iterator(dir)) {
+        for (const auto& entry : std::filesystem::recursive_directory_iterator(root / dir)) {
             if (!entry.is_regular_file()) continue;
             std::ifstream in(entry.path());
             if (!in) throw Failure{E_FAIL};

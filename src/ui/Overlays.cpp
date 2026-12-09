@@ -69,15 +69,15 @@ void TooltipWindow::show(HWND owner, POINT anchor, UINT dpi, bool light, std::ws
 }
 
 void TooltipWindow::showLayout(HWND owner, POINT anchor, UINT dpi, bool light, const Layout& layout,
-                               std::wstring_view cacheKey, TooltipPlacement placement, HWND anchorWindow,
+                               TooltipPlacement placement, HWND anchorWindow,
                                std::optional<RECT> anchorRect) {
-    showImpl(owner, anchor, dpi, light, &layout, cacheKey, placement, anchorWindow, anchorRect);
+    showImpl(owner, anchor, dpi, light, &layout, {}, placement, anchorWindow, anchorRect);
 }
 
 void TooltipWindow::showImpl(HWND owner, POINT anchor, UINT dpi, bool light, const Layout* content,
-                             std::wstring_view key, TooltipPlacement placement, HWND anchorWindow,
+                             std::wstring_view text, TooltipPlacement placement, HWND anchorWindow,
                              std::optional<RECT> anchorRect) {
-    if (key.empty()) {
+    if (!content && text.empty()) {
         hide();
         return;
     }
@@ -99,17 +99,16 @@ void TooltipWindow::showImpl(HWND owner, POINT anchor, UINT dpi, bool light, con
     else if (!GetWindowRect(targetWindow, &bounds)) return;
     if (!GetMonitorInfoW(display, &monitor)) return;
     const auto& work = monitor.rcWork;
-    if (showing && light == lightTheme && dpi == shownDpi && key == shownText && placement == shownPlacement &&
+    if (showing && light == lightTheme && dpi == shownDpi && placement == shownPlacement &&
+        (content ? shownLayout && *shownLayout == *content : text == shownText) &&
         EqualRect(&bounds, &shownOwner) && EqualRect(&work, &shownWork))
         return;
 
     const auto scale = static_cast<float>(dpi) / 96.0f;
     Layout measured;
-    if (!content) {
-        measured = makeTooltipLayout(surface, key, light, (work.right - work.left) / scale, (work.bottom - work.top) / scale);
-        content = &measured;
-    }
-    const auto& layout = *content;
+    if (!content)
+        measured = makeTooltipLayout(surface, text, light, (work.right - work.left) / scale, (work.bottom - work.top) / scale);
+    const auto& layout = content ? *content : measured;
     const SIZE size{static_cast<LONG>(std::ceil(layout.width * scale)), static_cast<LONG>(std::ceil(layout.height * scale))};
     const auto gap = static_cast<LONG>((dpi * (pointer ? 6 : 8) + 95) / 96);
     const auto origin = placeTooltipOrigin(edges(bounds), edges(work), {anchor.x, anchor.y}, size.cx, size.cy, gap, placement);
@@ -122,7 +121,9 @@ void TooltipWindow::showImpl(HWND owner, POINT anchor, UINT dpi, bool light, con
     }
     if (!showing) ShowWindow(window, SW_SHOWNOACTIVATE);
     showing = true;
-    shownText = key;
+    if (content) shownLayout = *content;
+    else shownLayout.reset();
+    shownText = text;
     shownDpi = dpi;
     lightTheme = light;
     shownPlacement = placement;
@@ -134,6 +135,7 @@ void TooltipWindow::hide() {
     if (showing) ShowWindow(window, SW_HIDE);
     showing = false;
     shownText.clear();
+    shownLayout.reset();
 }
 
 HoverBarPlacement placeHoverBarRect(RECT card, RECT work, LONG width, LONG height) {
@@ -177,7 +179,7 @@ void HoverBarWindow::show(HWND parent, UINT scaleDpi, bool light, float angle, b
     dpi = scaleDpi;
     spin = angle;
     barFlyout = flyout;
-    layout = makeHoverBarLayout(light, next.below, false, spin, hovered, pressed, barFlyout);
+    layout = makeHoverBarLayout(light, next.below, spin, hovered, pressed, barFlyout);
     if (paint(reposition) && !showing) {
         showing = true;
         ShowWindow(window, SW_SHOWNOACTIVATE);
@@ -210,7 +212,7 @@ void HoverBarWindow::setPointer(Action over, Action down) {
     tooltip.hide();
     hovered = over;
     pressed = down;
-    layout = makeHoverBarLayout(layout.light, placement.below, false, spin, hovered, pressed, barFlyout);
+    layout = makeHoverBarLayout(layout.light, placement.below, spin, hovered, pressed, barFlyout);
     paint();
 }
 

@@ -118,16 +118,6 @@ void savedResetBadgeTests() {
         auto& row = config.rows.emplace_back();
         row.account.provider = provider;
         row.quota.windows = {{provider == ProviderKind::Antigravity ? "Gemini Week" : "Week", 0, 86400}};
-        row.quota.resetExpiries = {172800, 345600};
-        row.quota.savedResets = 0;
-        const auto emptyTip = formatAccountTooltip(row, view.now);
-        require((emptyTip.find(L"\n0 saved resets") != emptyTip.npos) == (provider == ProviderKind::Codex),
-                "only Codex includes a zero saved reset count in the tooltip");
-        row.quota.savedResets = 2;
-        const auto tip = formatAccountTooltip(row, view.now);
-        const auto expiry = tip.find(L"\n2 saved resets · exp. ");
-        require(expiry != tip.npos && tip.find(L", ", expiry) != tip.npos,
-                "every provider includes the count and both expiry dates in the tooltip");
     }
     for (bool compact : {false, true}) {
         config.compact = compact;
@@ -218,7 +208,7 @@ void hoverBarLayoutTests() {
             "placement clamps both horizontal edges and stays inside a work area with a tall card");
 #endif
     for (bool below : {false, true}) {
-        const auto bar = makeHoverBarLayout(below, below, false, 57, Action::ModeCompact);
+        const auto bar = makeHoverBarLayout(below, below, 57, Action::ModeCompact);
         const float pillY = below ? 4.0f : 0.0f;
         const auto& pill = bar.items.front();
         require(bar.width == 76 && bar.width == hoverBarWidth && bar.height == 26 && !bar.glass && bar.light == below &&
@@ -239,23 +229,20 @@ void hoverBarLayoutTests() {
                     highlight.mark == Mark::Box && highlight.ink == (bar.light ? Ink::Tonal : Ink::Elevated) &&
                     highlight.opacity == 1 && highlight.radius == 7 && highlight.rect == Rect{28, pillY + 2, 20, 18},
                 "only the hovered control has a highlight and the refresh glyph uses the live spin angle");
-        const auto pressed = makeHoverBarLayout(below, below, false, 57, Action::ModeCompact, Action::ModeCompact);
-        const auto outside = makeHoverBarLayout(below, below, false, 57, Action::ModeCompact, Action::Settings);
+        const auto pressed = makeHoverBarLayout(below, below, 57, Action::ModeCompact, Action::ModeCompact);
+        const auto outside = makeHoverBarLayout(below, below, 57, Action::ModeCompact, Action::Settings);
         require(pressed.items.at(2).opacity == .65f && outside.items.at(2).opacity == 1 &&
                     pressed.items.at(2).rect == highlight.rect,
                 "only pressing the hovered toolbar control dims its highlight");
-        for (bool isCompact : {false, true}) {
-            for (bool isFlyout : {false, true}) {
-                const auto idle = makeHoverBarLayout(below, below, isCompact, 0, Action::Surface, Action::Surface, isFlyout);
-                const Hit mode = isFlyout ? Hit{Action::ModeNormal, -1, L"Float"}
-                    : isCompact ? Hit{Action::ModeTaskbar, -1, systemBarLabel()} : Hit{Action::ModeCompact, -1, L"Compact"};
-                const auto mark = isFlyout ? Mark::Expand : isCompact ? Mark::Taskbar : Mark::Collapse;
-                require(idle.regions.size() == 3 && idle.items.size() == 4 && idle.items.at(2).mark == mark &&
-                            idle.hit(26.75f, pillY + 11) == refresh && idle.hit(27, pillY + 11) == mode &&
-                            idle.hit(38, pillY + 11) == mode && idle.hit(48.75f, pillY + 11) == mode &&
-                            idle.hit(49, pillY + 11) == settings && idle.hit(71, pillY + 11).action == Action::Surface,
-                        "only the middle slot changes with display mode, and Float takes priority in a flyout");
-            }
+        for (bool flyout : {false, true}) {
+            const auto idle = makeHoverBarLayout(below, below, 0, Action::Surface, Action::Surface, flyout);
+            const Hit mode = flyout ? Hit{Action::ModeNormal, -1, L"Float"} : compact;
+            require(idle.regions.size() == 3 && idle.items.size() == 4 &&
+                        idle.items.at(2).mark == (flyout ? Mark::Expand : Mark::Collapse) &&
+                        idle.hit(26.75f, pillY + 11) == refresh && idle.hit(27, pillY + 11) == mode &&
+                        idle.hit(48.75f, pillY + 11) == mode && idle.hit(49, pillY + 11) == settings &&
+                        idle.hit(71, pillY + 11).action == Action::Surface,
+                    "only the middle slot changes to Float in a flyout");
         }
     }
 }
@@ -411,13 +398,10 @@ void layoutTests() {
     layout = makeLayout(cfg, view);
     const auto account = layout.hit(25, 46);
     require(account.index == 0 && account.action == Action::Detail, "hover targets the first account");
-    const auto tip = formatAccountTooltip(cfg.rows[account.index], view.now);
-    require(tip.starts_with(L"Codex · Pro\n" + utf8ToWide(cfg.rows[0].quota.email)),
-            "full Unicode identity and tier are present");
-    require(tip.find(L"2 saved resets · exp. ") != tip.npos && tip.find(L"5h · 22% · in ") != tip.npos &&
-                tip.find(L" (") != tip.npos,
-            "saved reset history and exact local times are present");
-    require(tip.ends_with(L"\nCached quota · 15m ago"), "stale data is identified in the account tooltip");
+    const auto hover = makeAccountHoverLayout(cfg.rows[account.index], view);
+    require(std::ranges::count(hover.items, utf8ToWide(cfg.rows[0].quota.email), &Item::text) == 1 &&
+                std::ranges::count(hover.items, L"Pro", &Item::text) == 1,
+            "rich hover retains full Unicode identity and tier");
     savedResetBadgeTests();
     contextMenuTests();
     hoverBarLayoutTests();

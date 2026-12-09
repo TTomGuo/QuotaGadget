@@ -38,11 +38,9 @@ using OAuthRequest = decltype(&httpsRequest);
 Reply codexUsageRequest(const Json&, CancelToken, OAuthRequest, bool details);
 std::optional<AccountQuota> fetchCodexCli(const AccountSpec&, const std::wstring& home, CancelToken);
 void loadCodexResetCredits(AccountQuota&, const Json&, CancelToken, OAuthRequest);
-#ifdef __APPLE__
 inline char lowerAscii(char c) noexcept {
     return c >= 'A' && c <= 'Z' ? static_cast<char>(c + ('a' - 'A')) : c;
 }
-#endif
 AccountQuota fetchOAuth(const AccountSpec&, const std::wstring& home, CancelToken, OAuthRequest = httpsRequest);
 AccountQuota failed(const char* reason);
 AccountQuota fetchAntigravity(bool manual, CancelToken, int64_t (*epoch)() = nowEpochSeconds);

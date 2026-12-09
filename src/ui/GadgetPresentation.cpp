@@ -434,7 +434,7 @@ void GadgetWindow::hover(HWND ownerTarget, LPARAM point, const Hit& target) {
             }
         }
         tooltip.showLayout(hwnd, anchor, strip ? taskbarDpi : dpi, hoverView.light, makeAccountHoverLayout(row, hoverView),
-                           formatAccountTooltip(row, hoverView.now), TooltipPlacement::HorizontalBar, ownerTarget, anchorRect);
+                           TooltipPlacement::HorizontalBar, ownerTarget, anchorRect);
     } else {
         tooltip.show(hwnd, anchor, strip ? taskbarDpi : dpi, strip ? stripView.light : model.view.light, model.view.tooltip(target),
                      TooltipPlacement::Pointer, ownerTarget);
@@ -606,6 +606,7 @@ void GadgetWindow::activate(const Hit& button) {
     const auto previousFace = view.face;
     const auto previousStyle = config.displayStyle();
     const bool previousTaskbarActive = isTaskbarActive();
+    ActionEffects effects;
     switch (button.action) {
     case Action::UseReset: {
         const auto* row = model.selectedResetRow();
@@ -634,41 +635,11 @@ void GadgetWindow::activate(const Hit& button) {
     case Action::Refresh:
         refresh(true);
         return;
-    case Action::ToggleCompact:
-    case Action::ModeNormal:
-    case Action::ModeCompact:
-    case Action::ModeTaskbar: {
-        if (!widgetVisible()) visibility(true);
-        const auto next = button.action == Action::ModeTaskbar ? DisplayStyle::Taskbar
-                          : button.action == Action::ModeCompact ? DisplayStyle::Compact
-                          : button.action == Action::ModeNormal ? DisplayStyle::Normal
-                          : config.displayStyle() == DisplayStyle::Normal ? DisplayStyle::Compact : DisplayStyle::Normal;
-        if (model.setDisplayStyle(next)) {
-            view.barFlyout = false;
-            stripView = {};
-            if (view.face == Face::Settings) {
-                stopReorder();
-                model.clearUndoRemove(true);
-            }
-            view.setFace(Face::Gadget);
-        }
-        break;
-    }
     case Action::ToggleFlyout:
         if (!config.taskbar) return;
         if (flyoutOpen()) { dismissFlyout(); return; }
         view.barFlyout = true;
         view.scroll = 0;
-        break;
-    case Action::Settings:
-        if (!widgetVisible()) visibility(true);
-
-        view.setFace(Face::Settings);
-        break;
-    case Action::Done:
-        stopReorder();
-        model.clearUndoRemove(true);
-        view.setFace(Face::Gadget);
         break;
     case Action::Hide:
         visibility(false);
@@ -679,14 +650,6 @@ void GadgetWindow::activate(const Hit& button) {
     case Action::Quit:
         close();
         return;
-    case Action::Remove:
-        stopReorder();
-        model.removeAccountRow(button.index);
-        break;
-    case Action::UndoRemove:
-        stopReorder();
-        model.undoRemoveAccount();
-        break;
     case Action::AddCodex:
         add(ProviderKind::Codex);
         return;
@@ -700,35 +663,35 @@ void GadgetWindow::activate(const Hit& button) {
         jobs.cancelSignIn();
         view.status = L"Cancelling sign-in…";
         break;
-    case Action::AlwaysOnTop:
-        model.toggleSetting(config.alwaysOnTop);
-        SetWindowPos(hwnd, config.alwaysOnTop ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
-                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-        break;
     case Action::ToggleStartup:
         model.toggleStartup(setLaunchAtStartup, L"Could not change Windows startup.");
-        break;
-    case Action::ThemeAuto:
-    case Action::ThemeDark:
-    case Action::ThemeLight:
-        model.setTheme(button.action, false);
-        theme();
-        break;
-    case Action::AutoUpdateApp:
-        if (model.toggleSetting(config.autoUpdateApp)) scheduleAppUpdate();
         break;
     case Action::UpdateApp:
         checkAppUpdate(true);
         return;
+    case Action::ToggleCompact:
+    case Action::ModeNormal:
+    case Action::ModeCompact:
+    case Action::ModeTaskbar:
+    case Action::Settings:
+        if (!widgetVisible()) visibility(true);
+        [[fallthrough]];
     default:
-        return;
+        effects = model.applyAction(button, true, false);
+        if (!effects.handled) return;
+        if (effects.transition) stripView = {};
+        if (effects.cancelReorder) stopReorder();
+        if (effects.alwaysOnTopChanged)
+            SetWindowPos(hwnd, config.alwaysOnTop ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
+                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        if (effects.themeChanged) theme();
+        if (effects.autoUpdateEnabled.has_value()) scheduleAppUpdate();
     }
     if (isTaskbarActive() != previousTaskbarActive) {
         view.hovered = false; // The pointer was over a different window.
         theme();
     }
-    arrange(view.face != previousFace || config.displayStyle() != previousStyle ||
-            button.action == Action::ThemeAuto || button.action == Action::ThemeDark || button.action == Action::ThemeLight);
+    arrange(view.face != previousFace || config.displayStyle() != previousStyle || effects.themeChanged);
     updateTray();
 }
 

@@ -348,6 +348,40 @@ void signIn() {
           "adding Claude fetches once and prevents a second Claude account");
 }
 
+void actionTransitions() {
+    Fixture f;
+    AppModel model(f.options);
+    const auto act = [&](Action action, bool canDock = true) { return model.applyAction({action, 0, {}}, canDock, true); };
+    require(!act(Action::Refresh).handled, "host handles refresh");
+    require(act(Action::Settings).showFloatingCard && model.view.face == Face::Settings, "open floating settings");
+    model.config.rows.push_back({f.local, {}});
+    require(act(Action::Remove).cancelReorder && model.config.rows.empty() && model.view.canUndoRemove,
+            "removal enables undo");
+    require(act(Action::UndoRemove).cancelReorder && model.config.rows.front().account == f.local, "undo restores row");
+    act(Action::Remove);
+    model.view.barFlyout = true;
+    const auto denied = act(Action::ModeTaskbar, false);
+    require(denied.handled && !denied.transition && model.view.face == Face::Settings && model.view.canUndoRemove,
+            "unavailable dock preserves the settings session");
+    const auto dock = act(Action::ModeTaskbar);
+    require(dock.transition && !dock.showFloatingCard && model.config.taskbar && model.view.face == Face::Gadget &&
+                !model.view.barFlyout && !model.view.canUndoRemove, "docking closes settings and clears undo");
+    require(!act(Action::Settings).showFloatingCard && act(Action::Done).cancelReorder && model.view.face == Face::Gadget,
+            "docked settings do not open a floating card");
+    require(act(Action::ModeCompact).showFloatingCard && model.config.compact &&
+                act(Action::ToggleCompact).transition && model.config.displayStyle() == DisplayStyle::Normal &&
+                act(Action::ToggleCompact).transition && model.config.compact, "double click toggles both floating modes");
+    require(act(Action::AlwaysOnTop).alwaysOnTopChanged && !model.config.alwaysOnTop &&
+                act(Action::AutoUpdateApp).autoUpdateEnabled == false && act(Action::AutoUpdateApp).autoUpdateEnabled == true,
+            "host receives persisted topmost and update timer changes");
+    model.options.config = f.home; // A directory cannot be atomically replaced.
+    require(!act(Action::ModeNormal).transition && model.config.compact && !act(Action::AutoUpdateApp).autoUpdateEnabled,
+            "failed saves leave the style and native timer unchanged");
+    require(!act(Action::ThemeDark).themeChanged && model.config.theme == "auto" &&
+                model.applyAction({Action::ThemeLight, -1, {}}, true, false).themeChanged && model.config.theme == "light",
+            "theme save failure follows the host rollback policy");
+}
+
 void appUpdates() {
     using namespace appUpdate;
     const auto now = nowEpochSeconds();
@@ -405,6 +439,7 @@ void appUpdates() {
 } // namespace
 
 void appModelTests() {
+    actionTransitions();
     savedResetSelection();
     resetDiagnostics();
     fetchQuery();

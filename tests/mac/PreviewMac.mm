@@ -133,7 +133,7 @@ int renderMacPreviews(const char* directory) {
                     if (!compact) {
                         std::filesystem::copy_file(dir / (prefix + "radial.png"), dir / (prefix + "card.png"),
                                                    std::filesystem::copy_options::overwrite_existing);
-                        const auto bar = makeHoverBarLayout(light, true, compact, 0);
+                        const auto bar = makeHoverBarLayout(light, true, 0);
                         save(dir / (prefix + "radial-hover.png"), card, nullptr, {}, &bar);
                         continue;
                     }

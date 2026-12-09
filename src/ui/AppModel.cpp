@@ -293,12 +293,61 @@ bool AppModel::toggleStartup(bool (*setStartup)(bool), std::wstring_view failure
     if (!options.isolated) setStartup(previous);
     return false;
 }
-bool AppModel::setTheme(Action action, bool rollbackOnFailure) {
-    auto previous = std::move(config.theme);
-    config.theme = action == Action::ThemeDark ? "dark" : action == Action::ThemeLight ? "light" : "auto";
-    if (saveConfigChecked()) return true;
-    if (rollbackOnFailure) config.theme = std::move(previous);
-    return false;
+ActionEffects AppModel::applyAction(Hit hit, bool canDock, bool rollbackThemeOnFailure) {
+    ActionEffects effects;
+    effects.handled = true;
+    switch (hit.action) {
+    case Action::ModeNormal:
+    case Action::ModeCompact:
+    case Action::ToggleCompact:
+    case Action::ModeTaskbar: {
+        const auto next = hit.action == Action::ModeTaskbar ? DisplayStyle::Taskbar :
+            hit.action == Action::ModeCompact || (hit.action == Action::ToggleCompact && config.displayStyle() == DisplayStyle::Normal)
+                ? DisplayStyle::Compact : DisplayStyle::Normal;
+        if ((next == DisplayStyle::Taskbar && !canDock) || !setDisplayStyle(next)) break;
+        effects.transition = true;
+        view.barFlyout = false;
+        [[fallthrough]];
+    }
+    case Action::Done:
+        effects.cancelReorder = true;
+        clearUndoRemove(true);
+        view.setFace(Face::Gadget);
+        effects.showFloatingCard = !config.taskbar;
+        break;
+    case Action::Settings:
+        view.setFace(Face::Settings);
+        effects.cancelReorder = true;
+        effects.showFloatingCard = !config.taskbar;
+        break;
+    case Action::Remove:
+        effects.cancelReorder = true;
+        removeAccountRow(hit.index);
+        break;
+    case Action::UndoRemove:
+        effects.cancelReorder = true;
+        undoRemoveAccount();
+        break;
+    case Action::AlwaysOnTop:
+        effects.alwaysOnTopChanged = toggleSetting(config.alwaysOnTop);
+        break;
+    case Action::ThemeAuto:
+    case Action::ThemeDark:
+    case Action::ThemeLight: {
+        auto previous = std::move(config.theme);
+        config.theme = hit.action == Action::ThemeDark ? "dark" : hit.action == Action::ThemeLight ? "light" : "auto";
+        if (!saveConfigChecked() && rollbackThemeOnFailure) config.theme = std::move(previous);
+        else effects.themeChanged = true;
+        break;
+    }
+    case Action::AutoUpdateApp:
+        if (toggleSetting(config.autoUpdateApp)) effects.autoUpdateEnabled = config.autoUpdateApp;
+        break;
+    default:
+        return {};
+    }
+    if (effects.cancelReorder) view.reorder.clear();
+    return effects;
 }
 
 } // namespace qg

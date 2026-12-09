@@ -591,13 +591,12 @@ void radialLayoutTests() {
         require(textItem(makeAccountHoverLayout(sample, state), L"Cached · 30m ago").size == 9.5f,
                 "stale preview identifies the cache age");
     }
-    const auto lastText = formatAccountTooltip(cfg.rows[lastTip.index], view.now);
-    require(lastText.find(L"\nsecond@example.test\n") != lastText.npos && lastText.find(L" (") != lastText.npos,
-            "account identity and absolute reset timestamp");
-    const auto agTip = formatAccountTooltip(cfg.rows[2], view.now);
-    require(agTip.find(L"\nGemini 5h · 74%") != agTip.npos && agTip.find(L"\nGemini Wk · 100%") != agTip.npos &&
-                agTip.find(L"\nClaude 5h · 1%") != agTip.npos && agTip.find(L"\nClaude Wk · 88%") != agTip.npos,
-            "the Antigravity tooltip includes both windows for each pool");
+    textItem(makeAccountHoverLayout(cfg.rows[lastTip.index], view), L"second@example.test");
+    const auto agTip = makeAccountHoverLayout(cfg.rows[2], view);
+    require(textItem(agTip, L"74%").rect.y < textItem(agTip, L"100%").rect.y &&
+                textItem(agTip, L"100%").rect.y < textItem(agTip, L"1%").rect.y &&
+                textItem(agTip, L"1%").rect.y < textItem(agTip, L"88%").rect.y,
+            "account hover groups both Antigravity periods by pool");
     view.hovered = true;
     const auto hovered = makeLayout(cfg, view);
     require(hovered.width == layout.width && hovered.height == layout.height &&

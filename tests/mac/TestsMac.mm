@@ -760,16 +760,11 @@ void macPresentationTests() {
     antigravity.quota.fetchedEpoch = now;
     antigravity.quota.windows = {{"Gemini 5h", 8, now + 7260}, {"Gemini Wk", 2, now + 568800},
                                  {"Claude 5h", 25, now + 3600}, {"Claude Wk", 39, now + 565200}};
-    const auto quotaTip = makeMacTooltipLayout(formatAccountTooltip(antigravity, now), false, 800, 600);
-    constexpr std::wstring_view quotaLines[]{L"Gemini 5h · 92%", L"Gemini Wk · 98%",
-                                             L"Claude 5h · 75%", L"Claude Wk · 61%"};
-    if (quotaTip.items.size() != 3 + std::size(quotaLines) || quotaTip.items.back().text != L"Updated just now")
-        throw std::runtime_error("Antigravity tooltip must show all four quota windows");
-    for (size_t i = 0; i < std::size(quotaLines); ++i) {
-        const auto& line = quotaTip.items[i + 2];
-        if (!line.text.starts_with(quotaLines[i]) || line.wrap || line.rect.h != 18.0f)
-            throw std::runtime_error("Antigravity quota tooltip must show each window on one line");
-    }
+    View hoverView;
+    hoverView.now = now;
+    const auto quotaTip = makeAccountHoverLayout(antigravity, hoverView);
+    for (auto value : {L"92%", L"98%", L"75%", L"61%"})
+        require(std::ranges::count(quotaTip.items, value, &Item::text) == 1, "Antigravity hover shows all four windows");
     checkWidgetControls();
     for (bool alwaysOnTop : {false, true}) checkMenuBarFlyout(alwaysOnTop);
     checkWidgetStartup();

@@ -107,17 +107,12 @@ std::tm localTime(int64_t epoch) {
 #endif
     return local;
 }
-std::wstring timeText(const std::tm& time, const wchar_t* format) {
-    wchar_t buffer[32]{};
-    if (time.tm_mday) std::wcsftime(buffer, std::size(buffer), format, &time);
-    return buffer;
-}
 std::wstring dateText(const std::tm& time) {
-    auto date = timeText(time, L"%b");
-    if (!date.empty()) {
-        date += L' ';
-        appendNumber(date, time.tm_mday);
-    }
+    wchar_t month[32]{};
+    if (!time.tm_mday || !std::wcsftime(month, std::size(month), L"%b", &time)) return {};
+    std::wstring date(month);
+    date += L' ';
+    appendNumber(date, time.tm_mday);
     return date;
 }
 std::wstring percent(const QuotaWindow& window) {
@@ -126,11 +121,30 @@ std::wstring percent(const QuotaWindow& window) {
     return label;
 }
 
-std::wstring formatFreshnessAge(int64_t age) {
-    if (age < 60) return L"just now";
+std::wstring cachedAge(int64_t age) {
     if (age < 3600) return std::to_wstring(age / 60) + L"m ago";
     if (age < 86400) return std::to_wstring(age / 3600) + L"h ago";
     return std::to_wstring(age / 86400) + L"d ago";
+}
+
+std::wstring quotaWindowLabel(std::string_view name) {
+    const auto pool = quotaPool(name);
+    const auto period = quotaPeriod(name);
+    if (period == QuotaPeriod::Other) {
+        if (name.starts_with("Claude/GPT")) {
+            std::wstring legacy = L"Claude";
+            legacy += utf8ToWide(name.substr(10));
+            return legacy;
+        }
+        return utf8ToWide(name);
+    }
+    const auto label = period == QuotaPeriod::FiveHour ? L"5h" : L"Wk";
+    const auto split = name.rfind(' ');
+    if (split == name.npos) return label;
+    auto result = utf8ToWide(pool.empty() ? name.substr(0, split) : pool);
+    result += L' ';
+    result += label;
+    return result;
 }
 
 struct PoolWindows {
@@ -318,7 +332,7 @@ struct GadgetBuilder : Builder {
         }
         if (!quota.windows.empty() && isQuotaStale(quota, v.now)) {
             std::wstring status = L"Cached";
-            if (quota.fetchedEpoch > 0) status += L" · " + formatFreshnessAge(v.now - quota.fetchedEpoch);
+            if (quota.fetchedEpoch > 0) status += L" · " + cachedAge(v.now - quota.fetchedEpoch);
             text({11, y + 3, right - 11, 14}, status, 9.5f, Ink::SecondaryText);
             y += 17;
         }
@@ -419,92 +433,6 @@ struct GadgetBuilder : Builder {
     }
 };
 } // namespace
-
-std::wstring quotaWindowLabel(std::string_view name) {
-    const auto pool = quotaPool(name);
-    const auto period = quotaPeriod(name);
-    if (period == QuotaPeriod::Other) {
-        if (name.starts_with("Claude/GPT")) {
-            std::wstring legacy = L"Claude";
-            legacy += utf8ToWide(name.substr(10));
-            return legacy;
-        }
-        return utf8ToWide(name);
-    }
-    const auto label = period == QuotaPeriod::FiveHour ? L"5h" : L"Wk";
-    const auto split = name.rfind(' ');
-    if (split == name.npos) return label;
-    auto result = utf8ToWide(pool.empty() ? name.substr(0, split) : pool);
-    result += L' ';
-    result += label;
-    return result;
-}
-
-std::wstring formatAccountTooltip(const AccountRow& row, int64_t now) {
-    auto tip = utf8ToWide(providerName(row.account.provider));
-    const auto& quota = row.quota;
-    if (!quota.tier.empty()) {
-        tip += L" · ";
-        tip += utf8ToWide(quota.tier);
-    }
-    if (!quota.email.empty()) {
-        tip += L'\n';
-        tip += utf8ToWide(quota.email);
-    }
-    const auto today = localTime(now);
-    forEachQuotaWindow(quota, [&](const QuotaWindow& window) {
-        tip += L'\n';
-        tip += quotaWindowLabel(window.name);
-        tip += L" · ";
-        tip += percent(window);
-        const auto countdown = formatCountdown(window.resetEpoch, now);
-        if (countdown.empty()) return;
-        tip += L" · ";
-        if (countdown != L"due") tip += L"in ";
-        tip += countdown;
-        const auto reset = localTime(window.resetEpoch);
-        const bool sameDay = reset.tm_year == today.tm_year && reset.tm_yday == today.tm_yday;
-        const auto stamp = timeText(reset, L"%H:%M");
-        if (!stamp.empty()) {
-            tip += L" (";
-            if (!sameDay) {
-                const auto date = dateText(reset);
-                if (!date.empty()) {
-                    tip += date;
-                    tip += L' ';
-                }
-            }
-            tip += stamp;
-            tip += L')';
-        }
-    });
-    if (quota.savedResets > 0 || (quota.savedResets == 0 && row.account.provider == ProviderKind::Codex)) {
-        tip += L'\n';
-        appendNumber(tip, quota.savedResets);
-        tip += quota.savedResets == 1 ? L" saved reset" : L" saved resets";
-        const wchar_t* separator = L" · exp. ";
-        for (const auto expiry : quota.resetExpiries) {
-            const auto date = dateText(localTime(expiry));
-            if (date.empty()) continue;
-            tip += separator;
-            tip += date;
-            separator = L", ";
-        }
-    }
-    if (!quota.windows.empty()) {
-        const bool stale = isQuotaStale(quota, now);
-        if (stale) tip += L"\nCached quota";
-        if (quota.fetchedEpoch > 0 && now >= quota.fetchedEpoch) {
-            tip += stale ? L" · " : L"\nUpdated ";
-            tip += formatFreshnessAge(now - quota.fetchedEpoch);
-        }
-    }
-    if (!quota.error.empty()) {
-        tip += L'\n';
-        tip += utf8ToWide(quota.error);
-    }
-    return tip;
-}
 
 std::string_view shortAccountLabel(const std::vector<AccountRow>& rows, size_t index) {
     const auto& row = rows.at(index);

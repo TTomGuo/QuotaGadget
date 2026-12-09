@@ -25,7 +25,7 @@ class TooltipWindow : public PopupHost {
 public:
     void show(HWND owner, POINT anchor, UINT dpi, bool light, std::wstring_view text,
               TooltipPlacement placement = TooltipPlacement::Pointer, HWND anchorWindow = nullptr);
-    void showLayout(HWND owner, POINT anchor, UINT dpi, bool light, const Layout& layout, std::wstring_view cacheKey,
+    void showLayout(HWND owner, POINT anchor, UINT dpi, bool light, const Layout& layout,
                     TooltipPlacement placement, HWND anchorWindow = nullptr, std::optional<RECT> anchorRect = {});
     void hide();
 
@@ -35,6 +35,7 @@ private:
     friend class PopupHost;
     LRESULT message(UINT, WPARAM, LPARAM);
     std::wstring shownText;
+    std::optional<Layout> shownLayout;
     bool lightTheme = false;
     UINT shownDpi = 0;
     TooltipPlacement shownPlacement = TooltipPlacement::Pointer;

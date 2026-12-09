@@ -267,38 +267,6 @@ using namespace qg;
         return;
     }
     case Action::Refresh: [self refresh:YES]; break;
-    case Action::ModeNormal:
-    case Action::ModeCompact:
-    case Action::ModeTaskbar:
-    case Action::ToggleCompact: {
-        const auto next = hit.action == Action::ModeTaskbar ? DisplayStyle::Taskbar :
-            hit.action == Action::ModeCompact || (hit.action == Action::ToggleCompact && !model->config.compact)
-                ? DisplayStyle::Compact : DisplayStyle::Normal;
-        if ((next == DisplayStyle::Taskbar && !statusItem) || !model->setDisplayStyle(next)) return;
-        model->view.barFlyout = false;
-        if (model->view.face == Face::Settings) model->clearUndoRemove(true);
-        model->view.setFace(Face::Gadget);
-        model->view.reorder.clear();
-        if (next != DisplayStyle::Taskbar) {
-
-            [self setCardVisible:YES];
-            return;
-        }
-        break;
-    }
-    case Action::Settings:
-    case Action::Done:
-        if (hit.action != Action::Settings && model->view.face == Face::Settings) model->clearUndoRemove(true);
-        model->view.setFace(hit.action == Action::Settings ? Face::Settings : Face::Gadget);
-        model->view.reorder.clear();
-        if (!cardPanel.visible && !model->config.taskbar) [self setCardVisible:YES];
-        break;
-    case Action::Remove:
-        model->removeAccountRow(hit.index);
-        break;
-    case Action::UndoRemove:
-        model->undoRemoveAccount();
-        break;
     case Action::AddCodex: [self add:ProviderKind::Codex]; break;
     case Action::AddClaude: [self add:ProviderKind::Claude]; break;
     case Action::AddAntigravity: [self add:ProviderKind::Antigravity]; break;
@@ -307,25 +275,23 @@ using namespace qg;
             if (std::holds_alternative<AddAccountResult>(j->result)) j->cancel.requestStop();
         model->view.status = L"Cancelling sign-in…";
         break;
-    case Action::AlwaysOnTop:
-        model->toggleSetting(model->config.alwaysOnTop);
-        break;
     case Action::ToggleStartup:
         model->toggleStartup(setLaunchAtStartup, L"Check Login Items in System Settings.");
-        break;
-    case Action::ThemeAuto:
-    case Action::ThemeDark:
-    case Action::ThemeLight:
-        model->setTheme(hit.action, true);
-        break;
-    case Action::AutoUpdateApp:
-        if (model->toggleSetting(model->config.autoUpdateApp)) [self scheduleAppUpdate];
         break;
     case Action::UpdateApp: [self checkAppUpdate:YES]; break;
     case Action::Hide: [self setCardVisible:NO]; return;
     case Action::Show: [self setCardVisible:YES]; return;
     case Action::Quit: [NSApp terminate:nil]; return;
-    default: return;
+    default: {
+        const auto effects = model->applyAction(hit, statusItem != nil, true);
+        if (!effects.handled) return;
+        if (effects.autoUpdateEnabled.has_value()) [self scheduleAppUpdate];
+        if (effects.showFloatingCard && (effects.transition || !cardPanel.visible)) {
+            [self setCardVisible:YES];
+            return;
+        }
+        break;
+    }
     }
     [self arrange];
 }
