@@ -69,10 +69,10 @@ void hoveredAccountRows() {
                         r.x >= viewport.x && r.y >= viewport.y && r.x + r.w <= viewport.x + viewport.w &&
                         r.y + r.h <= viewport.y + viewport.h,
                     "hover highlight is drawn before the selected gauge and fits the viewport");
-            require(compact ? r.h == 32 && box->radius == 14 : r.h == (row == 1 ? 78 : 46) && box->radius == 9,
+            require(compact ? r.h == 32 && box->radius == 14 : r.h == (row == 1 ? 82 : 46) && box->radius == 9,
                     "hover highlight covers both quota pools in an expanded normal row");
             if (!compact && row == 1) {
-                const float subBottom = gauge->rect.y + 38 + 4 + 28;
+                const float subBottom = gauge->rect.y + 38 + 4 + 32;
                 require(r.contains(30, subBottom - .25f) && hovered.hit(30, subBottom - .25f) == Hit{Action::Detail, row, {}},
                         "the highlight and detail target include the entire single-window Claude sub-row");
             }

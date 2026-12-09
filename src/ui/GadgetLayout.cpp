@@ -280,16 +280,16 @@ struct GadgetBuilder : Builder {
                 if (const auto* single = claude.single()) {
                     const float subTop = y + 4;
                     const bool dual = claude.five && claude.week;
-                    const Rect gauge{16, subTop + (dual ? 5 : 0), 28, 28};
-                    gaugeArcs(claude, gauge, 3);
-                    add(Mark::Claude, gaugeCenter(gauge, 13));
+                    const Rect gauge{11, subTop + (dual ? 3 : 0), 32, 32};
+                    gaugeArcs(claude, gauge, 3.5f);
+                    add(Mark::Claude, gaugeCenter(gauge, 14.0f));
                     if (dual) {
                         radialValue(*claude.five, L"5h", subTop);
                         radialValue(*claude.week, L"Wk", subTop + 19);
                     } else {
-                        radialValue(*single, claude.five ? L"5h" : claude.week ? L"Wk" : L"", subTop + 4.5f);
+                        radialValue(*single, claude.five ? L"5h" : claude.week ? L"Wk" : L"", subTop + 6.5f);
                     }
-                    y = subTop + (dual ? 38 : 28);
+                    y = subTop + (dual ? 38 : 32);
                 }
             }
             if (hovered) out.items[highlight].rect.h = y - top + 8;

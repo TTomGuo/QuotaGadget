@@ -19,8 +19,8 @@ const Item& textItem(const Layout& layout, std::wstring_view value) {
 
 void checkClaudeGauge(const Layout& layout, float subTop, std::initializer_list<float> fractions) {
     const bool dual = fractions.size() == 2;
-    const float subBottom = subTop + (dual ? 38 : 28);
-    const Rect gauge{16, subTop + (dual ? 5 : 0), 28, 28};
+    const float subBottom = subTop + (dual ? 38 : 32);
+    const Rect gauge{11, subTop + (dual ? 3 : 0), 32, 32};
     auto fraction = fractions.begin();
     int icons = 0;
     for (const auto& item : layout.items) {
@@ -29,11 +29,11 @@ void checkClaudeGauge(const Layout& layout, float subTop, std::initializer_list<
         require(item.mark != Mark::Box && item.mark != Mark::Refresh, "no rail, badge or spinner in the Claude sub-row");
         if (item.mark == Mark::Claude) {
             ++icons;
-            require(item.rect == Rect{23.5f, gauge.y + 7.5f, 13, 13} && item.clipped,
-                    "Claude artwork is centered in the mini-gauge on the primary axis");
+            require(item.rect == Rect{20, gauge.y + 9, 14, 14} && item.clipped,
+                    "Claude artwork is centered in the left-aligned mini-gauge");
         } else if (item.mark == Mark::Arc) {
             const bool top = fraction == fractions.begin();
-            require(fraction != fractions.end() && item.rect == gauge && item.size == 3 && item.radius == 12.5f &&
+            require(fraction != fractions.end() && item.rect == gauge && item.size == 3.5f && item.radius == 14.25f &&
                         item.angle == (dual ? (top ? -140 : 190) : -90) &&
                         item.sweep == (dual ? (top ? 100 : -200) : 360) && item.clipped &&
                         std::abs(item.fraction - *fraction) < .0001f,
@@ -818,8 +818,8 @@ void radialLayoutTests() {
             agRow.quota.savedResets = 2;
             const auto normal = makeLayout(cfg, resetView);
             checkClaudeGauge(normal, singleAccountSubTop, {.56f});
-            constexpr float valueY = singleAccountSubTop + 4.5f;
-            require(normal.height == singleAccountSubTop + 28 + 12 &&
+            constexpr float valueY = singleAccountSubTop + 6.5f;
+            require(normal.height == singleAccountSubTop + 32 + 12 &&
                         std::ranges::count(normal.items, Mark::Arc, &Item::mark) == (geminiAvailable ? 2 : 1) &&
                         std::ranges::count(normal.items, Mark::Refresh, &Item::mark) == 1 &&
                         textItem(normal, L"2").rect.y < singleAccountSubTop &&
