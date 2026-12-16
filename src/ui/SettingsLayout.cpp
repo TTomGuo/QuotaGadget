@@ -5,7 +5,7 @@
 
 namespace qg {
 namespace {
-constexpr float sliderX = 101, sliderWidth = 126;
+constexpr float sliderX = 101, sliderWidth = 126, statusHeight = 28;
 
 struct SettingsBuilder : Builder {
     const AppConfig& cfg;
@@ -101,20 +101,20 @@ struct SettingsBuilder : Builder {
         region(r, action, tip);
     }
     void statusRow(float y) {
-        box({14, y, 258, 31}, Ink::Tonal, 8);
+        box({14, y, 258, statusHeight}, Ink::Tonal, 8);
         if (!v.signingIn) {
-            const Rect message{22, y, v.undoCount ? 184.f : 242.f, 31};
+            const Rect message{22, y, v.undoCount ? 184.f : 242.f, statusHeight};
             text(message, v.status, 11, Ink::SecondaryText);
             region(message, Action::Status);
-            if (v.undoCount) button({210, y + 3, 58, 25}, L"Undo", Action::UndoRemove);
+            if (v.undoCount) button({210, y + 2, 58, 24}, L"Undo", Action::UndoRemove);
             return;
         }
-        add(Mark::Refresh, {19, y, 20, 31}, Ink::Secondary).angle = v.spin;
+        add(Mark::Refresh, {19, y, 20, statusHeight}, Ink::Secondary).angle = v.spin;
         const auto label = v.status == L"Cancelling sign-in…" ? v.status.c_str() :
             v.signingInProvider == ProviderKind::Claude ? L"Adding Claude…" :
             v.signingInProvider == ProviderKind::Antigravity ? L"Adding Antigravity…" : L"Signing in to Codex…";
-        text({44, y, 162, 31}, label, 11, Ink::SecondaryText);
-        button({210, y + 3, 58, 25}, L"Cancel", Action::Cancel);
+        text({44, y, 162, statusHeight}, label, 11, Ink::SecondaryText);
+        button({210, y + 2, 58, 24}, L"Cancel", Action::Cancel);
     }
     void updateControls(float y) {
         constexpr Action action = Action::UpdateApp;
@@ -169,8 +169,6 @@ struct SettingsBuilder : Builder {
             text({16, y, 250, 22}, L"No accounts", 12, Ink::SecondaryText);
             y += 22;
         } else y -= ReorderState::pitch - ReorderState::height;
-        // Keep Add, preferences and footer anchored through a sequence of removals.
-        if (v.undoCount) y = 50 + (count + static_cast<float>(v.undoCount) - 1) * ReorderState::pitch + ReorderState::height;
         y += 6;
         struct AddControl { Action action; ProviderKind provider; const wchar_t* add; const wchar_t* present; };
         static constexpr AddControl controls[]{
@@ -191,9 +189,9 @@ struct SettingsBuilder : Builder {
 #else
             constexpr auto hint = L"Drag the grips to reorder accounts";
 #endif
-            text({16, y + 6, 254, 31}, hint, 11, Ink::SecondaryText, false, Align::Center);
+            text({16, y + 6, 254, statusHeight}, hint, 11, Ink::SecondaryText, false, Align::Center);
         }
-        y += 49;
+        y += 6 + statusHeight + 6;
         box({14, y, 258, 108}, Ink::Tonal, 10);
         themeRow(y);
         opacityRow(y += 34);

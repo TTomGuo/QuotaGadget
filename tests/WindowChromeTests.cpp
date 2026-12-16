@@ -528,7 +528,7 @@ void windowChrome() {
         card.model.config.taskbarOffset.reset();
         card.arrange(true);
         const auto clickMode = [&](Action expected) {
-            const auto spot = MAKELPARAM(card.pixels(203), card.pixels(16));
+            const auto spot = MAKELPARAM(card.pixels(171), card.pixels(15));
             require(card.hit(spot).action == expected, "pinned middle slot has expected mode action");
             SendMessageW(popup.hwnd, WM_LBUTTONDOWN, MK_LBUTTON, spot);
             SendMessageW(popup.hwnd, WM_LBUTTONUP, 0, spot);
@@ -538,7 +538,7 @@ void windowChrome() {
         require(key(VK_HOME) == Action::Freshness && card.tooltip.visible() && key(VK_TAB) == Action::Refresh &&
                 key(VK_TAB) == Action::ModeCompact && key(VK_TAB) == Action::Settings && key(VK_END) == Action::Detail,
                 "Normal keyboard route includes freshness, three controls and the card");
-        for (int x : {30, 178, 203, 228}) noDrag(popup.hwnd, at(static_cast<float>(x)));
+        for (int x : {30, 146, 171, 196}) noDrag(popup.hwnd, at(static_cast<float>(x)));
         clickMode(Action::ModeCompact);
         require(card.model.config.displayStyle() == DisplayStyle::Compact,
                 "Normal toolbar click switches to the Compact pill");
@@ -571,9 +571,10 @@ void windowChrome() {
         SendMessageW(card.taskbarHwnd, WM_KEYDOWN, VK_END, 0);
         require(card.stripView.focus.action == Action::ModeNormal, "End reaches strip Float");
         SendMessageW(card.taskbarHwnd, WM_KEYDOWN, VK_ESCAPE, 0);
-        const auto padding = stripAt(3); // Surface hit both before and after entering.
+        const auto padding = stripAt(card.taskbarLayout.width - 1);
+        require(card.hit(padding, card.taskbarHwnd).action == Action::Surface, "trailing inset is clear at rest");
         SendMessageW(card.taskbarHwnd, WM_MOUSEMOVE, 0, padding);
-        require(stripWidth() > restWidth &&
+        require(stripWidth() > restWidth && card.hit(padding, card.taskbarHwnd).action == Action::Surface &&
                     card.hit(stripAt(card.taskbarLayout.width - 36), card.taskbarHwnd) == Hit{Action::Refresh, -1, L"Refresh"} &&
                     card.hit(stripAt(card.taskbarLayout.width - 14), card.taskbarHwnd) == Hit{Action::ModeNormal, -1, L"Float"},
                 "entering taskbar padding widens the native window and exposes Refresh and Float");
@@ -626,9 +627,9 @@ void windowChrome() {
                         GetWindowRect(strip, &stripResting) != FALSE,
                     "read resting frames with the taskbar flyout open");
             SendMessageW(strip, WM_MOUSEMOVE, 0, padding);
-            require(card.taskbarLayout.width == restingDip + 38 && stripWidth() == card.pixels(restingDip + 38, strip) &&
+            require(card.taskbarLayout.width == restingDip + 50 && stripWidth() == card.pixels(restingDip + 50, strip) &&
                         GetWindowRect(popup.hwnd, &hovered) != FALSE && EqualRect(&resting, &hovered),
-                    "the open flyout keeps the exact same frame when hover widens the strip by 38 DIP");
+                    "the open flyout keeps the exact same frame when hover widens the strip by 50 DIP");
             require(GetWindowRect(strip, &stripHovered) != FALSE && stripHovered.left == stripResting.left,
                     "hover leaves the strip origin fixed even at the right placement limit");
             SendMessageW(strip, WM_MOUSELEAVE, 0, 0);

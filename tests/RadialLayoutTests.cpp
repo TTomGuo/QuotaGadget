@@ -336,7 +336,7 @@ void requireLayoutTextFit(Measure measure) {
         auto layout = makeLayout(cfg, view);
         for (const auto& item : layout.items) {
             if (item.mark != Mark::Text || item.text.empty()) continue;
-            if (item.size == 9.5f && item.text.find(L'@') != item.text.npos) continue; // Ellipsized identity.
+            if (item.text == L"first.middle.last@gmail.com") continue; // Intentionally ellipsized stress identity.
             const float width = measure(item);
             if (!(width > 0 && width <= item.rect.w)) {
                 overflow += wideToUtf8(item.text) + " measured " + std::to_string(width) +
@@ -349,6 +349,19 @@ void requireLayoutTextFit(Measure measure) {
         cfg.compact = compact;
         checkedLayout();
     }
+    populatePreviewSample(cfg, view);
+    checkedLayout();
+    cfg.compact = false;
+    checkedLayout();
+    view.refreshing = true;
+    checkedLayout();
+    view.refreshing = false;
+    cfg.rows.back().quota.fetchedEpoch -= 900;
+    checkedLayout();
+    cfg.rows.back().quota.fetchedEpoch -= 1;
+    checkedLayout();
+    cfg.rows.back().quota.error = "Offline";
+    checkedLayout();
     cfg.rows = {{{ProviderKind::Codex, {}}, {}}, {{ProviderKind::Antigravity, {}}, {}},
                 {{ProviderKind::Codex, {}}, {}}, {{ProviderKind::Claude, {}}, {}}};
     auto& codex = cfg.rows[0].quota;
@@ -365,8 +378,9 @@ void requireLayoutTextFit(Measure measure) {
     cfg.compact = false;
     auto normal = checkedLayout();
     const auto& normalValue = textItem(normal, L"100%");
-    require(normalValue.rect.x == 86 && normalValue.rect.w == 36 &&
-                normalValue.rect.x + normalValue.rect.w < textItem(normal, L"6d23h").rect.x &&
+    const auto& timer = textItem(normal, L"6d23h");
+    require(normalValue.rect.x == 84 && normalValue.rect.w == 34 && normalValue.align == Align::Right &&
+                timer.mono && timer.align == Align::Right && timer.rect.x == 128 && timer.rect.w == 64 &&
                 textItem(normal, L"9+").mono, "normal percentage, countdown and badge fit their columns");
 
     cfg.compact = true;
@@ -381,7 +395,7 @@ void requireLayoutTextFit(Measure measure) {
     const auto& r = value.rect;
     require(textItem(compact, L"9+").mono && pill != compact.items.end() && nextRing != compact.items.end() &&
                 r.x > pill->rect.x && r.x + r.w < pill->rect.x + pill->rect.w &&
-                r.h == 30 && nextRing->rect.x - (r.x + r.w) == 4,
+                r.h == 30 && r.w == 27 && value.align == Align::Left && nextRing->rect.x - (r.x + r.w) == 8,
             "compact 100% fits its hover pill and clears the next ring");
 
     cfg.compact = false;
@@ -444,11 +458,22 @@ void freshnessTests() {
         populatePreviewSample(cfg, view);
         view.light = light;
         const auto normal = makeLayout(cfg, view);
-        textItem(normal, L"Live · now");
+        const auto& live = textItem(normal, L"Live · now");
+        const auto pill = normal.regions.front().rect;
+        require(pill.x + pill.w == live.rect.x + live.rect.w + 9 && live.rect.w == std::ceil(measureGadgetText(live).width) &&
+                    pill.w < 80,
+                "freshness pill hugs its label");
+        const auto stableControls = [&](const Layout& other) {
+            const auto r = other.regions.front().rect;
+            return r.x + r.w + 8 <= other.regions.at(1).rect.x &&
+                   std::ranges::equal(normal.regions.begin() + 1, normal.regions.end(),
+                                      other.regions.begin() + 1, other.regions.end());
+        };
         view.refreshing = true;
         view.spin = 72;
         const auto busy = makeLayout(cfg, view);
         textItem(busy, L"Refreshing…");
+        require(stableControls(busy) && busy.regions.front().rect.w > pill.w, "busy label grows inside toolbar");
         require(std::ranges::any_of(busy.items, [](const Item& i) {
             return i.mark == Mark::Refresh && i.angle == 72 && i.ink == Ink::Accent;
         }), "refreshing status spins independently of stale age");
@@ -460,7 +485,7 @@ void freshnessTests() {
             q.error = "Network offline";
             const auto failed = makeLayout(cfg, view);
             textItem(failed, L"Sync failed");
-            require(failed.regions == normal.regions && failed.height == normal.height &&
+            require(stableControls(failed) && failed.height == normal.height &&
                     formatTraySummary(cfg.rows, 127, view.now).starts_with(L"Sync failed"), "failure is immediate and stable");
             const auto detail = freshnessDetail(cfg.rows, view);
             for (auto token : {L"Network offline", L"Last success", L"retry"})
@@ -484,7 +509,7 @@ void freshnessTests() {
             cfg.setDisplayStyle(DisplayStyle::Normal);
             q.error.clear();
             const auto recovered = makeLayout(cfg, view);
-            require(recovered.height == normal.height && recovered.regions == normal.regions,
+            require(recovered.height == normal.height && stableControls(recovered),
                     "stale age and recovery cannot move accounts");
             if (age > 900) {
                 textItem(recovered, L"Stale · 15m");
@@ -511,16 +536,20 @@ void compactLimitTests() {
     require(touchpad.scroll == 52, "four fractional wheel events move one account");
     touchpad.scrollBy(-156.f, true, 104.f);
     require(touchpad.scroll == 0, "scroll clamps at the first account");
-    textItem(makeAccountHoverLayout(cfg.rows.back(), view, true), L"Click to open flyout");
+    const auto detail = makeAccountHoverLayout(cfg.rows.back(), view, true);
+    textItem(detail, L"Click to open flyout");
+    require(detail.width == 216 && std::ranges::all_of(detail.items, [&](const Item& item) {
+        return item.rect.x >= 0 && item.rect.x + item.rect.w <= detail.width;
+    }), "rich detail, including taskbar guidance, fits the popover width");
     const auto normal = makeLayout(cfg, view);
-    require(normal.width == 248 && normal.cornerRadius == 16 &&
+    require(normal.width == 216 && normal.height == 338 && normal.cornerRadius == 16 &&
             std::ranges::count(normal.items, Mark::Outline, &Item::mark) == 3, "one tonal border per account");
     for (const auto& item : normal.items) {
         if (item.mark == Mark::Arc)
-            require(item.rect.w == 34 && item.rect.h == 34 && item.size == 3 && item.sweep == 360,
+            require(item.rect.x == 16 && item.rect.w == 34 && item.rect.h == 34 && item.size == 3 && item.sweep == 360,
                     "normal rings use one continuous limiting arc");
         if (item.text == L"5h" || item.text == L"Wk")
-            require(item.mono && item.rect.x == 62, "quota labels align across all pools");
+            require(item.mono && item.rect.x == 60 && item.rect.w == 18, "quota labels align across all pools");
     }
     require(textItem(normal, L"Gemini").rect.y < textItem(normal, L"Limiting · 6%").rect.y &&
             textItem(normal, L"74%").rect.y < textItem(normal, L"6%").rect.y &&
@@ -528,29 +557,57 @@ void compactLimitTests() {
             textItem(normal, L"orbit@example.com").size == 9.5f, "Antigravity pools share one aligned card");
     cfg.compact = true;
     const auto compact = makeLayout(cfg, view);
-    require(compact.width == 206 && compact.height == 30 && compact.cornerRadius == 15 &&
+    require(compact.width == 204 && compact.height == 30 && compact.cornerRadius == 15 &&
             compact.hit(171, 15).action == Action::Refresh && compact.hit(191, 15).action == Action::ModeTaskbar &&
             !compact.togglesOnDoubleClick(171, 15, Face::Gadget), "three compact slots plus two fixed controls");
     cfg.setDisplayStyle(DisplayStyle::Taskbar);
     const auto rest = makeTaskbarLayout(cfg, view);
     view.hovered = true;
     const auto expanded = makeTaskbarLayout(cfg, view);
-    require(rest.width == 166 && expanded.width == 204 && rest.height == 30 && expanded.viewport == rest.viewport &&
+    require(rest.width == 152 && expanded.width == 202 && rest.height == 30 && expanded.viewport == rest.viewport &&
             expanded.hit(189, 15).action == Action::ModeNormal, "hover adds Float and Refresh without reflow");
+    for (auto strip : {&compact, &expanded}) {
+        const auto& last = textItem(*strip, L"6%").rect;
+        const auto divider = std::ranges::find(strip->items, Ink::Divider, &Item::ink);
+        const auto& refresh = strip->regions.at(3).rect;
+        const auto& mode = strip->regions.at(4).rect;
+        require(divider != strip->items.end() && divider->rect.x == last.x + last.w + 6 &&
+                    refresh.x == divider->rect.x + divider->rect.w + 5 && mode.x == refresh.x + refresh.w + 2 &&
+                    strip->width == mode.x + mode.w + 6, "inline controls have balanced gaps");
+    }
     const auto menu = makeMenuBarLayout(cfg, view);
-    require(menu.width == 154 && menu.height == 22 && !menu.glass && makeMenuBarLayout({}, view).width == 0,
-            "macOS reserves 48 points per account");
+    require(menu.width == 142 && menu.height == 22 && !menu.glass && makeMenuBarLayout({}, view).width == 0,
+            "macOS sizes each account to its limiting value");
     for (auto strip : {&compact, &rest, &expanded, &menu}) {
         const auto& value = textItem(*strip, L"6%");
         const bool mac = strip == &menu;
         require(value.rgb == quotaGradient(false, .06f) && value.mono && value.size == 11 && value.bold &&
-                value.rect.w == (mac ? 26 : 25) && std::ranges::count(strip->items, Mark::Arc, &Item::mark) == 3 &&
+                value.rect.w == 14 && value.align == Align::Left &&
+                std::ranges::count(strip->items, Mark::Arc, &Item::mark) == 3 &&
                 std::ranges::any_of(strip->items, [&](const Item& i) {
                     return i.mark == Mark::Arc && i.size == (mac ? 2.f : 2.2f) && i.rect.w == (mac ? 16 : 20) &&
-                           i.fraction == .06f;
+                           i.fraction == .06f && value.rect.x == i.rect.x + i.rect.w + 4;
                 }) && std::ranges::count_if(strip->items, [](const Item& i) {
                     return i.mark == Mark::Box && i.rect.w == 3 && i.rect.h == 3;
                 }) == 2, "all strips use the same limiting value, arc, ink and dual-dot marker");
+    }
+    {
+        AppConfig mixed;
+        mixed.taskbar = true;
+        for (int left : {6, 9, 100, 10}) {
+            auto& row = mixed.rows.emplace_back();
+            row.quota.windows = {{"Week", 100. - left, 0}};
+        }
+        View narrow;
+        narrow.maxWidth = 144; // Two one-digit slots, or just one wider value.
+        narrow.hovered = true;
+        const auto first = makeTaskbarLayout(mixed, narrow);
+        require(first.width == 144 && textItem(first, L"9%").rect.w == 14 && !detailRegionRect(first, 2),
+                "two one-digit accounts fit exactly");
+        narrow.focus = {Action::Detail, 2};
+        const auto focused = makeTaskbarLayout(mixed, narrow);
+        require(focused.scroll == 92 && focused.hit(10, 15).index == 2 && textItem(focused, L"100%").rect.w == 27,
+                "keyboard focus reveals the entire wider slot");
     }
     auto& windows = cfg.rows.back().quota.windows;
     for (int left : {0, 19, 20, 21, 100}) {
@@ -575,8 +632,8 @@ void compactLimitTests() {
         const auto narrow = makeTaskbarLayout(cfg, view);
         view.hovered = true;
         const auto over = makeTaskbarLayout(cfg, view);
-        require(over.width <= width && narrow.viewport == over.viewport && narrow.width + 38 == over.width &&
-                narrow.scroll == over.maxScroll && detailRegionRect(narrow, 2)->w == 52,
+        require(over.width <= width && narrow.viewport == over.viewport && narrow.width + 50 == over.width &&
+                narrow.scroll == over.maxScroll && detailRegionRect(narrow, 2)->w == 46,
                 "overflow preserves complete slots and the hover reserve");
     }
 }

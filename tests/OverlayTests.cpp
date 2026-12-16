@@ -57,7 +57,7 @@ void detailSlots() {
         view.scroll = narrow ? 52.f : 0.f;
         const auto idle = makeTaskbarLayout(config, view);
         require(!detailRegionRect(idle, -1) && !detailRegionRect(idle, 3), "missing account slots have no anchor");
-        const Rect full[]{{4, 0, 52, 30}, {56, 0, 52, 30}, {108, 0, 52, 30}};
+        const Rect full[]{{0, 0, 46, 30}, {46, 0, 46, 30}, {92, 0, 46, 30}};
         view.hovered = true;
         for (int row = 0; row < 3; ++row) {
             const auto slot = detailRegionRect(idle, row);

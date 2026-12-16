@@ -420,7 +420,7 @@ void checkMenuBarFlyout(bool alwaysOnTop) {
     const auto dock = [&] {
         [app activate:{Action::ModeTaskbar, -1, {}}];
         require(loadConfigFile(fixture.path).taskbar && !panel.visible && !button.image.isTemplate &&
-                    NSEqualSizes(button.image.size, NSMakeSize(58, 22)), "docking replaces the status symbol with quota");
+                    NSEqualSizes(button.image.size, NSMakeSize(52, 22)), "docking replaces the status symbol with quota");
         NSImage* strip = button.image;
         [app updateStatusItem];
         require(button.image == strip, "unchanged quota reuses the Retina strip");
@@ -437,7 +437,7 @@ void checkMenuBarFlyout(bool alwaysOnTop) {
         };
         const auto settled = [&] {
             NSScreen* screen = button.window.screen;
-            if (NSWidth(button.bounds) < 58 || !screen) return false;
+            if (NSWidth(button.bounds) < button.image.size.width || !screen) return false;
             const NSRect rect = buttonRect(), screenFrame = screen.frame;
             return NSIntersectsRect(rect, screenFrame) && NSMinY(rect) >= NSMinY(screenFrame);
         };
@@ -579,7 +579,7 @@ void checkResetMenu() {
         };
         const auto open = [&] {
             [app arrange];
-            const NSPoint point = compact ? NSMakePoint(94, 20) : NSMakePoint(25, 140);
+            const NSPoint point = compact ? NSMakePoint(70, 20) : NSMakePoint(25, 140);
             if (compact)
                 [card mouseDown:mouse(card, point, NSEventTypeLeftMouseDown, 1, NSEventModifierFlagControl)];
             else

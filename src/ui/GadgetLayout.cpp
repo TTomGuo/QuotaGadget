@@ -109,10 +109,9 @@ struct GadgetBuilder : Builder {
     GadgetBuilder(const AppConfig& config, const View& view) : Builder(view.light), cfg(config), v(view) {
         out.glassOpacity = static_cast<float>(std::clamp(cfg.opacity, 0, 100)) / 100.0f;
     }
-    void quotaPercent(Rect r, const QuotaWindow& w, float size, bool dim = false) {
-        auto& pct = text(r, percent(w), size, Ink::Primary, true, Align::Right);
+    void quotaPercent(Rect r, const QuotaWindow& w, float size, Align align, bool dim = false) {
+        auto& pct = text(r, percent(w), size, Ink::Primary, true, align);
         pct.mono = true;
-        if (r.w <= 26 && pct.text.size() == 4) pct.tracking = -.65f;
         pct.rgb = quotaGradient(v.light, static_cast<float>(remainingPercent(w)) / 100);
         if (dim) pct.opacity = .72f;
     }
@@ -147,12 +146,12 @@ struct GadgetBuilder : Builder {
              v.light ? Ink::White : Ink::DarkInk, true, Align::Center).mono = true;
     }
     void poolBody(const AccountRow& row, float y, std::string_view pool, const QuotaWindow* limit) {
-        ring(row, limit, {18, y, 34, 34}, 3, 16, pool == "Claude");
+        ring(row, limit, {16, y, 34, 34}, 3, 16, pool == "Claude");
         if (!limit) {
             const auto& q = row.quota;
             const auto label = !q.windows.empty() ? L"Gemini unavailable" :
                 q.fetchedEpoch || !q.error.empty() ? L"Quota unavailable" : L"Loading…";
-            text({62, y, 168, 34}, label, 11, Ink::SecondaryText);
+            text({60, y, 140, 34}, label, 11, Ink::SecondaryText);
             return;
         }
         const QuotaWindow* five = nullptr;
@@ -163,9 +162,9 @@ struct GadgetBuilder : Builder {
             if (quotaPeriod(w.name) == QuotaPeriod::Weekly) week = &w;
         }
         const auto metric = [&](const QuotaWindow& w, std::wstring_view label, float top) {
-            text({62, top, 23, 17}, label, 11, Ink::SecondaryText).mono = true;
-            quotaPercent({86, top, 36, 17}, w, 12);
-            text({126, top, 104, 17}, formatCountdown(w.resetEpoch, v.now), 11, Ink::SecondaryText, false,
+            text({60, top, 18, 17}, label, 11, Ink::SecondaryText).mono = true;
+            quotaPercent({84, top, 34, 17}, w, 12, Align::Right);
+            text({128, top, 64, 17}, formatCountdown(w.resetEpoch, v.now), 11, Ink::SecondaryText, false,
                  Align::Right).mono = true;
         };
         if (five && week) {
@@ -173,7 +172,7 @@ struct GadgetBuilder : Builder {
             metric(*week, L"Wk", y + 17);
         } else if (five || week) metric(*limit, five ? L"5h" : L"Wk", y + 8.5f);
         else {
-            text({62, y, 168, 17}, quotaWindowLabel(limit->name), 11, Ink::SecondaryText);
+            text({60, y, 140, 17}, quotaWindowLabel(limit->name), 11, Ink::SecondaryText);
             metric(*limit, {}, y + 17);
         }
     }
@@ -184,43 +183,43 @@ struct GadgetBuilder : Builder {
         const auto primary = ag ? "Gemini" : "";
         const auto* limit = limiting(quota, primary);
         const auto* claude = ag ? limiting(quota, "Claude") : nullptr;
-        const Rect card{8, top, out.width - 16, 72.f + (ag ? 17 : 0) + (claude ? 66 : 0)};
+        const Rect card{8, top, out.width - 16, 69.f + (ag ? 17 : 0) + (claude ? 66 : 0)};
         add(Mark::Box, card, Ink::White, 11).opacity = v.light ? .80f : .045f;
         auto& border = add(Mark::Outline, card, Ink::White, 11);
         border.size = 1;
         if (v.light) border.rgb = 0x0f172a;
         border.opacity = .08f;
-        const float right = out.width - 18;
+        const float right = out.width - 16;
         float nameRight = right;
-        float y = top + 8;
+        float y = top + 7;
         if (!quota.tier.empty()) {
             struct Tint { uint32_t dark, lightFill, lightText; };
             const Tint tint = provider == ProviderKind::Codex ? Tint{0x86efac, 0x16a34a, 0x15803d} :
                               provider == ProviderKind::Claude ? Tint{0xfcd34d, 0xd97706, 0xb45309} :
                                                                  Tint{0x93c5fd, 0x2563eb, 0x1d4ed8};
             const auto label = utf8ToWide(quota.tier);
-            const float width = std::clamp(12.f + static_cast<float>(label.size()) * 5.4f, 30.f, 76.f);
+            const float width = std::clamp(10.f + static_cast<float>(label.size()) * (ag ? 4.f : 5.f), 30.f, 76.f);
             const Rect pill{right - width, y, width, 15};
             auto& fill = add(Mark::Box, pill, Ink::Primary, 7.5f);
             fill.rgb = v.light ? tint.lightFill : tint.dark;
             fill.opacity = v.light ? .12f : provider == ProviderKind::Antigravity ? .16f : .15f;
             text(pill, label, 9, Ink::Primary, true, Align::Center).rgb = v.light ? tint.lightText : tint.dark;
-            nameRight = pill.x - 6;
+            nameRight = pill.x - 4;
         }
-        const float nameWidth = ag ? 65.f : 39.f;
-        text({18, y, nameWidth, 15}, utf8ToWide(providerName(provider)), 11.5f, Ink::Primary, true);
-        const float emailX = 18 + nameWidth + 2;
+        const float nameWidth = ag ? 60.f : 38.f;
+        text({16, y, nameWidth, 15}, utf8ToWide(providerName(provider)), 11.5f, Ink::Primary, true);
+        const float emailX = 16 + nameWidth + 4;
         text({emailX, y, nameRight - emailX, 15}, utf8ToWide(quota.email), 9.5f, Ink::SecondaryText);
         y += 6 + 15;
         if (ag) {
-            text({18, y, 100, 13}, L"Gemini", 9, Ink::SecondaryText, true);
+            text({16, y, 100, 13}, L"Gemini", 9, Ink::SecondaryText, true);
             y += 17;
         }
         poolBody(row, y, primary, limit);
         if (claude) {
-            box({18, y + 41, out.width - 36, 1}, Ink::Divider);
+            box({16, y + 41, out.width - 32, 1}, Ink::Divider);
             y += 49;
-            text({18, y, 100, 13}, L"Claude", 9, Ink::SecondaryText, true);
+            text({16, y, 100, 13}, L"Claude", 9, Ink::SecondaryText, true);
             const bool lower = !limit || remaining(*claude) < remaining(*limit);
             if (lower || remainingPercent(*claude) <= 20) {
                 const auto color = quotaGradient(v.light, remainingPercent(*claude) / 100.f);
@@ -244,36 +243,46 @@ struct GadgetBuilder : Builder {
     void normal() {
         out.width = normalCardWidth;
         const Freshness status(cfg.rows, v.now);
-        const Rect pill{9, 6, 96, 20};
+        const float refreshX = out.width - 81;
+        Item label;
+        label.text = status.label(v);
+        label.size = 10;
+        const float labelWidth = std::ceil(measureGadgetText(label).width);
+        // Left inset, dot, gap, label and right inset. Keep 8 DIP clear of Refresh.
+        const Rect pill{9, 5, std::min(refreshX - 8 - 9, 8 + 5 + 6 + labelWidth + 9), 20};
         box(pill, v.hoveredAction == Action::Freshness ? Ink::Elevated : Ink::Tonal, 10);
-        if (v.refreshing && !status.failed) add(Mark::Refresh, {12, 6, 14, 20}, Ink::Accent).angle = v.spin;
-        else if (cfg.rows.empty() || (status.loading && !status.failed)) box({17, 13.5f, 5, 5}, Ink::Secondary, 2.5f);
-        else add(Mark::Box, {17, 13.5f, 5, 5}, Ink::Primary, 2.5f).rgb = status.color(v.light);
-        text({27, 6, 74, 20}, status.label(v), 10, Ink::SecondaryText);
+        if (v.refreshing && !status.failed) add(Mark::Refresh, {12, 5, 14, 20}, Ink::Accent).angle = v.spin;
+        else if (cfg.rows.empty() || (status.loading && !status.failed)) box({17, 12.5f, 5, 5}, Ink::Secondary, 2.5f);
+        else add(Mark::Box, {17, 12.5f, 5, 5}, Ink::Primary, 2.5f).rgb = status.color(v.light);
+        text({28, 5, pill.w - 28, 20}, label.text, label.size, Ink::SecondaryText);
         region(pill, Action::Freshness);
-        button(167, 5, 22, Mark::Refresh, Action::Refresh, L"Refresh");
-        if (v.barFlyout) button(192, 5, 22, Mark::Expand, Action::ModeNormal, L"Float");
-        else button(192, 5, 22, Mark::Collapse, Action::ModeCompact, L"Compact");
-        button(217, 5, 22, Mark::Gear, Action::Settings, L"Settings");
+        button(refreshX, 4, 22, Mark::Refresh, Action::Refresh, L"Refresh");
+        if (v.barFlyout) button(refreshX + 25, 4, 22, Mark::Expand, Action::ModeNormal, L"Float");
+        else button(refreshX + 25, 4, 22, Mark::Collapse, Action::ModeCompact, L"Compact");
+        button(refreshX + 50, 4, 22, Mark::Gear, Action::Settings, L"Settings");
         clipped = true;
-        float y = 36;
+        float y = 30;
         for (size_t i = 0; i < cfg.rows.size(); ++i) {
             const auto card = accountBlock(cfg.rows[i], y);
             region(card, Action::Detail, {}, static_cast<int>(i));
-            y += card.h + 6;
+            y += card.h + 5;
         }
         if (cfg.rows.empty()) {
             text({6, y, out.width - 12, 28}, L"Add an account in Settings", 11, Ink::SecondaryText, false, Align::Center);
             y += 34;
         }
-        vertical(32, y + 2, v);
+        vertical(30, y + 3, v);
     }
-    void stripAccount(const AccountRow& row, Rect gauge, Rect value, bool menu) {
+    static float valueWidth(const QuotaWindow* limit) {
+        const int left = limit ? remainingPercent(*limit) : 0;
+        return left == 100 ? 27.f : left >= 10 ? 20.f : 14.f;
+    }
+    void stripAccount(const AccountRow& row, const QuotaWindow* limit, Rect gauge, bool menu) {
         const auto& q = row.quota;
-        const auto* limit = limiting(q);
+        const Rect value{gauge.x + gauge.w + 4, 0, valueWidth(limit), out.height};
         ring(row, limit, gauge, menu ? 2.f : 2.2f, menu ? 8.f : 10.f, false, menu);
         if (!limit) {
-            text(value, q.fetchedEpoch || !q.error.empty() ? L"!" : L"…", 11, Ink::SecondaryText, true, Align::Center);
+            text(value, q.fetchedEpoch || !q.error.empty() ? L"!" : L"…", 11, Ink::SecondaryText, true, Align::Left);
             return;
         }
         if (row.account.provider == ProviderKind::Antigravity && quotaPool(limit->name) == "Claude") {
@@ -281,7 +290,7 @@ struct GadgetBuilder : Builder {
             box({x - 1, gauge.y - 1, 9, 5}, v.light ? Ink::LightTaskbar : Ink::DarkTaskbar, 2.5f);
             for (float dx : {0.f, 4.f}) box({x + dx, gauge.y, 3, 3}, Ink::Primary, 1.5f);
         }
-        quotaPercent(value, *limit, 11, !q.error.empty() || isQuotaStale(q, v.now));
+        quotaPercent(value, *limit, 11, Align::Left, !q.error.empty() || isQuotaStale(q, v.now));
     }
     void statusDot(float x, float y) {
         const Freshness status(cfg.rows, v.now);
@@ -291,43 +300,66 @@ struct GadgetBuilder : Builder {
     }
     void menuBar() {
         out.height = 22;
-        out.width = cfg.rows.empty() ? 0 : 10 + 48 * static_cast<float>(cfg.rows.size());
         out.glass = false;
         out.cornerRadius = 0;
         float x = 6;
         for (const auto& row : cfg.rows) {
-            stripAccount(row, {x, 3, 16, 16}, {x + 19, 0, 26, 22}, true);
-            x += 48;
+            const auto* limit = limiting(row.quota);
+            stripAccount(row, limit, {x, 3, 16, 16}, true);
+            x += 16 + 4 + valueWidth(limit) + 2 * stripInset;
         }
+        out.width = cfg.rows.empty() ? 0 : x - 2 * stripInset + 6;
         statusDot(1, 2);
     }
     void compact() {
-        const float left = cfg.taskbar ? 4.f : 6.f;
+        const float left = (cfg.taskbar ? 4.f : 6.f) - stripInset;
         out.cornerRadius = 15;
+        out.height = 30;
         const bool controls = !cfg.taskbar || v.hovered || v.focus.action != Action::Surface;
         if (cfg.taskbar) out.glassOpacity = !controls ? 0.f : v.light ? .48f : .10f;
-        // Fit whole slots against the expanded width so hover never shifts a gauge.
-        const float capacity = std::max(1.f, std::floor((v.maxWidth - left - compactControlsWidth) / compactPitch));
-        const float content = cfg.rows.empty() ? 70.f : compactPitch * static_cast<float>(cfg.rows.size());
-        const float visible = std::min(content, capacity * compactPitch);
-        const float controlsX = left + visible;
-        out.width = controlsX + (controls ? compactControlsWidth : taskbarRestPadding);
-        out.height = 30;
-        out.viewport = {left, 0, visible, out.height};
-        out.maxScroll = content - visible;
-        out.scroll = std::clamp(std::round(v.scroll / compactPitch) * compactPitch, 0.f, out.maxScroll);
+        // Reserve the expanded controls even at rest. Scroll only to whole account boundaries.
+        const float available = v.maxWidth - left - compactControlsWidth;
         clipped = true;
-        float x = left - out.scroll;
-        for (size_t i = 0; i < cfg.rows.size(); ++i, x += compactPitch) {
-            region({x, 0, compactPitch, out.height}, Action::Detail, {}, static_cast<int>(i));
-            if (x < left || x >= controlsX) continue;
-            if (static_cast<int>(i) == v.hoveredRow) box({x, 2, compactPitch, 26}, Ink::Tonal, 12);
-            stripAccount(cfg.rows[i], {x, 5, 20, 20}, {x + 23, 0, 25, 30}, false);
+        float content = 0;
+        for (size_t i = 0; i < cfg.rows.size(); ++i) {
+            const float w = 2 * stripInset + 20 + 4 + valueWidth(limiting(cfg.rows[i].quota));
+            region({left + content, 0, w, out.height}, Action::Detail, {}, static_cast<int>(i));
+            content += w;
+            if (content - w / 2 <= v.scroll) out.scroll = content;
         }
-        if (cfg.rows.empty()) text({x, 0, 70, out.height}, L"No accounts", 11, Ink::SecondaryText);
+        // Fit as many whole accounts as possible up to the last or keyboard-focused slot.
+        const auto firstVisible = [&](size_t last) {
+            float start = out.regions[last].rect.x;
+            const float end = start + out.regions[last].rect.w;
+            while (last && end - out.regions[last - 1].rect.x <= available)
+                start = out.regions[--last].rect.x;
+            return start - left;
+        };
+        if (!cfg.rows.empty()) out.maxScroll = firstVisible(cfg.rows.size() - 1);
+        out.scroll = std::min(out.scroll, out.maxScroll);
+        const auto focused = static_cast<size_t>(v.focus.index);
+        if (v.focus.action == Action::Detail && focused < cfg.rows.size())
+            out.scroll = std::clamp(out.scroll, firstVisible(focused), out.regions[focused].rect.x - left);
+        out.viewport = {left, 0, 0, out.height};
+        for (size_t i = 0; i < cfg.rows.size(); ++i) {
+            auto& slot = out.regions[i].rect;
+            slot.x -= out.scroll;
+            if (slot.x < left || (slot.x > left && slot.x + slot.w > left + available)) continue;
+            out.viewport.w += slot.w;
+            if (static_cast<int>(i) == v.hoveredRow) box({slot.x, 2, slot.w, 26}, Ink::Tonal, 12);
+            const auto& row = cfg.rows[i];
+            stripAccount(row, limiting(row.quota), {slot.x + stripInset, 5, 20, 20}, false);
+        }
+        if (cfg.rows.empty()) {
+            out.viewport.w = 70 + 2 * stripInset;
+            text({left + stripInset, 0, 70, out.height}, L"No accounts", 11, Ink::SecondaryText);
+        }
         clipped = false;
+        const float end = left + out.viewport.w;
+        out.width = end + (controls ? compactControlsWidth : taskbarRestPadding);
+        const float controlsX = end + taskbarRestPadding + 1 + 5;
         if (controls) {
-            box({controlsX - 2, 8, 1, 14}, Ink::Divider);
+            box({end + taskbarRestPadding, 8, 1, 14}, Ink::Divider);
             button(controlsX, 6, 18, Mark::Refresh, Action::Refresh, L"Refresh");
             if (cfg.taskbar) button(controlsX + 20, 6, 18, Mark::Expand, Action::ModeNormal, L"Float");
             else button(controlsX + 20, 6, 18, Mark::Taskbar, Action::ModeTaskbar, systemBarLabel());
@@ -477,24 +509,26 @@ Layout makeAccountHoverLayout(const AccountRow& row, const View& view, bool task
     builder.out.glassOpacity = 1.f;
     builder.out.cornerRadius = 14;
     const auto card = builder.accountBlock(row, 8);
+    const float width = builder.out.width - 24;
     float y = card.y + card.h + 4;
     const auto* limit = limiting(row.quota);
     if (limit) {
-        builder.text({16, y, 216, 16}, L"Limiting · " + quotaWindowLabel(limit->name) + L" · " + percent(*limit),
+        builder.text({12, y, width, 16}, L"Limiting · " + quotaWindowLabel(limit->name) + L" · " + percent(*limit),
                      10, Ink::Primary, true);
         y += 16;
     }
     const auto detail = freshnessDetail({&row, 1}, view);
     if (taskbar)
-        builder.text({116, y, 116, 16}, view.barFlyout ? L"Click to close flyout" : L"Click to open flyout",
+        builder.text({92, y, width - 80, 16}, view.barFlyout ? L"Click to close flyout" : L"Click to open flyout",
                      10, Ink::SecondaryText, false, Align::Right);
     for (size_t pos = 0; pos < detail.size();) {
         const auto end = detail.find(L'\n', pos);
         const auto line = detail.substr(pos, end - pos);
         if (!row.quota.windows.empty() || line != L"Quota unavailable") {
-            const float h = 16 * std::max(1.f, std::ceil(static_cast<float>(line.size()) / 36));
-            builder.text({16, y, 216, h}, line, 10, Ink::SecondaryText).wrap = true;
-            y += h;
+            auto& message = builder.text({12, y, taskbar && pos == 0 ? 76.f : width, 16}, line, 10, Ink::SecondaryText);
+            message.wrap = true;
+            message.rect.h = std::max(16.f, std::ceil(measureGadgetText(message, message.rect.w).height) + 2);
+            y += message.rect.h;
         }
         if (end == detail.npos) break;
         pos = end + 1;

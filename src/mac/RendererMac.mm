@@ -267,6 +267,10 @@ float macTextWidth(const Item& item) {
     return static_cast<float>(CTLineGetTypographicBounds(line.get(), nullptr, nullptr, nullptr));
 }
 
+TextExtent measureGadgetText(const Item& item, float width) {
+    return measureText(item, width, nullptr);
+}
+
 Layout makeMacTooltipLayout(std::wstring_view text, bool light, float maxWidth, float maxHeight) {
     return buildTooltipLayout(text, light, maxWidth, maxHeight, measureText, nullptr);
 }

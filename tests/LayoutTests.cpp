@@ -200,10 +200,10 @@ void pinnedHeaderTests() {
         v.scroll = idle.maxScroll;
         v.setPointer({Action::Refresh, -1, {}}, {Action::Refresh, -1, {}});
         const auto end = makeLayout(cfg, v);
-        require(end.width == 248 && end.viewport.y == 32 && end.maxScroll > 0 &&
-                end.hit(22, 16).action == Action::Freshness && end.hit(178, 16).action == Action::Refresh &&
-                end.hit(203, 16).action == (flyout ? Action::ModeNormal : Action::ModeCompact) &&
-                end.hit(228, 16).action == Action::Settings, "header controls remain pinned through overflow");
+        require(end.width == 216 && end.viewport.y == 30 && end.maxScroll > 0 &&
+                end.hit(22, 16).action == Action::Freshness && end.hit(146, 15).action == Action::Refresh &&
+                end.hit(171, 15).action == (flyout ? Action::ModeNormal : Action::ModeCompact) &&
+                end.hit(196, 15).action == Action::Settings, "header controls remain pinned through overflow");
         require(std::ranges::equal(idle.regions.begin(), idle.regions.begin() + 4,
                                    end.regions.begin(), end.regions.begin() + 4) &&
                 std::ranges::any_of(end.items, [](const Item& i) { return i.rect.w == 3 && !i.clipped; }),
@@ -287,9 +287,15 @@ void layoutTests() {
     const auto undo = std::ranges::find(undoLayout.items, L"Undo", &Item::text);
     const auto status = std::ranges::find(undoLayout.items, view.status, &Item::text);
     require(undo != undoLayout.items.end() && status != undoLayout.items.end() &&
-                undo->rect == Rect{210, status->rect.y + 3, 58, 25} && status->rect.w == 184 &&
+                undo->rect == Rect{210, status->rect.y + 2, 58, 24} && status->rect.w == 184 && status->rect.h == 28 &&
                 undoLayout.hit(239, undo->rect.y + 12).action == Action::UndoRemove,
             "Undo has its own hit target beside the removal message");
+    const auto add = std::ranges::find(undoLayout.items, L"+ Codex", &Item::text);
+    const auto theme = std::ranges::find(undoLayout.items, L"Theme", &Item::text);
+    require(add != undoLayout.items.end() && theme != undoLayout.items.end() &&
+            status->rect.y == add->rect.y + add->rect.h + 6 &&
+            theme->rect.y == status->rect.y + status->rect.h + 6 && undoLayout.height == withClaude.height,
+            "the status slot leaves six DIP above and below, without resizing Settings");
     view.undoCount = 0;
     view.status.clear();
     cfg.rows.pop_back();
@@ -299,12 +305,19 @@ void layoutTests() {
         view.undoCount = 1;
         view.focus = {Action::UndoRemove, -1, {}};
         const auto after = makeLayout(cfg, view);
-        for (const auto& r : layout.regions) {
+        View idleView;
+        idleView.face = Face::Settings;
+        const auto idle = makeLayout(cfg, idleView);
+        const auto& last = after.cards.back();
+        for (const auto& r : idle.regions) {
             if (r.hit.action == Action::Quit || r.hit.action == Action::UpdateApp ||
                 r.hit.action == Action::ThemeAuto || r.hit.action == Action::AddCodex)
-                require(std::ranges::find(after.regions, r) != after.regions.end(), "removal keeps controls anchored");
+                require(std::ranges::find(after.regions, r) != after.regions.end(), "Undo alone cannot shift controls");
+            if (r.hit.action == Action::AddCodex)
+                require(r.rect.y == last.y + last.h + 6, "Add follows the last remaining account");
         }
-        require(after.height == layout.height && std::ranges::any_of(after.items, [](const Item& i) {
+        require(after.height == layout.height - ReorderState::pitch && after.height == idle.height &&
+                std::ranges::any_of(after.items, [](const Item& i) {
             return i.mark == Mark::Outline && i.ink == Ink::Accent && i.size >= 1.5f && i.size <= 2 && i.clipped;
         }), "keyboard focus is visible inside the stable Settings viewport");
         view.focus = {};

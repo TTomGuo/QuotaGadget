@@ -483,6 +483,11 @@ DWRITE_TEXT_METRICS Renderer::measureText(const Item& item, float width) {
     check(layout->GetMetrics(&metrics));
     return metrics;
 }
+TextExtent measureGadgetText(const Item& item, float width) {
+    const auto metrics = Renderer{}.measureText(item, width);
+    return {metrics.widthIncludingTrailingWhitespace, metrics.height};
+}
+
 HRESULT Renderer::draw(ID2D1RenderTarget* rt, const Layout& layout) {
     if (!rt) return E_POINTER;
     try {

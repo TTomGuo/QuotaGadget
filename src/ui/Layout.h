@@ -167,11 +167,14 @@ struct Layout {
 };
 Layout makeLayout(const AppConfig&, const View&);
 
-inline constexpr float normalCardWidth = 248, compactPitch = 52;
+inline constexpr float normalCardWidth = 216;
+inline constexpr float compactPitch = 52; // Wheel distance per account, independent of digit count.
 Layout makeAccountHoverLayout(const AccountRow& row, const View& view, bool taskbar = false);
 Layout makeMenuBarLayout(const AppConfig&, const View&);
-inline constexpr float compactControlsWidth = 44;
-inline constexpr float taskbarRestPadding = 6;
+// Each hit target includes half the 8 DIP inter-account gap at both ends.
+inline constexpr float stripInset = 4;
+inline constexpr float taskbarRestPadding = 6 - stripInset;
+inline constexpr float compactControlsWidth = taskbarRestPadding + 1 + 5 + 18 + 2 + 18 + 6;
 Layout makeTaskbarLayout(const AppConfig&, const View&);
 constexpr const wchar_t* systemBarLabel() {
 #ifdef _WIN32
@@ -261,6 +264,7 @@ inline std::optional<Rect> detailRegionRect(const Layout& layout, int index) {
 }
 
 struct TextExtent { float width, height; };
+TextExtent measureGadgetText(const Item&, float width = 65536);
 using TextMeasureFn = TextExtent (*)(const Item&, float width, void* context);
 Layout buildPopupMenuLayout(std::span<const MenuItem> items, bool light, float scale, int active,
                             TextMeasureFn measure, void* context);

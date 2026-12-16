@@ -325,6 +325,8 @@ int renderAllPreviews(const std::wstring& directory) {
             state.barFlyout = true;
             capture(L"flyout", sample, state);
             state.setFace(Face::Settings);
+            sample.theme = light ? "light" : "dark";
+            capture(L"settings-idle", sample, state);
             sample.rows.pop_back();
             state.undoCount = 1;
             state.status = L"Removed orbit.";
