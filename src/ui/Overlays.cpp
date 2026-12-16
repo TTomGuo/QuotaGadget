@@ -309,7 +309,14 @@ LRESULT PopupMenuWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
         pressed = msg == WM_LBUTTONDOWN ? hit(lp) : -1;
         RECT bounds{};
         GetClientRect(window, &bounds);
-        if (!PtInRect(&bounds, {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)})) hide();
+        POINT point{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+        if (!PtInRect(&bounds, point)) {
+            // Capture routes even a click outside both windows to the menu.
+            ClientToScreen(window, &point);
+            hide();
+            if (GetWindowRect(owner, &bounds) && !PtInRect(&bounds, point))
+                SendMessageW(owner, outside, 0, 0);
+        }
         return 0;
     }
     case WM_KEYDOWN:
@@ -328,7 +335,10 @@ LRESULT PopupMenuWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
         }
         return 0;
     case WM_ACTIVATE:
-        if (LOWORD(wp) == WA_INACTIVE) hide();
+        if (showing && LOWORD(wp) == WA_INACTIVE) {
+            hide();
+            if (reinterpret_cast<HWND>(lp) != owner) SendMessageW(owner, outside, 0, 0);
+        }
         break;
     case WM_CANCELMODE:
     case WM_CAPTURECHANGED:

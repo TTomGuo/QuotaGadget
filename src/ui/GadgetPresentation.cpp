@@ -235,6 +235,8 @@ void GadgetWindow::arrange(bool transition) {
     if (anchorToTaskbar && !IsWindowVisible(hwnd)) {
         ShowWindow(hwnd, SW_SHOW);
         SetForegroundWindow(hwnd);
+        // Hiding the active popup can clear focus without changing the active HWND.
+        if (GetActiveWindow() == hwnd && GetFocus() != hwnd) SetFocus(hwnd);
     } else if (restoreFloating) {
         ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         ensureTopmost();

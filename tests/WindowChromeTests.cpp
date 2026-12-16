@@ -355,9 +355,9 @@ void windowChrome() {
     require(card.model.config.displayStyle() == DisplayStyle::Normal, "Compact body double-click returns to Normal");
 
     card.activate({Action::Settings, -1, {}});
-    const auto clickSettings = [&](Action action) {
+    const auto clickCard = [&](Action action) {
         const auto region = std::ranges::find_if(card.layout.regions, [=](const Region& r) { return r.hit.action == action; });
-        require(region != card.layout.regions.end(), "expected Settings action is visible");
+        require(region != card.layout.regions.end(), "expected card action is visible");
         const auto r = region->rect;
         const auto pos = MAKELPARAM(card.pixels(r.x + r.w / 2), card.pixels(r.y + r.h / 2));
         SendMessageW(popup.hwnd, WM_LBUTTONDOWN, MK_LBUTTON, pos);
@@ -409,10 +409,10 @@ void windowChrome() {
     require(card.model.config.rows.size() == 2, "Space activates Undo");
     card.model.config.rows.pop_back();
     card.arrange();
-    clickSettings(Action::Remove);
-    clickSettings(Action::UndoRemove);
+    clickCard(Action::Remove);
+    clickCard(Action::UndoRemove);
     require(card.model.config.rows.size() == 1 && !card.model.view.undoCount, "native Undo restores the row");
-    clickSettings(Action::Remove);
+    clickCard(Action::Remove);
     card.activate({Action::ToggleCompact, -1, {}});
     require(card.model.view.face == Face::Gadget && !card.model.view.undoCount && card.model.view.status.empty(),
             "leaving Settings via Compact forgets Undo");
@@ -617,9 +617,19 @@ void windowChrome() {
                 "cancelling a taskbar drag restores the saved taskbar position");
 
         const HWND strip = card.taskbarHwnd;
+        ShowWindow(peer.hwnd, SW_SHOWNOACTIVATE);
         const auto toggle = [&](LPARAM where) {
+            // SendMessage skips USER32's activation step. Use a same-thread stand-in for
+            // Shell_TrayWnd so the child-strip sequence also runs on headless builders.
+            const bool open = card.flyoutOpen();
+            const auto response = SendMessageW(strip, WM_MOUSEACTIVATE, reinterpret_cast<WPARAM>(peer.hwnd),
+                                               MAKELPARAM(HTCLIENT, WM_LBUTTONDOWN));
+            if (open && response == MA_ACTIVATE) SetActiveWindow(peer.hwnd);
             SendMessageW(strip, WM_LBUTTONDOWN, MK_LBUTTON, where);
+            const bool retained = card.flyoutOpen() && GetFocus() == popup.hwnd;
             SendMessageW(strip, WM_LBUTTONUP, 0, where);
+            if (open) require(response == MA_NOACTIVATE && retained && !card.flyoutOpen(),
+                              "strip retains flyout focus through mouse-down and closes exactly once on release");
         };
         const auto verifyPinnedFlyout = [&] {
             RECT resting{}, hovered{}, left{}, stripResting{}, stripHovered{};
@@ -645,11 +655,57 @@ void windowChrome() {
         SendMessageW(popup.hwnd, WM_MOUSEHOVER, 0, MAKELPARAM(card.pixels(25), card.pixels(60)));
         require(!card.tooltip.visible(), "anchored Normal flyout does not duplicate the hovered card");
         verifyPinnedFlyout();
-        SendMessageW(popup.hwnd, WM_KEYDOWN, VK_ESCAPE, 0);
+        require(GetActiveWindow() == popup.hwnd && GetFocus() == popup.hwnd, "flyout opens active with keyboard focus");
+        SendMessageW(GetFocus(), WM_KEYDOWN, VK_ESCAPE, 0);
         require(!IsWindowVisible(popup.hwnd) && card.taskbarHwnd == strip, "Escape hides only the card");
         toggle(padding);
-        SendMessageW(popup.hwnd, WM_ACTIVATE, WA_INACTIVE, reinterpret_cast<LPARAM>(peer.hwnd));
+        const auto quickMenu = [&] {
+            const bool foreground = GetForegroundWindow() == popup.hwnd;
+            SendMessageW(popup.hwnd, WM_CONTEXTMENU, reinterpret_cast<WPARAM>(popup.hwnd), -1);
+            const HWND menu = card.menu.window;
+            if (!foreground && menu && !card.menu.visible()) {
+                // Background runners cannot claim the foreground. Exercise the same
+                // owned popup with thread-local activation and capture instead.
+                card.menu.showing = true;
+                ShowWindow(menu, SW_SHOW);
+                SetActiveWindow(menu);
+                SetCapture(menu);
+            }
+            require(menu && card.menu.visible() && GetCapture() == menu && card.flyoutOpen(),
+                    "the owned quick menu takes capture without dismissing the flyout");
+            return menu;
+        };
+        SendMessageW(quickMenu(), WM_KEYDOWN, VK_ESCAPE, 0);
+        require(!card.menu.visible() && GetFocus() == popup.hwnd && card.flyoutOpen(),
+                "closing the quick menu returns keyboard focus to the flyout");
+        const HWND capturedMenu = quickMenu();
+        SendMessageW(popup.hwnd, WM_TIMER, GadgetWindow::taskbarTimer, 0);
+        POINT onCard{1, 1};
+        MapWindowPoints(popup.hwnd, capturedMenu, &onCard, 1);
+        SendMessageW(capturedMenu, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(onCard.x, onCard.y));
+        require(!card.menu.visible() && card.flyoutOpen(), "a captured click on the card closes only its menu");
+        SendMessageW(quickMenu(), WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(-3000, -3000));
+        require(!card.menu.visible() && !card.flyoutOpen(), "a captured click outside both dismisses menu and flyout");
+        toggle(downPt);
+        quickMenu();
+        SetActiveWindow(peer.hwnd);
+        require(!card.menu.visible() && !card.flyoutOpen(), "outside activation from the menu dismisses the flyout");
+        toggle(padding);
+        SetActiveWindow(peer.hwnd);
         require(!card.flyoutOpen() && card.taskbarHwnd == strip, "outside activation dismisses only the flyout");
+        toggle(downPt);
+        SendMessageW(strip, WM_LBUTTONDOWN, MK_LBUTTON, downPt);
+        SendMessageW(GetFocus(), WM_KEYDOWN, VK_ESCAPE, 0);
+        SendMessageW(strip, WM_LBUTTONUP, 0, downPt);
+        require(!card.flyoutOpen() && !card.captured, "Escape during a strip press cancels the pending toggle");
+        toggle(downPt);
+        SendMessageW(popup.hwnd, WM_ACTIVATE, WA_INACTIVE, 0);
+        require(!card.flyoutOpen(), "deactivation without a next HWND also closes the flyout");
+        toggle(downPt);
+        const bool foreground = GetForegroundWindow() == popup.hwnd;
+        SendMessageW(popup.hwnd, WM_TIMER, GadgetWindow::taskbarTimer, 0);
+        require(card.flyoutOpen() == foreground, "taskbar polling leaves only a foreground flyout open");
+        if (foreground) SendMessageW(GetFocus(), WM_KEYDOWN, VK_ESCAPE, 0);
 
         const auto savedOffset = card.model.config.taskbarOffset;
         card.model.config.taskbarOffset = 1'000'000;
@@ -662,6 +718,16 @@ void windowChrome() {
                 "clicking the strip body a second time closes only the flyout");
         card.model.config.taskbarOffset = savedOffset;
         card.arrange();
+
+        toggle(downPt);
+        clickCard(Action::Refresh);
+        require(card.flyoutOpen() && GetFocus() == popup.hwnd, "Refresh leaves the flyout focused");
+        clickCard(Action::Settings);
+        SendMessageW(GetFocus(), WM_KEYDOWN, VK_HOME, 0);
+        require(card.flyoutOpen() && card.model.view.face == Face::Settings &&
+                    card.model.view.focus.action != Action::Surface, "docked Settings supports keyboard navigation");
+        toggle(downPt);
+        ShowWindow(peer.hwnd, SW_HIDE);
 
         card.activate({Action::Settings, -1, {}});
         RECT settingsFromTb{};

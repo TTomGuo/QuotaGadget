@@ -40,7 +40,7 @@ private:
     RECT shownOwner{}, shownWork{};
 };
 
-namespace test { void popupMouseActions(); void resetMenuFixture(const std::wstring&, const AccountSpec&); }
+namespace test { void windowChrome(); void popupMouseActions(); void resetMenuFixture(const std::wstring&, const AccountSpec&); }
 
 RECT placePopupMenuRect(RECT work, POINT anchor, SIZE size, LONG gap, bool tray, const RECT* compactCard = nullptr);
 int stepMenuIndex(const MenuItems&, int active, WPARAM key);
@@ -48,12 +48,14 @@ int stepMenuIndex(const MenuItems&, int active, WPARAM key);
 class PopupMenuWindow : public PopupHost {
 public:
     static constexpr UINT selected = WM_APP + 4;
+    static constexpr UINT outside = WM_APP + 5;
     void show(HWND owner, POINT anchor, bool tray, bool light, const MenuItems&, std::optional<RECT> card = {});
     void replace(const MenuItems&);
     void hide();
 
 private:
     friend class PopupHost;
+    friend void test::windowChrome();
     friend void test::popupMouseActions();
     friend void test::resetMenuFixture(const std::wstring&, const AccountSpec&);
     bool repaint() { return !showing || surface.paint(window, layout, dpi, surface.isLayered()); }

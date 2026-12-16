@@ -75,6 +75,9 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
             arrange();
         } else if (wp == taskbarTimer) {
             syncTaskbar();
+            // A denied foreground request leaves no future WA_INACTIVE to wait for.
+            if (flyoutOpen() && !captured && !model.view.signingIn && !menu.visible() && GetForegroundWindow() != hwnd)
+                dismissFlyout();
         } else if (wp == clockTimer) {
             if (widgetVisible()) {
                 arrange();
@@ -119,11 +122,12 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_ACTIVATE: {
         const auto next = reinterpret_cast<HWND>(lp);
-        if (LOWORD(wp) == WA_INACTIVE && flyoutOpen() && !captured && !model.view.signingIn &&
-            next != hwnd && (!next || next != taskbarHwnd) && !menu.ownsPointWindow(next))
-            dismissFlyout();
-        break;
+        if (LOWORD(wp) != WA_INACTIVE || next == hwnd || menu.ownsPointWindow(next)) break;
+        [[fallthrough]];
     }
+    case PopupMenuWindow::outside:
+        if (!model.view.signingIn) dismissFlyout();
+        break;
     case WM_ACTIVATEAPP:
         if (!wp) {
             if (captured && pressed.action == Action::SetOpacity) cancelDrag();
@@ -164,7 +168,9 @@ LRESULT GadgetWindow::taskbarMessage(HWND window, UINT msg, WPARAM wp, LPARAM lp
         return 0;
     }
     case WM_MOUSEACTIVATE:
-        return MA_ACTIVATE;
+        // Activating a child strip activates Explorer's taskbar, dismissing the
+        // card before mouse-up can toggle it. Leave focus on the open flyout.
+        return flyoutOpen() ? MA_NOACTIVATE : MA_ACTIVATE;
     case WM_DPICHANGED:
         taskbarDpi = HIWORD(wp);
         arrange(true);
@@ -224,7 +230,7 @@ LRESULT GadgetWindow::inputMessage(HWND window, UINT msg, WPARAM wp, LPARAM lp) 
         return 0;
     }
     case WM_LBUTTONDOWN:
-        if (strip) SetFocus(window);
+        if (strip && !flyoutOpen()) SetFocus(window);
         state.focus = {};
         clearTip();
         start = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
@@ -294,7 +300,7 @@ LRESULT GadgetWindow::inputMessage(HWND window, UINT msg, WPARAM wp, LPARAM lp) 
         }
         state.focus = {};
         clearTip(true);
-        if (!captured && flyoutOpen()) dismissFlyout();
+        if (flyoutOpen()) dismissFlyout();
         else if (!captured && model.view.face == Face::Settings) activate({Action::Done, -1, {}});
         [[fallthrough]];
     case WM_CANCELMODE:
