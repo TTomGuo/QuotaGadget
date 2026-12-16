@@ -57,7 +57,6 @@ NSAttributedString* attributed(const Item& item) {
     return [[NSAttributedString alloc] initWithString:text ?: @""
                                           attributes:@{NSFontAttributeName: font,
                                                        NSParagraphStyleAttributeName: paragraph,
-                                                       NSKernAttributeName: @0,
                                                        (__bridge NSString*)kCTForegroundColorFromContextAttributeName: @YES}];
 }
 

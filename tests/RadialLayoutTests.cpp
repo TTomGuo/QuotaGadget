@@ -743,6 +743,13 @@ void geminiCompactTests() {
     }
     ag.quota.windows = {{"Gemini 5h", 8, 0}, {"Gemini Week", 26, 0}, {"Claude Week", 79, 0}};
     checkStrips(L"74%", .74f, 21);
+    ag.quota.windows.back().usedPercent = 100. - 20.4;
+    checkStrips(L"74%", .74f, 20);
+    const auto roundedLow = makeAccountHoverLayout(ag, view);
+    textItem(roundedLow, L"Low · 20%");
+    textItem(roundedLow, L"Claude · Wk · 20%");
+    ag.quota.windows.back().usedPercent = 100. - 20.5;
+    checkStrips(L"74%", .74f, 21);
     ag.quota.windows = {{"Gemini Week", 26, 0}, {"Gemini 5h", 94, 0}, {"Claude Week", 80, 0}};
     checkStrips(L"6%", .06f, 20);
     textItem(makeAccountHoverLayout(ag, view), L"Gemini · 5h · 6%");

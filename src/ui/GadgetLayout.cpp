@@ -110,7 +110,7 @@ struct PoolLimits {
           primary(limiting(row.quota, primaryPool)),
           claude(primaryPool.empty() ? nullptr : limiting(row.quota, "Claude")) {}
 
-    bool claudeLow() const { return claude && remaining(*claude) <= 20; }
+    bool claudeLow() const { return claude && remainingPercent(*claude) <= 20; }
 };
 
 struct GadgetBuilder : Builder {
@@ -131,7 +131,7 @@ struct GadgetBuilder : Builder {
         return pct;
     }
     void ring(const AccountRow& row, const QuotaWindow* window, Rect gauge, float stroke, float icon,
-              bool secondary = false, bool menu = false) {
+              bool compact, bool secondary = false, bool menu = false) {
         if (window) {
             auto& arc = add(Mark::Arc, gauge);
             arc.radius = (gauge.w - stroke) / 2;
@@ -142,27 +142,26 @@ struct GadgetBuilder : Builder {
         }
         const float inset = (gauge.w - icon) / 2;
         const bool badge = !menu && row.account.provider == ProviderKind::Codex && row.quota.savedResets > 0;
-        const float lift = badge && gauge.w == 20 ? 1.f : 0.f;
+        const float lift = badge && compact ? 1.f : 0.f;
         const Rect center{gauge.x + inset, gauge.y + inset - lift, icon, icon};
         if (!secondary && v.resetting == row.account) add(Mark::Refresh, center, Ink::Accent).angle = v.spin;
         else add(secondary ? Mark::Claude : providerMark(row.account.provider), center);
-        if (badge) resetBadge(gauge, row.quota.savedResets);
+        if (badge) resetBadge(gauge, row.quota.savedResets, compact);
     }
-    void resetBadge(Rect gauge, int count) {
-        const bool compactBadge = gauge.w == 20;
-        const float h = compactBadge ? 9.f : 13.f;
-        const float w = h + (count > 9 ? (compactBadge ? 3 : 5) : 0);
-        const Rect pill{gauge.x + gauge.w + (compactBadge ? 2.5f : 1.f) - w, gauge.y + gauge.h + 2 - h, w, h};
+    void resetBadge(Rect gauge, int count, bool compact) {
+        const float h = compact ? 9.f : 13.f;
+        const float w = h + (count > 9 ? (compact ? 3 : 5) : 0);
+        const Rect pill{gauge.x + gauge.w + (compact ? 2.5f : 1.f) - w, gauge.y + gauge.h + 2 - h, w, h};
         const Rect halo{pill.x - 1, pill.y - 1, w + 2, h + 2};
-        if (compactBadge && (halo.x < out.viewport.x || halo.x + halo.w > out.viewport.x + out.viewport.w)) return;
+        if (compact && (halo.x < out.viewport.x || halo.x + halo.w > out.viewport.x + out.viewport.w)) return;
         add(Mark::Box, halo, Ink::Glass, h / 2 + 1).opacity = *out.glassOpacity;
         auto& fill = add(Mark::Box, pill, Ink::Accent, h / 2);
         if (v.light) fill.rgb = 0x2563eb;
-        text(pill, count > 9 ? L"9+" : std::to_wstring(count), compactBadge ? 7.5f : 9.f,
+        text(pill, count > 9 ? L"9+" : std::to_wstring(count), compact ? 7.5f : 9.f,
              v.light ? Ink::White : Ink::DarkInk, true, Align::Center).mono = true;
     }
     void poolBody(const AccountRow& row, float y, std::string_view pool, const QuotaWindow* limit) {
-        ring(row, limit, {16, y, 34, 34}, 3, 16, pool == "Claude");
+        ring(row, limit, {16, y, 34, 34}, 3, 16, false, pool == "Claude");
         if (!limit) {
             const auto& q = row.quota;
             const auto label = !q.windows.empty() ? L"Gemini unavailable" :
@@ -299,7 +298,7 @@ struct GadgetBuilder : Builder {
         const auto& q = row.quota;
         const auto* limit = limits.primary;
         const Rect value{gauge.x + gauge.w + 4, 0, valueWidth(limit), out.height};
-        ring(row, limit, gauge, menu ? 2.f : 2.2f, menu ? 8.f : 10.f, false, menu);
+        ring(row, limit, gauge, menu ? 2.f : 2.2f, menu ? 8.f : 10.f, true, false, menu);
         if (limits.claudeLow())
             stripDot(gauge.x + gauge.w - 5, gauge.y, quotaGradient(v.light, remainingPercent(*limits.claude) / 100.f));
         if (!limit) {
@@ -314,11 +313,11 @@ struct GadgetBuilder : Builder {
             *ink -= (*ink >> 3) & 0x1f1f1f;
         }
     }
-    void statusDot(float controlsX = 0) {
+    void statusDot(bool hasControls, float controlsX = 0) {
         const Freshness status(cfg.rows, v.now);
         if (!status.failed && !status.stale) return;
         // Grow into the reserved control space without moving the slots or their hit targets.
-        if (controlsX) stripDot(controlsX + 13, 4, status.color(v.light));
+        if (hasControls) stripDot(controlsX + 13, 4, status.color(v.light));
         else {
             // End before Refresh's hit region, even when the pointer enters at the last pixel.
             stripDot(out.width - 3, (out.height - 5) / 2, status.color(v.light));
@@ -336,7 +335,7 @@ struct GadgetBuilder : Builder {
             x += 16 + 4 + valueWidth(limits.primary) + 2 * stripInset;
         }
         out.width = cfg.rows.empty() ? 0 : x - 2 * stripInset + 6;
-        statusDot();
+        statusDot(false);
     }
     void compact() {
         const float left = (cfg.taskbar ? 4.f : 6.f) - stripInset;
@@ -394,7 +393,7 @@ struct GadgetBuilder : Builder {
             if (cfg.taskbar) button(controlsX + 20, 6, 18, Mark::Expand, Action::ModeNormal, L"Float");
             else button(controlsX + 20, 6, 18, Mark::Taskbar, Action::ModeTaskbar, systemBarLabel());
         }
-        statusDot(controls ? controlsX : 0);
+        statusDot(controls, controlsX);
         focusRing(v);
     }
 };
