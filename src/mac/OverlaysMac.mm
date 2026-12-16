@@ -84,7 +84,7 @@ NSPoint menuOrigin(NSPoint anchor, NSRect work, const Layout& menu, NSWindow* co
 - (void)showStatus:(std::wstring_view)message {
     if (message.empty() || !cardPanel.visible) return;
     const NSRect work = cardPanel.screen.visibleFrame;
-    detail = makeMacTooltipLayout(message, model->view.light, NSWidth(work), NSHeight(work));
+    detail = buildTooltipLayout(message, model->view.light, NSWidth(work), NSHeight(work));
     const auto size = CGSizeMake(detail.width, detail.height);
     const auto origin = macTooltipOrigin(cardPanel.frame, work, size, model->config.compact);
     showChild(tooltip, cardPanel, {origin, size});
@@ -97,7 +97,7 @@ NSPoint menuOrigin(NSPoint anchor, NSRect work, const Layout& menu, NSWindow* co
         [self showStatus:model->view.status];
         return;
     }
-    menuLayout = makeMacPopupMenuLayout(buildResetConfirmation(*target), model->view.light);
+    menuLayout = buildPopupMenuLayout(buildResetConfirmation(*target), model->view.light, 2.f);
     menuLayout.glass = false;
     const NSRect old = menuPanel.frame, work = menuPanel.screen.visibleFrame;
     const auto origin = menuOrigin(NSMakePoint(NSMinX(old), NSMaxY(old)), work, menuLayout,
@@ -121,7 +121,7 @@ NSPoint menuOrigin(NSPoint anchor, NSRect work, const Layout& menu, NSWindow* co
     const bool busy = model->view.resetting || [self fetchingRow:row];
     const auto items = fromStatusItem ? buildTrayContextMenu(cardPanel.visible, model->config.compact, model->config.taskbar)
                                       : buildWidgetContextMenu(model->config.compact, row, busy, model->config.taskbar);
-    menuLayout = makeMacPopupMenuLayout(items, model->view.light);
+    menuLayout = buildPopupMenuLayout(items, model->view.light, 2.f);
     menuLayout.glass = false;
     auto view = [[QuickMenuView alloc] initWithFrame:NSMakeRect(0, 0, menuLayout.width, menuLayout.height)];
     view->app = self;

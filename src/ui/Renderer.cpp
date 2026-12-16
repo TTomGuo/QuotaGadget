@@ -1,7 +1,6 @@
 #include "Renderer.h"
 #include "platform/Handles.h"
 #include <wincodec.h>
-#include <dwrite_1.h>
 #include <array>
 #include <cmath>
 #include <functional>
@@ -205,7 +204,6 @@ struct GraphicsContext::Resources {
         bool bold{};
         Align align{};
         bool mono{};
-        float tracking{};
         bool operator==(const FontKey&) const = default;
     };
     const wchar_t* monoFamily = nullptr;
@@ -217,8 +215,8 @@ struct GraphicsContext::Resources {
         std::wstring text;
         ComPtr<IDWriteTextLayout> layout;
     };
-    // Direct-mapped and bounded. Collisions replace a layout, never return the wrong one.
-    std::array<TextEntry, 384> texts;
+    // Keep two entries per bucket so a pair of colliding labels can coexist across paints.
+    std::array<std::array<TextEntry, 2>, 192> texts;
     struct Pixels {
         int id, size;
         ComPtr<IWICBitmap> bitmap;
@@ -278,23 +276,20 @@ struct GraphicsContext::Resources {
             const DWRITE_TRIMMING trim{};
             check(layout->SetTrimming(&trim, nullptr));
         }
-        if (key.tracking) {
-            ComPtr<IDWriteTextLayout1> spaced;
-            check(layout.As(&spaced));
-            check(spaced->SetCharacterSpacing(0, key.tracking, 0, {0, length}));
-        }
         check(layout->SetTypography(numbers.Get(), {0, length}));
         return layout;
     }
-    IDWriteTextLayout* textLayout(const Item& e) {
-        const FontKey key{e.size, e.bold, e.align, e.mono, e.tracking};
-        const auto hash = std::hash<std::wstring_view>{}(e.text) ^ std::hash<float>{}(e.rect.w);
-        auto& slot = texts[hash % texts.size()];
-        if (!slot.layout || slot.font != key || slot.width != e.rect.w || slot.height != e.rect.h ||
-            slot.wrap != e.wrap || slot.text != e.text) {
-            slot = {key, e.rect.w, e.rect.h, e.wrap, e.text, createTextLayout(e, key, e.rect.w, e.rect.h)};
-        }
-        return slot.layout.Get();
+    IDWriteTextLayout* textLayout(const Item& e, float width, float height) {
+        const FontKey key{e.size, e.bold, e.align, e.mono};
+        const auto hash = std::hash<std::wstring_view>{}(e.text) ^ std::hash<float>{}(width) ^
+                          (std::hash<float>{}(height) << 1);
+        auto& bucket = texts[hash % texts.size()];
+        for (const auto& slot : bucket)
+            if (slot.layout && slot.font == key && slot.width == width && slot.height == height &&
+                slot.wrap == e.wrap && slot.text == e.text) return slot.layout.Get();
+        bucket[1] = std::move(bucket[0]);
+        bucket[0] = {key, width, height, e.wrap, e.text, createTextLayout(e, key, width, height)};
+        return bucket[0].layout.Get();
     }
     IWICBitmap* iconPixels(int id, int size) {
         for (auto& entry : icons)
@@ -357,8 +352,8 @@ struct Renderer::State {
     }
     void label(const Item& e) {
         if (e.text.empty() || e.rect.w <= 0 || e.rect.h <= 0) return;
-        target->DrawTextLayout({e.rect.x, e.rect.y}, graphics.resources->textLayout(e), brush.Get(),
-                               D2D1_DRAW_TEXT_OPTIONS_CLIP);
+        target->DrawTextLayout({e.rect.x, e.rect.y}, graphics.resources->textLayout(e, e.rect.w, e.rect.h),
+                               brush.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
     }
     void icon(const Item& e, bool light) {
         int id = e.mark == Mark::Codex         ? 201
@@ -479,10 +474,8 @@ void Renderer::detach() {
 DWRITE_TEXT_METRICS Renderer::measureText(const Item& item, float width) {
     auto& shared = *graphics->resources;
     shared.initializeText();
-    const GraphicsContext::Resources::FontKey key{item.size, item.bold, item.align, item.mono, item.tracking};
-    auto layout = shared.createTextLayout(item, key, width, 65536.0f);
     DWRITE_TEXT_METRICS metrics{};
-    check(layout->GetMetrics(&metrics));
+    check(shared.textLayout(item, width, 65536.0f)->GetMetrics(&metrics));
     return metrics;
 }
 TextExtent measureGadgetText(const Item& item, float width) {

@@ -63,7 +63,7 @@ void contextMenuTests() {
     }
 
     // Fixed advances make the header margin and its measured width observable on either backend.
-    const auto measure = [](const Item& item, float, void*) -> TextExtent {
+    const auto measure = [](const Item& item, float) -> TextExtent {
         return {static_cast<float>(item.text.size()) * 6.5f, item.size};
     };
     const auto model = buildResetConfirmation(row);
@@ -73,7 +73,7 @@ void contextMenuTests() {
                 model[4].action == Action::CancelReset && model[4].icon == Mark::Close && model[4].label == L"Cancel",
             "confirmation uses two plain headers, a divider, a check and a close icon");
     for (bool light : {false, true}) {
-        const auto layout = buildPopupMenuLayout(model, light, 1, -1, measure, nullptr);
+        const auto layout = buildPopupMenuLayout(model, light, 1, -1, measure);
         const auto& title = layout.items.at(1);
         const auto& summary = layout.items.at(2);
         const auto& divider = layout.items.at(3);
@@ -81,7 +81,7 @@ void contextMenuTests() {
                     title.bold && !summary.bold && title.ink == Ink::Primary && summary.ink == Ink::SecondaryText &&
                     title.size == 12 && summary.size == 12 && title.rect.x == 13 && summary.rect.x == 13 &&
                     title.rect.h == 21 && summary.rect.h == 21 && title.rect.w == layout.width - 26 &&
-                    layout.width == std::ceil(measure(title, 0, nullptr).width) + 26 && divider.ink == Ink::Divider &&
+                    layout.width == std::ceil(measure(title, 0).width) + 26 && divider.ink == Ink::Divider &&
                     layout.hit(20, 19).action == Action::Surface && layout.hit(20, 37).action == Action::Surface,
                 "confirmation headers use the full width and absorb clicks over the original reset row");
         const auto glass = paletteColor(layout.glassInk, light);
@@ -99,7 +99,7 @@ void contextMenuTests() {
                     !close.rgb && !cancel.rgb && layout.hit(20, 70).action == Action::ConfirmReset,
                 "confirmation actions have a blue check and a neutral cancel glyph below the divider");
         for (bool busy : {false, true}) {
-            const auto reset = buildPopupMenuLayout(buildWidgetContextMenu(false, &row, busy), light, 1, -1, measure, nullptr);
+            const auto reset = buildPopupMenuLayout(buildWidgetContextMenu(false, &row, busy), light, 1, -1, measure);
             const auto& glyph = reset.items.at(1);
             const auto& label = reset.items.at(2);
             require(glyph.mark == Mark::Reset && glyph.ink == (busy ? Ink::Secondary : Ink::Accent) &&

@@ -36,9 +36,6 @@ public:
         releaseDevice();
         layered = fixedLayered;
     }
-    DWRITE_TEXT_METRICS measureText(const Item& item, float maxWidth) {
-        return renderer.measureText(item, maxWidth);
-    }
     bool restoreFrame(HWND); // OS exposure of a retained tooltip or menu
     bool paint(HWND, const Layout&, UINT dpi, bool commit = false);
 };

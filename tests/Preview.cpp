@@ -1,7 +1,6 @@
 #include "Preview.h"
 #include "PreviewScenes.h"
 #include "platform/AppInstall.h"
-#include "ui/Overlays.h"
 #include "platform/FileSystem.h"
 #include <shlobj.h>
 #include <algorithm>
@@ -259,7 +258,6 @@ int renderAllPreviews(const std::wstring& directory) {
     try {
         createDirectories(directory);
         Renderer renderer;
-        Surface menuSurface;
         View view;
         AppConfig config;
         populatePreviewSample(config, view);
@@ -354,12 +352,12 @@ int renderAllPreviews(const std::wstring& directory) {
             config.theme = light ? "light" : "dark";
             view.face = Face::Settings;
             savePreviewPng(renderer, makeLayout(config, view), joinPath(directory, prefix + L"settings.png"));
-            savePreviewPng(renderer, makePopupMenuLayout(menuSurface, buildWidgetContextMenu(config.compact), light, 192, 0),
+            savePreviewPng(renderer, buildPopupMenuLayout(buildWidgetContextMenu(config.compact), light, 2.f, 0),
                            joinPath(directory, prefix + L"menu.png"));
             const auto& codex = config.rows.front();
-            savePreviewPng(renderer, makePopupMenuLayout(menuSurface, buildWidgetContextMenu(config.compact, &codex), light, 192),
+            savePreviewPng(renderer, buildPopupMenuLayout(buildWidgetContextMenu(config.compact, &codex), light, 2.f),
                            joinPath(directory, prefix + L"reset-menu.png"));
-            savePreviewPng(renderer, makePopupMenuLayout(menuSurface, buildResetConfirmation(codex), light, 192),
+            savePreviewPng(renderer, buildPopupMenuLayout(buildResetConfirmation(codex), light, 2.f),
                            joinPath(directory, prefix + L"reset-confirm.png"));
         }
         savePreviewPng(renderer, makeIconSheetLayout(), joinPath(directory, L"icon-b1-sheet.png"));
@@ -369,8 +367,8 @@ int renderAllPreviews(const std::wstring& directory) {
                 savePreviewPng(renderer, base, joinPath(directory, utf8ToWide(name)), top, {x, y},
                                static_cast<float>(dpi));
             },
-            [&](const MenuItems& items, bool light, int dpi) {
-                return makePopupMenuLayout(menuSurface, items, light, static_cast<UINT>(dpi), 0);
+            [](const MenuItems& items, bool light, int dpi) {
+                return buildPopupMenuLayout(items, light, dpi / 96.f, 0);
             });
         return 0;
     } catch (...) {

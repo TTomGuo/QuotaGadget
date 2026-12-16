@@ -81,9 +81,9 @@ void windowChrome() {
     require(!tooltip.visible(), "owner destruction clears native popup state");
     const UINT dpi = GetDpiForWindow(popup.hwnd);
     const auto popupFor = [&](const PopupHost& host) {
-        HWND toolbar = GetWindow(popup.hwnd, GW_HWNDPREV);
-        while (toolbar && !host.ownsPointWindow(toolbar)) toolbar = GetWindow(toolbar, GW_HWNDPREV);
-        return toolbar;
+        HWND candidate = GetWindow(popup.hwnd, GW_HWNDPREV);
+        while (candidate && !host.ownsPointWindow(candidate)) candidate = GetWindow(candidate, GW_HWNDPREV);
+        return candidate;
     };
     {
         Layout frame;
@@ -319,7 +319,7 @@ void windowChrome() {
         SendMessageW(popup.hwnd, WM_MOUSEMOVE, 0, target);
         require(card.tooltip.visible() && card.model.view.hoveredRow == -1 &&
                     card.model.view.hoveredAction == card.hit(target).action,
-                "Compact control hover replaces the account tip without opening the floating bar");
+                "Compact control hover replaces the account tip without opening a second popup");
     }
     card.model.options.isolated = false;
     SendMessageW(popup.hwnd, WM_LBUTTONDOWN, MK_LBUTTON, inlineRefresh);
@@ -806,7 +806,7 @@ void resetMenuFixture(const std::wstring& home, const AccountSpec& account) {
             const auto* row = card.model.selectResetRow(card.hit(rowPoint));
             require(row == &target, "native card hit selects the second Codex account");
             menu.items = buildWidgetContextMenu(compact, row);
-            menu.layout = makePopupMenuLayout(menu.surface, menu.items, false, menu.dpi);
+            menu.layout = buildPopupMenuLayout(menu.items, false, menu.dpi / 96.f);
             if (compact) {
                 const auto& work = monitor.rcWork;
                 const LONG y = above ? work.bottom - 30 : work.top;

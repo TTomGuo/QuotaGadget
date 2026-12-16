@@ -5,7 +5,7 @@ namespace qg {
 
 bool trackMouse(HWND window, DWORD flags);
 
-// Native lifetime and paint dispatch shared by the three frameless surfaces.
+// Native lifetime and paint dispatch shared by tooltips and popup menus.
 class PopupHost {
 public:
     bool ownsPointWindow(HWND target) const { return window && target == window; }
@@ -19,8 +19,6 @@ protected:
     Surface surface;
     bool showing = false;
 };
-
-Layout makeTooltipLayout(Surface&, std::wstring_view, bool light, float maxWidth, float maxHeight);
 
 class TooltipWindow : public PopupHost {
 public:
@@ -44,7 +42,6 @@ private:
 
 namespace test { void popupMouseActions(); void resetMenuFixture(const std::wstring&, const AccountSpec&); }
 
-Layout makePopupMenuLayout(Surface&, const MenuItems&, bool light, UINT dpi, int active = -1);
 RECT placePopupMenuRect(RECT work, POINT anchor, SIZE size, LONG gap, bool tray, const RECT* compactCard = nullptr);
 int stepMenuIndex(const MenuItems&, int active, WPARAM key);
 

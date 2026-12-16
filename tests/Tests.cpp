@@ -102,7 +102,7 @@ static int bench() {
     open(1, makeLayout(taskbar, view));
     open(2, makeAccountHoverLayout(config.rows.front(), view));
     open(3, makeSettingsLayout(config, view));
-    open(4, makePopupMenuLayout(surfaces[4], buildWidgetContextMenu(false), false, 96));
+    open(4, buildPopupMenuLayout(buildWidgetContextMenu(false), false, 1.f));
     PROCESS_MEMORY_COUNTERS_EX mem{};
     check(K32GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&mem),
                                   sizeof(mem)) ? S_OK : E_FAIL);

@@ -22,10 +22,11 @@ RawHttpReply request(const wchar_t* host, const std::wstring& path, const std::w
     const auto method = cap == 0 ? L"HEAD" : body.empty() ? L"GET" : L"POST";
     WinHttpHandle req{WinHttpOpenRequest(conn.value, method, path.c_str(), nullptr,
                                          nullptr, nullptr, tls ? WINHTTP_FLAG_SECURE : 0)};
+    if (!req) return {};
     DWORD policy = WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP;
     if (redirects && !WinHttpSetOption(req.value, WINHTTP_OPTION_REDIRECT_POLICY, &policy, sizeof(policy))) return {};
     DWORD off = (redirects ? 0 : WINHTTP_DISABLE_REDIRECTS) | WINHTTP_DISABLE_COOKIES | WINHTTP_DISABLE_AUTHENTICATION;
-    if (!req.value || !WinHttpSetOption(req.value, WINHTTP_OPTION_DISABLE_FEATURE, &off, sizeof(off))) return {};
+    if (!WinHttpSetOption(req.value, WINHTTP_OPTION_DISABLE_FEATURE, &off, sizeof(off))) return {};
     if (local && tls) {
         // The loopback daemon signs its own certificate. Keep expiry and hostname validation.
         DWORD flags = SECURITY_FLAG_IGNORE_UNKNOWN_CA;

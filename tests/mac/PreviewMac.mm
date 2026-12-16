@@ -151,16 +151,16 @@ int renderMacPreviews(const char* directory) {
                 view.hoveredRow = -1;
                 view.face = Face::Settings;
                 save(dir / (prefix + "settings.png"), makeLayout(config, view));
-                save(dir / (prefix + "menu.png"), makeMacPopupMenuLayout(buildTrayContextMenu(true, true), light, 0));
+                save(dir / (prefix + "menu.png"), buildPopupMenuLayout(buildTrayContextMenu(true, true), light, 2.f, 0));
                 const auto& codex = config.rows.front();
-                save(dir / (prefix + "reset-menu.png"), makeMacPopupMenuLayout(buildWidgetContextMenu(true, &codex), light));
-                save(dir / (prefix + "reset-confirm.png"), makeMacPopupMenuLayout(buildResetConfirmation(codex), light));
+                save(dir / (prefix + "reset-menu.png"), buildPopupMenuLayout(buildWidgetContextMenu(true, &codex), light, 2.f));
+                save(dir / (prefix + "reset-confirm.png"), buildPopupMenuLayout(buildResetConfirmation(codex), light, 2.f));
             }
             renderStressPreviews(
                 [&](const std::string& name, const Layout& base, const Layout* top, float x, float y, int dpi) {
                     save(dir / name, base, top, CGPointMake(x, y), nullptr, dpi);
                 },
-                [](const MenuItems& items, bool light, int) { return makeMacPopupMenuLayout(items, light, 0); });
+                [](const MenuItems& items, bool light, int) { return buildPopupMenuLayout(items, light, 2.f, 0); });
             return 0;
         } catch (const std::exception& ex) {
             std::fprintf(stderr, "Preview rendering failed: %s\n", ex.what());

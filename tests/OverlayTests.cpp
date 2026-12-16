@@ -1,10 +1,5 @@
 #include "Test.h"
 #include "ui/Layout.h"
-#ifdef _WIN32
-#include "ui/Overlays.h"
-#else
-#include "mac/RendererMac.h"
-#endif
 #include <algorithm>
 #include <ctime>
 #include <iterator>
@@ -123,22 +118,15 @@ void accountTooltipTests() {
     tooltipPlacement();
     detailSlots();
     hoveredAccountRows();
-#ifdef _WIN32
-    Surface surface;
-    const auto makeTooltip = [&](std::wstring_view text, float height) {
-        return makeTooltipLayout(surface, text, false, 1000, height);
-    };
-#else
     const auto makeTooltip = [](std::wstring_view text, float height) {
-        return makeMacTooltipLayout(text, false, 1000, height);
+        return buildTooltipLayout(text, false, 1000, height);
     };
-#endif
-    const auto measure = [](const Item&, float, void*) { return TextExtent{250.25f, 24.0f}; };
-    const auto roomy = buildTooltipLayout(L"Quota tooltip", false, 1000, 200, measure, nullptr);
-    const auto multi = buildTooltipLayout(L"Account\nDetail", false, 1000, 200, measure, nullptr);
+    const auto measure = [](const Item&, float) { return TextExtent{250.25f, 24.0f}; };
+    const auto roomy = buildTooltipLayout(L"Quota tooltip", false, 1000, 200, measure);
+    const auto multi = buildTooltipLayout(L"Account\nDetail", false, 1000, 200, measure);
     require(!roomy.items.at(0).bold && roomy.items[0].size == 11.5f && multi.items.at(0).bold && !multi.items.at(1).bold,
             "only multiline tooltips have a bold heading");
-    const auto narrow = buildTooltipLayout(L"Quota tooltip", false, 250, 200, measure, nullptr);
+    const auto narrow = buildTooltipLayout(L"Quota tooltip", false, 250, 200, measure);
     require(roomy.width == 273 && roomy.items.size() == 1 && !roomy.items.front().wrap &&
                 narrow.width == 250 && narrow.items.size() == 1 && narrow.items.front().wrap,
             "Tooltip adds rounding headroom and still wraps at the work area width");

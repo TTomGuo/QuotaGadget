@@ -87,10 +87,6 @@ struct Freshness {
     }
 };
 
-double remaining(const QuotaWindow& w) {
-    return std::isfinite(w.usedPercent) ? std::clamp(100.0 - w.usedPercent, 0.0, 100.0) : 0;
-}
-
 // Compare before rounding. Prefer 5h at equal remaining quota, then keep provider order.
 const QuotaWindow* limiting(const AccountQuota& quota, std::string_view pool) {
     const QuotaWindow* best = nullptr;
@@ -153,16 +149,16 @@ struct GadgetBuilder : Builder {
         if (badge) resetBadge(gauge, row.quota.savedResets);
     }
     void resetBadge(Rect gauge, int count) {
-        const bool small = gauge.w == 20;
-        const float h = small ? 9.f : 13.f;
-        const float w = h + (count > 9 ? (small ? 3 : 5) : 0);
-        const Rect pill{gauge.x + gauge.w + (small ? 2.5f : 1.f) - w, gauge.y + gauge.h + 2 - h, w, h};
+        const bool compactBadge = gauge.w == 20;
+        const float h = compactBadge ? 9.f : 13.f;
+        const float w = h + (count > 9 ? (compactBadge ? 3 : 5) : 0);
+        const Rect pill{gauge.x + gauge.w + (compactBadge ? 2.5f : 1.f) - w, gauge.y + gauge.h + 2 - h, w, h};
         const Rect halo{pill.x - 1, pill.y - 1, w + 2, h + 2};
-        if (small && (halo.x < out.viewport.x || halo.x + halo.w > out.viewport.x + out.viewport.w)) return;
+        if (compactBadge && (halo.x < out.viewport.x || halo.x + halo.w > out.viewport.x + out.viewport.w)) return;
         add(Mark::Box, halo, Ink::Glass, h / 2 + 1).opacity = *out.glassOpacity;
         auto& fill = add(Mark::Box, pill, Ink::Accent, h / 2);
         if (v.light) fill.rgb = 0x2563eb;
-        text(pill, count > 9 ? L"9+" : std::to_wstring(count), small ? 7.5f : 9.f,
+        text(pill, count > 9 ? L"9+" : std::to_wstring(count), compactBadge ? 7.5f : 9.f,
              v.light ? Ink::White : Ink::DarkInk, true, Align::Center).mono = true;
     }
     void poolBody(const AccountRow& row, float y, std::string_view pool, const QuotaWindow* limit) {
@@ -257,6 +253,8 @@ struct GadgetBuilder : Builder {
         control(r, mark, action, tip, action == Action::Refresh ? v.spin : 0);
     }
     void normal() {
+        out.items.reserve(8 + 20 * cfg.rows.size());
+        out.regions.reserve(4 + cfg.rows.size());
         out.width = normalCardWidth;
         const Freshness status(cfg.rows, v.now);
         const float refreshX = out.width - 81;
@@ -342,6 +340,8 @@ struct GadgetBuilder : Builder {
     }
     void compact() {
         const float left = (cfg.taskbar ? 4.f : 6.f) - stripInset;
+        out.regions.reserve(cfg.rows.size() + 2);
+        out.items.reserve(24); // Only visible slots are painted.
         out.cornerRadius = 15;
         out.height = 30;
         const bool controls = !cfg.taskbar || v.hovered || v.focus.action != Action::Surface;
@@ -424,10 +424,10 @@ std::string_view shortAccountLabel(const std::vector<AccountRow>& rows, size_t i
     const std::string_view email = row.quota.email;
     if (email.empty()) return providerName(row.account.provider);
     const auto prefix = email.substr(0, email.find('@'));
-    const auto wide = utf8ToWide(prefix);
     for (const auto& other : rows) {
         const std::string_view otherEmail = other.quota.email;
-        if (&other != &row && equalAsciiFolded(wide, utf8ToWide(otherEmail.substr(0, otherEmail.find('@')))) &&
+        const auto otherPrefix = otherEmail.substr(0, otherEmail.find('@'));
+        if (&other != &row && std::ranges::equal(prefix, otherPrefix, {}, provider::lowerAscii, provider::lowerAscii) &&
             !sameAccountEmail(row.quota.email, other.quota.email))
             return email;
     }
@@ -534,7 +534,7 @@ MenuItems buildResetConfirmation(const AccountRow& row) {
 Layout makeAccountHoverLayout(const AccountRow& row, const View& view, bool taskbar) {
     const AppConfig config;
     GadgetBuilder builder(config, view);
-    builder.out.items.reserve(16);
+    builder.out.items.reserve(36);
     builder.out.width = normalCardWidth;
     builder.out.glassOpacity = 1.f;
     builder.out.cornerRadius = 14;

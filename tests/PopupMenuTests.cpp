@@ -23,7 +23,7 @@ void popupMouseActions() {
     menu.owner = owner.hwnd;
     const auto open = [&](bool tray) {
         menu.items = tray ? buildTrayContextMenu(false, false) : buildWidgetContextMenu(false);
-        menu.layout = makePopupMenuLayout(menu.surface, menu.items, false, menu.dpi);
+        menu.layout = buildPopupMenuLayout(menu.items, false, menu.dpi / 96.f);
         menu.showing = true;
     };
     const auto selection = [&] {
@@ -68,7 +68,7 @@ void popupMouseActions() {
     account.quota.savedResets = 2;
     const auto checkDisabled = [&](std::wstring_view label, bool busy = false) {
         menu.items = buildWidgetContextMenu(false, &account, busy);
-        menu.layout = makePopupMenuLayout(menu.surface, menu.items, false, menu.dpi);
+        menu.layout = buildPopupMenuLayout(menu.items, false, menu.dpi / 96.f);
         menu.showing = true;
         require(menu.items[0].label == label && menu.items[0].icon == Mark::Reset && menu.items[0].action == Action::Surface &&
                     menu.layout.hit(20, 20).index < 0 && stepMenuIndex(menu.items, -1, VK_HOME) == 2,
@@ -87,18 +87,17 @@ void popupMouseActions() {
     checkDisabled(L"Unavailable (2 saved)");
     account.quota.error.clear();
     const auto items = buildWidgetContextMenu(false, &account);
-    const auto layout = makePopupMenuLayout(menu.surface, items, false, menu.dpi);
+    const auto layout = buildPopupMenuLayout(items, false, menu.dpi / 96.f);
     require(items.front().label == L"Use Reset (2)" && layout.hit(20, 20).action == Action::UseReset,
             "18% remaining offers a clickable reset");
 }
 
 void popupMenuLayout() {
-    Surface surface;
     for (bool light : {false, true}) {
         for (const auto style : {DisplayStyle::Normal, DisplayStyle::Compact, DisplayStyle::Taskbar}) {
             const auto widget =
                 buildWidgetContextMenu(style == DisplayStyle::Compact, nullptr, false, style == DisplayStyle::Taskbar);
-            auto layout = makePopupMenuLayout(surface, widget, light, 192, 0);
+            auto layout = buildPopupMenuLayout(widget, light, 2.f, 0);
             require(layout.light == light && layout.cornerRadius == 11 && layout.width == 148 && layout.height == 187,
                     "popup dimensions and theme");
             const auto& highlight = layout.items.front();

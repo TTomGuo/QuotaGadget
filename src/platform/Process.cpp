@@ -86,7 +86,8 @@ std::optional<std::string> runHiddenProcess(const std::wstring& cli, ProcessMode
     const bool batch = equalPath(fileExtension(cli), L".cmd");
     if (batch) {
         wchar_t sys[MAX_PATH]{};
-        if (!GetSystemDirectoryW(sys, MAX_PATH)) return std::nullopt;
+        const auto length = GetSystemDirectoryW(sys, MAX_PATH);
+        if (!length || length >= MAX_PATH) return std::nullopt;
         exe = joinPath(sys, L"cmd.exe");
         cmd = joinText({L"\"", exe, L"\" /d /v:off /s /c \"\"%QuotaGadgetCli%\" ", arguments, L"\""});
     }

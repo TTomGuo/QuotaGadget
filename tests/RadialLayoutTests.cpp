@@ -153,6 +153,22 @@ void renderedInkContrast(bool light) {
     swatch.ink = Ink::SecondaryText;
     layout.items.push_back(swatch);
     Renderer renderer;
+    Item probe;
+    probe.text = L"wide label repeated twice";
+    probe.wrap = true;
+    const auto narrowMetrics = renderer.measureText(probe, 50);
+    require(narrowMetrics.height > renderer.measureText(probe, 300).height, "measurement tracks wrap width");
+    probe.wrap = false;
+    require(narrowMetrics.height > renderer.measureText(probe, 50).height, "wrap flag invalidates same-width text");
+    probe.wrap = true;
+    for (int i = 1; i <= 512; ++i) {
+        probe.size = static_cast<float>(8 + i % 80);
+        probe.text = std::to_wstring(i);
+        renderer.measureText(probe, 50);
+    }
+    probe.text = L"wide label repeated twice";
+    probe.size = 12;
+    require(narrowMetrics.height == renderer.measureText(probe, 50).height, "measurement survives font and layout churn");
     auto sample = [&](int x, int y) {
         const WICRect rect{x, y, 1, 1};
         std::array<BYTE, 4> bgra{};
@@ -268,6 +284,37 @@ void renderedInkContrast(bool light) {
             return (uint32_t(bgra[2]) << 16) | (uint32_t(bgra[1]) << 8) | bgra[0];
         };
     });
+
+    if (light) {
+        // Check the dimmed value on the darker hover fill and on the transparent taskbar.
+        for (bool bar : {false, true}) {
+            for (bool hot : {false, true}) {
+                config.setDisplayStyle(bar ? DisplayStyle::Taskbar : DisplayStyle::Compact);
+                view.hovered = hot;
+                view.hoveredRow = hot ? 0 : -1;
+                config.rows.front().quota.error = "offline";
+                auto strip = makeTaskbarLayout(config, view);
+                const auto& label = textItem(strip, L"100%");
+                auto& ink = strip.items[&label - strip.items.data()];
+                ink.mark = Mark::Box;
+                ink.rect = {ink.rect.x + 4, 12, 6, 6};
+                target->BeginDraw();
+                target->Clear(D2D1::ColorF(0xeef2f8));
+                const auto hr = renderer.draw(target.Get(), strip);
+                require(SUCCEEDED(target->EndDraw()) && SUCCEEDED(hr), "render dimmed strip percentage");
+                const int x = static_cast<int>(2 * ink.rect.x);
+                const auto rgb = [&](int px) {
+                    auto b = sample(px, 30);
+                    return (uint32_t(b[2]) << 16) | (uint32_t(b[1]) << 8) | b[0];
+                };
+                require(contrast(rgb(x + 4), rgb(x + 16)) >= 4.5, "dimmed Light value retains 4.5:1 contrast");
+            }
+        }
+        config.rows.front().quota.error.clear();
+        config.setDisplayStyle(DisplayStyle::Normal);
+        view.hovered = false;
+        view.hoveredRow = -1;
+    }
 
     view.face = Face::Gadget;
     config.rows.front().quota.windows = {{"5h", 14, 3600}, {"Week", 34, 86400}};
@@ -640,7 +687,11 @@ void geminiCompactTests() {
             const float diameter = mac ? 16.f : 20.f;
             const auto& codex = textItem(*strip, L"66%");
             const auto& claudeAccount = textItem(*strip, L"38%");
-            const auto& value = textItem(*strip, label);
+            // Other accounts can report the same percentage as Gemini.
+            const auto found = std::find_if(strip->items.rbegin(), strip->items.rend(),
+                                            [&](const Item& item) { return item.text == label; });
+            require(found != strip->items.rend(), "Gemini strip label");
+            const auto& value = *found;
             const float x = claudeAccount.rect.x + claudeAccount.rect.w + 8;
             const float y = (strip->height - diameter) / 2;
             require(claudeAccount.rect.x == codex.rect.x + codex.rect.w + 8 + diameter + 4 &&
@@ -704,6 +755,13 @@ void geminiCompactTests() {
                     (left <= 20) &&
                 std::ranges::any_of(tip.items, [](const Item& i) { return i.text.starts_with(L"Claude · 5h · "); }) ==
                     (left <= 20), "only low secondary pools get a badge and hover note");
+    }
+    for (int p = 0; p <= 100; ++p) {
+        ag.quota.windows = {{"Claude Week", 100, 0}, {"Gemini 5h", 100. - p, 0}, {"Gemini Week", 0, 0}};
+        for (int order = 0; order < 2; ++order) {
+            checkStrips(std::to_wstring(p) + L"%", p / 100.f, 0);
+            std::ranges::reverse(ag.quota.windows);
+        }
     }
     ag.quota.windows = {{"Gemini Week", 30.1, 0}, {"Gemini 5h", 30, 0}, {"Claude 5h", 80, 0}};
     textItem(makeAccountHoverLayout(ag, view), L"Gemini · Wk · 70%");

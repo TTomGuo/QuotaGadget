@@ -169,7 +169,7 @@ bool Layout::togglesOnDoubleClick(float x, float y, Face face) const {
 }
 
 Layout buildPopupMenuLayout(std::span<const MenuItem> items, bool light, float scale, int active,
-                            TextMeasureFn measure, void* context) {
+                            TextMeasureFn measure) {
     constexpr float padding = 5, rowHeight = 28, labelLeft = 30, labelRight = 14;
     constexpr float headerLeft = padding + 8, headerRowHeight = 21;
     Builder menu(light);
@@ -201,7 +201,7 @@ Layout buildPopupMenuLayout(std::span<const MenuItem> items, bool light, float s
         const Ink labelInk = accent ? Ink::Accent : (item.action == Action::Surface && !title ? Ink::SecondaryText : Ink::Primary);
         auto& label = menu.text({left, y, 0, height}, item.label, header ? 12.0f : 13.5f, labelInk, title);
         label.rgb = rgb;
-        const float width = std::ceil(measure(label, 65536, context).width);
+        const float width = std::ceil(measure(label, 65536).width);
         menu.out.width = std::max(menu.out.width, left + width + (header ? headerLeft : labelRight));
         y += height;
     }
@@ -222,7 +222,7 @@ Layout buildPopupMenuLayout(std::span<const MenuItem> items, bool light, float s
 }
 
 Layout buildTooltipLayout(std::wstring_view text, bool light, float maxWidth, float maxHeight,
-                          TextMeasureFn measure, void* context) {
+                          TextMeasureFn measure) {
     Layout result;
     result.light = light;
     result.cornerRadius = 9;
@@ -238,7 +238,7 @@ Layout buildTooltipLayout(std::wstring_view text, bool light, float maxWidth, fl
         item.bold = start == 0 && end != text.npos;
         item.size = item.bold ? 12.0f : 11.5f;
         item.text = line;
-        item.rect.w = measure(item, 65536, context).width;
+        item.rect.w = measure(item, 65536).width;
         widest = std::max(widest, item.rect.w);
         if (end == text.npos) break;
         start = end + 1;
@@ -249,7 +249,7 @@ Layout buildTooltipLayout(std::wstring_view text, bool light, float maxWidth, fl
     size_t count = 0;
     for (auto& item : result.items) {
         item.wrap = item.rect.w > width;
-        const auto height = item.wrap ? std::max(18.0f, std::ceil(measure(item, width, context).height) + 2) : 18.0f;
+        const auto height = item.wrap ? std::max(18.0f, std::ceil(measure(item, width).height) + 2) : 18.0f;
         if (y + height + padding > maxHeight) break;
         item.rect = {inset, y, width, height};
         y += height;

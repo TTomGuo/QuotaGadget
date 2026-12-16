@@ -57,7 +57,7 @@ NSAttributedString* attributed(const Item& item) {
     return [[NSAttributedString alloc] initWithString:text ?: @""
                                           attributes:@{NSFontAttributeName: font,
                                                        NSParagraphStyleAttributeName: paragraph,
-                                                       NSKernAttributeName: @(item.tracking),
+                                                       NSKernAttributeName: @0,
                                                        (__bridge NSString*)kCTForegroundColorFromContextAttributeName: @YES}];
 }
 
@@ -253,30 +253,19 @@ void drawArc(CGContextRef context, const Item& item, bool light) {
     }
 }
 
-TextExtent measureText(const Item& item, float width, void*) {
+} // namespace
+
+TextExtent measureGadgetText(const Item& item, float width) {
     auto text = attributed(item);
     auto setter = owned(CTFramesetterCreateWithAttributedString((__bridge CFAttributedStringRef)text));
     const auto size = frameSize(setter.get(), width);
     return {static_cast<float>(size.width), static_cast<float>(size.height)};
 }
-} // namespace
 
 float macTextWidth(const Item& item) {
     auto text = attributed(item);
     auto line = owned(CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)text));
     return static_cast<float>(CTLineGetTypographicBounds(line.get(), nullptr, nullptr, nullptr));
-}
-
-TextExtent measureGadgetText(const Item& item, float width) {
-    return measureText(item, width, nullptr);
-}
-
-Layout makeMacTooltipLayout(std::wstring_view text, bool light, float maxWidth, float maxHeight) {
-    return buildTooltipLayout(text, light, maxWidth, maxHeight, measureText, nullptr);
-}
-
-Layout makeMacPopupMenuLayout(std::span<const MenuItem> items, bool light, int active) {
-    return buildPopupMenuLayout(items, light, 2.0f, active, measureText, nullptr);
 }
 
 CGPoint macTooltipOrigin(CGRect owner, CGRect visibleFrame, CGSize tooltip, bool compact) {

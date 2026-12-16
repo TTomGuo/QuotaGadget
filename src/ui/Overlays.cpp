@@ -27,18 +27,10 @@ Hit pixelHit(const Layout& layout, LPARAM point, UINT dpi) {
     const float scale = 96.0f / dpi;
     return layout.hit(GET_X_LPARAM(point) * scale, GET_Y_LPARAM(point) * scale);
 }
-TextExtent measureText(const Item& item, float width, void* ctx) {
-    const auto metrics = static_cast<Surface*>(ctx)->measureText(item, width);
-    return {metrics.widthIncludingTrailingWhitespace, metrics.height};
-}
 ScreenEdges<LONG> edges(RECT rect) {
     return {rect.left, rect.top, rect.right, rect.bottom};
 }
 } // namespace
-
-Layout makeTooltipLayout(Surface& surface, std::wstring_view text, bool light, float maxWidth, float maxHeight) {
-    return buildTooltipLayout(text, light, maxWidth, maxHeight, measureText, &surface);
-}
 
 PopupHost::~PopupHost() {
     if (!window) return;
@@ -126,7 +118,7 @@ void TooltipWindow::showImpl(HWND owner, POINT anchor, UINT dpi, bool light, con
     const auto scale = static_cast<float>(dpi) / 96.0f;
     Layout measured;
     if (!content)
-        measured = makeTooltipLayout(surface, text, light, (work.right - work.left) / scale, (work.bottom - work.top) / scale);
+        measured = buildTooltipLayout(text, light, (work.right - work.left) / scale, (work.bottom - work.top) / scale);
     const auto& layout = content ? *content : measured;
     const SIZE size{static_cast<LONG>(std::ceil(layout.width * scale)), static_cast<LONG>(std::ceil(layout.height * scale))};
     const auto gap = static_cast<LONG>((dpi * (pointer ? 6 : 8) + 95) / 96);
@@ -170,10 +162,6 @@ RECT clampMenuRect(RECT work, POINT origin, SIZE size) {
 
 } // namespace
 
-Layout makePopupMenuLayout(Surface& surface, const MenuItems& items, bool light, UINT dpi, int active) {
-    return buildPopupMenuLayout(items, light, dpi / 96.0f, active, measureText, &surface);
-}
-
 RECT placePopupMenuRect(RECT work, POINT anchor, SIZE size, LONG gap, bool tray, const RECT* compactCard) {
     LONG x = anchor.x;
     LONG y = (compactCard ? compactCard->bottom : anchor.y) + gap;
@@ -216,7 +204,7 @@ void PopupMenuWindow::show(HWND parent, POINT anchor, bool tray, bool light, con
     items = model;
     active = -1;
     mouseActive = false;
-    layout = makePopupMenuLayout(surface, items, light, dpi);
+    layout = buildPopupMenuLayout(items, light, dpi / 96.f);
     const auto r = placePopupMenuRect(work, anchor, {pixels(layout.width, dpi), pixels(layout.height, dpi)},
                                       pixels(6, dpi), tray, compactCard ? &*compactCard : nullptr);
     applyFramelessChrome(window, light);
@@ -247,7 +235,7 @@ void PopupMenuWindow::replace(const MenuItems& model) {
     if (!showing) return;
     items = model;
     active = pressed = -1;
-    layout = makePopupMenuLayout(surface, items, layout.light, dpi);
+    layout = buildPopupMenuLayout(items, layout.light, dpi / 96.f);
     RECT rect, work;
     if (!windowArea(window, rect, work)) {
         hide();

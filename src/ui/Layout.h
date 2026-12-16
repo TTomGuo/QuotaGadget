@@ -141,7 +141,7 @@ struct Item {
     std::wstring text;
     bool mono{};
     bool wrap{};
-    float sweep{}, fraction{}, tracking{};
+    float sweep{}, fraction{};
     std::optional<uint32_t> rgb;
     bool operator==(const Item&) const = default;
 };
@@ -265,10 +265,10 @@ inline std::optional<Rect> detailRegionRect(const Layout& layout, int index) {
 
 struct TextExtent { float width, height; };
 TextExtent measureGadgetText(const Item&, float width = 65536);
-using TextMeasureFn = TextExtent (*)(const Item&, float width, void* context);
-Layout buildPopupMenuLayout(std::span<const MenuItem> items, bool light, float scale, int active,
-                            TextMeasureFn measure, void* context);
+using TextMeasureFn = TextExtent (*)(const Item&, float width);
+Layout buildPopupMenuLayout(std::span<const MenuItem> items, bool light, float scale, int active = -1,
+                            TextMeasureFn measure = measureGadgetText);
 Layout buildTooltipLayout(std::wstring_view text, bool light, float maxWidth, float maxHeight,
-                          TextMeasureFn measure, void* context);
+                          TextMeasureFn measure = measureGadgetText);
 
 } // namespace qg

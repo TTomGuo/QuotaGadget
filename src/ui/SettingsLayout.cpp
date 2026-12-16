@@ -151,6 +151,9 @@ struct SettingsBuilder : Builder {
         region(r, v.updatingApp ? Action::Disabled : action, L"Check for updates");
     }
     void settings() {
+        out.cards.reserve(cfg.rows.size());
+        out.regions.reserve(16 + 3 * cfg.rows.size());
+        out.items.reserve(36 + 5 * cfg.rows.size());
         Rect back{14, 10, 28, 28};
         if (over(Action::Done)) add(Mark::Box, back, v.light ? Ink::Tonal : Ink::Elevated, 9).opacity = down(Action::Done) ? .65f : 1.f;
         add(Mark::Back, back, over(Action::Done) ? Ink::Primary : Ink::Secondary);

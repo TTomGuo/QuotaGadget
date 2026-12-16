@@ -740,13 +740,13 @@ void macPresentationTests() {
             throw std::runtime_error("macOS Settings labels");
     for (bool compact : {false, true}) {
         const auto menu = buildTrayContextMenu(true, compact);
-        const auto popup = makeMacPopupMenuLayout(menu, false, 0);
+        const auto popup = buildPopupMenuLayout(menu, false, 2.f, 0);
         checkMenuRows(popup, menu);
         const auto& hover = popup.items.front();
         if (hover.mark != Mark::Box || hover.radius <= 0 || !hover.rect.contains(40, 20) ||
             std::ranges::any_of(popup.items, [](const Item& i) { return i.text == L"✓"; }))
             throw std::runtime_error("quick menu hover or trailing checkmark");
-        const auto tip = makeMacTooltipLayout(L"Codex · Pro\nfixture@example.test\n5h · 90%", false, 800, 600);
+        const auto tip = buildTooltipLayout(L"Codex · Pro\nfixture@example.test\n5h · 90%", false, 800, 600);
         const CGRect owner = CGRectMake(compact ? -380.5 : -180, 540, 156, 40), screen = CGRectMake(-800, 0, 800, 600);
         const CGRect placed{macTooltipOrigin(owner, screen, {tip.width, tip.height}, compact), {tip.width, tip.height}};
         if (!CGRectContainsRect(screen, placed) || CGRectIntersectsRect(placed, owner) ||

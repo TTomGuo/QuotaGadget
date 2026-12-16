@@ -200,10 +200,11 @@ std::wstring formatCountdown(int64_t end, int64_t now) {
     return result;
 }
 
+double remaining(const QuotaWindow& w) {
+    return std::isfinite(w.usedPercent) ? std::clamp(100.0 - w.usedPercent, 0.0, 100.0) : 0;
+}
 int remainingPercent(const QuotaWindow& w) {
-    return std::isfinite(w.usedPercent)
-               ? static_cast<int>(std::lround(std::clamp(100.0 - w.usedPercent, 0.0, 100.0)))
-               : 0;
+    return static_cast<int>(std::lround(remaining(w)));
 }
 
 } // namespace qg

@@ -142,7 +142,28 @@ void invalidJson() {
     for (auto* bad : {"01", "1.", "-.5", "1E", "null true", "[1,]", "{\"a\":1,}", "\"\\udc00\"", "\"\\ud800!\"",
                       "\"\xc0\x80\"", "\"\xed\xa0\x80\""})
         rejects([&] { Json::parse(bad); }, "accepted malformed JSON");
-    rejects([] { Json::parse(std::string(200, '[') + "null" + std::string(200, ']')); }, "depth limit");
+    for (int depth : {127, 128, 129}) {
+        const auto nested = std::string(depth, '[') + "null" + std::string(depth, ']');
+        if (depth > 128) rejects([&] { Json::parse(nested); }, "depth limit");
+        else require(Json::parse(nested).dump() == nested, "valid JSON nesting through depth 128");
+    }
+    // Every possible lone byte between a long ASCII run and an escape.
+    const std::string prefix(256, 'a');
+    for (int byte = 0; byte < 256; ++byte) {
+        const auto payload = prefix + static_cast<char>(byte);
+        const auto wire = "\"" + payload + "\\n\"";
+        if (byte == '\\') require(Json::parse(wire).value == payload + 'n', "escaped backslash followed by n");
+        else if (byte < 32 || byte == '"' || byte >= 128)
+            rejects([&] { Json::parse(wire); }, "unescaped delimiter, control or truncated scalar");
+        else require(Json::parse(wire).value == payload + '\n', "ASCII span adjacent to escape");
+    }
+    for (unsigned code : {0u, 127u, 128u, 2047u, 2048u, 0xd7ffu, 0xe000u, 0xffffu, 0x10000u, 0x10ffffu}) {
+        std::string text = prefix;
+        appendUtf8Scalar(text, code);
+        text += "\"\\\n";
+        require(Json::parse(Json::str(text).dump()).value == text && wideToUtf8(utf8ToWide(text)) == text,
+                "UTF-8 scalar boundaries round-trip through JSON and native text");
+    }
 }
 void configRoundTrip() {
     Fixture f;

@@ -211,6 +211,7 @@ class JsonReader {
         return true;
     }
     void space() {
+        if (static_cast<unsigned char>(peek()) > 32) return;
         const auto next = input.find_first_not_of(" \t\r\n", pos);
         pos = next == input.npos ? input.size() : next;
     }
@@ -226,41 +227,38 @@ class JsonReader {
     std::string string() {
         if (!take('"')) invalid();
         std::string out;
-        while (!take('"')) {
-            unsigned c = static_cast<unsigned char>(peek());
-            if (c < 32) invalid();
-            if (c >= 128) {
-                const auto start = pos;
-                readUtf8Scalar(input, pos);
-                out.append(input.substr(start, pos - start));
-                continue;
+        for (;;) {
+            // Copy each unescaped span once, still validating every non-ASCII scalar.
+            const auto start = pos;
+            while (peek() != '"' && peek() != '\\') {
+                const auto c = static_cast<unsigned char>(peek());
+                if (c < 32) invalid();
+                if (c < 128) ++pos;
+                else readUtf8Scalar(input, pos);
             }
+            out.append(input.substr(start, pos - start));
+            if (take('"')) return out;
             ++pos;
-            if (c != '\\')
-                out += static_cast<char>(c);
-            else {
-                char e = peek();
-                if (!e) invalid();
-                ++pos;
-                if (e == 'u') {
-                    unsigned u = hex();
-                    if (u >= 0xd800 && u <= 0xdbff) {
-                        if (!take('\\') || !take('u')) invalid();
-                        unsigned low = hex();
-                        if (low < 0xdc00 || low > 0xdfff) invalid();
-                        u = 0x10000 + ((u - 0xd800) << 10) + low - 0xdc00;
-                    } else if (u >= 0xdc00 && u <= 0xdfff)
-                        invalid();
-                    appendUtf8Scalar(out, u);
-                } else {
-                    constexpr std::string_view escapes = "\"\\/bfnrt";
-                    auto index = escapes.find(e);
-                    if (index == escapes.npos) invalid();
-                    out += "\"\\/\b\f\n\r\t"[index];
-                }
+            char e = peek();
+            if (!e) invalid();
+            ++pos;
+            if (e == 'u') {
+                unsigned u = hex();
+                if (u >= 0xd800 && u <= 0xdbff) {
+                    if (!take('\\') || !take('u')) invalid();
+                    unsigned low = hex();
+                    if (low < 0xdc00 || low > 0xdfff) invalid();
+                    u = 0x10000 + ((u - 0xd800) << 10) + low - 0xdc00;
+                } else if (u >= 0xdc00 && u <= 0xdfff)
+                    invalid();
+                appendUtf8Scalar(out, u);
+            } else {
+                constexpr std::string_view escapes = "\"\\/bfnrt";
+                auto index = escapes.find(e);
+                if (index == escapes.npos) invalid();
+                out += "\"\\/\b\f\n\r\t"[index];
             }
         }
-        return out;
     }
     bool digit() const { return peek() >= '0' && peek() <= '9'; }
     void digits() {
