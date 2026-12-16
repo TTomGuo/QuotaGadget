@@ -125,7 +125,7 @@ void popupMenuLayout() {
                             label.rect.h == 28 && label.size == 13.5f && label.rect.y == icon.rect.y,
                         "action rows align a vector icon with a plain 13.5-point label");
                 require(icon.ink == Ink::Secondary && label.ink == Ink::Primary &&
-                            icon.rgb == label.rgb && (item.destructive ? icon.rgb == (light ? 0xdc2626u : 0xfca5a5u)
+                            icon.rgb == label.rgb && (item.destructive ? icon.rgb == (light ? 0xb91c1cu : 0xfca5a5u)
                                                                       : !icon.rgb),
                         "ordinary actions use neutral ink and both parts of Quit share its destructive tint");
             }

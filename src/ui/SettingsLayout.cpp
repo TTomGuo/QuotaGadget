@@ -31,7 +31,7 @@ struct SettingsBuilder : Builder {
         }
         auto& glyph = a == Action::Remove ? add(Mark::Close, r, Ink::Secondary) :
                                             text(r, L"Quit", 11, Ink::SecondaryText, false, Align::Center);
-        if (hot) glyph.rgb = v.light ? 0xdc2626 : 0xf87171;
+        if (hot) glyph.rgb = v.light ? 0x991b1b : 0xf87171;
         region(r, a, a == Action::Remove ? L"Remove account" : L"", index);
     }
     void accountRow(int i, bool lifted) {

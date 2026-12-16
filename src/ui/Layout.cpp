@@ -193,8 +193,8 @@ Layout buildPopupMenuLayout(std::span<const MenuItem> items, bool light, float s
         menu.region({padding, y, 0, height}, item.action, {}, item.action == Action::Surface ? -1 : i);
         const bool accent = item.action == Action::UseReset || item.action == Action::ConfirmReset;
         std::optional<uint32_t> rgb;
-        if (item.destructive) rgb = light ? 0xdc2626 : 0xfca5a5;
-        else if (accent && light) rgb = 0x2563eb;
+        if (item.destructive) rgb = light ? 0xb91c1c : 0xfca5a5;
+        else if (accent && light) rgb = 0x1d4ed8;
         if (item.icon != Mark::Box)
             menu.add(item.icon, {padding + 7, y, 12, height}, accent ? Ink::Accent : Ink::Secondary).rgb = rgb;
         const bool title = header && i == 0;

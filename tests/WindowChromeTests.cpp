@@ -429,7 +429,8 @@ void windowChrome() {
         const POINT clampedLow = resolveTaskbarPosition(bar4k, 680, 80, true, -50.0);
         const POINT clampedHigh = resolveTaskbarPosition(bar4k, 680, 80, true, 5000.0);
         require(customRel.x == 240 && customRel.y == (96 - 80) / 2 &&
-                    clampedLow.x == 8 && clampedHigh.x == 3840 - 680 - 8,
+                    clampedLow.x == 8 && clampedHigh.x == 3840 - 680 - 8 &&
+                    resolveTaskbarPosition(bar4k, 680, 80, true, 1e308).x == clampedHigh.x,
                 "custom taskbar horizontal offset scales by DPI and clamps within taskbar margins");
 
         const TaskbarBounds vertical{{-48, 0, 0, 1080}, {-1920, 0, 0, 1080}, 96, popup.hwnd};
@@ -627,9 +628,10 @@ void windowChrome() {
                         GetWindowRect(strip, &stripResting) != FALSE,
                     "read resting frames with the taskbar flyout open");
             SendMessageW(strip, WM_MOUSEMOVE, 0, padding);
-            require(card.taskbarLayout.width == restingDip + 50 && stripWidth() == card.pixels(restingDip + 50, strip) &&
+            const float expandedDip = card.taskbarLayout.viewport.w + compactControlsWidth;
+            require(card.taskbarLayout.width == expandedDip && stripWidth() == card.pixels(expandedDip, strip) &&
                         GetWindowRect(popup.hwnd, &hovered) != FALSE && EqualRect(&resting, &hovered),
-                    "the open flyout keeps the exact same frame when hover widens the strip by 50 DIP");
+                    "the open flyout keeps the exact same frame when hover widens the strip");
             require(GetWindowRect(strip, &stripHovered) != FALSE && stripHovered.left == stripResting.left,
                     "hover leaves the strip origin fixed even at the right placement limit");
             SendMessageW(strip, WM_MOUSELEAVE, 0, 0);

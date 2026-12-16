@@ -266,6 +266,7 @@ struct GraphicsContext::Resources {
         check(write->CreateEllipsisTrimmingSign(font.Get(), &ellipsis));
         const DWRITE_TRIMMING trim{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
         check(font->SetTrimming(&trim, ellipsis.Get()));
+        if (fonts.size() == 64) fonts.clear();
         return fonts.emplace_back(key, std::move(font)).second.Get();
     }
     ComPtr<IDWriteTextLayout> createTextLayout(const Item& e, const FontKey& key, float width, float height) {
@@ -378,6 +379,7 @@ struct Renderer::State {
                 D2D1::BitmapProperties(
                     D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96, 96),
                 &created));
+            if (icons.size() == 32) icons.clear();
             iconBitmap = icons.emplace_back(id, size, std::move(created)).bitmap.Get();
         }
         const auto r = bounds(e.rect);

@@ -56,8 +56,8 @@ POINT resolveTaskbarPosition(const TaskbarBounds& tb, LONG widthPx, LONG heightP
     const LONG barHeight = bounds.bottom - bounds.top;
     const LONG maxOffset = std::max(margin, barWidth - widthPx - margin);
     const LONG docked = tb.vertical() && tb.bar.left > bounds.left + barWidth / 2 ? maxOffset : margin;
-    const LONG desired = offsetDip ? static_cast<LONG>(std::lround(*offsetDip * dpi / 96.0)) : docked;
-    const LONG offsetX = std::clamp(desired, margin, maxOffset);
+    const double desired = offsetDip ? *offsetDip * dpi / 96.0 : docked;
+    const LONG offsetX = std::lround(std::clamp<double>(desired, margin, maxOffset));
     POINT pos{bounds.left + offsetX, bounds.top + (barHeight - heightPx) / 2};
     if (parentRelative) { pos.x -= tb.bar.left; pos.y -= tb.bar.top; }
     return pos;

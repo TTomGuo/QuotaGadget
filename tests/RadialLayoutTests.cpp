@@ -231,7 +231,7 @@ void renderedInkContrast(bool light) {
             std::vector<Rgba> glyphs(crop.Width * crop.Height);
             require(SUCCEEDED(bitmap->CopyPixels(&crop, crop.Width * 4, static_cast<UINT>(glyphs.size() * 4),
                                                  reinterpret_cast<BYTE*>(glyphs.data()))), "read percentage glyphs");
-            auto ink = opaque(quotaGradient(light, 1));
+            auto ink = opaque(textItem(surface, L"100%").rgb.value());
             std::swap(ink[0], ink[2]);
             require(std::ranges::find(glyphs, ink) != glyphs.end(), "percentage retains fully opaque ink");
 
@@ -380,7 +380,7 @@ void requireLayoutTextFit(Measure measure) {
     const auto& normalValue = textItem(normal, L"100%");
     const auto& timer = textItem(normal, L"6d23h");
     require(normalValue.rect.x == 84 && normalValue.rect.w == 34 && normalValue.align == Align::Right &&
-                timer.mono && timer.align == Align::Right && timer.rect.x == 128 && timer.rect.w == 64 &&
+                timer.mono && timer.align == Align::Right && timer.rect.x == 136 && timer.rect.w == 64 &&
                 textItem(normal, L"9+").mono, "normal percentage, countdown and badge fit their columns");
 
     cfg.compact = true;
@@ -501,9 +501,19 @@ void freshnessTests() {
                         std::ranges::any_of(strip.items, [&](const Item& i) {
                             return i.mark == Mark::Box && i.rect.w == 5 && i.rgb == (light ? 0xc81e40u : 0xf38ba8u);
                         }), "failed strip has a rose dot and dims only the affected value");
+                if (taskbar) {
+                    const auto dot = strip.items.back().rect;
+                    require(dot.x >= strip.viewport.x + strip.viewport.w - 1 && dot.x + 5 <= strip.width - 4 &&
+                            dot.y == 12.5f && dot.w == 5 && dot.h == 5, "resting status clears slots and rim");
+                    view.hovered = true;
+                    const auto expanded = makeTaskbarLayout(cfg, view);
+                    require(strip.viewport == expanded.viewport && strip.width < expanded.width,
+                            "status cannot move hover targets");
+                    view.hovered = false;
+                }
                 q.error.clear();
                 const auto recovered = makeTaskbarLayout(cfg, view);
-                require(recovered.regions == strip.regions &&
+                require(recovered.regions == strip.regions && (!taskbar || recovered.width == strip.width - (age > 900 ? 0 : 6)) &&
                         (textItem(recovered, L"74%").opacity < 1) == (age > 900), "stale threshold stays independent");
                 q.error = "Network offline";
             }
@@ -642,7 +652,10 @@ void geminiCompactTests() {
                     std::ranges::count_if(strip->items, [](const Item& i) { return i.text.ends_with(L'%'); }) ==
                         (label == L"!" ? 2 : 3), "only primary quotas have percentages and arcs");
             if (label != L"!") {
-                require(value.rgb == quotaGradient(view.light, fraction) && value.mono && value.size == 11 && value.bold &&
+                const auto gradient = quotaGradient(view.light, fraction);
+                const bool readable = view.light && strip != &compact ? contrast(0xdfe5eb, value.rgb.value()) >= 4.5
+                                                                     : value.rgb == gradient;
+                require(readable && value.mono && value.size == 11 && value.bold &&
                         std::ranges::any_of(strip->items, [&](const Item& i) {
                             return i.mark == Mark::Arc && i.size == (mac ? 2.f : 2.2f) && i.fraction == fraction &&
                                    i.rect == Rect{x, y, diameter, diameter};

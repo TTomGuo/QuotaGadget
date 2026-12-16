@@ -59,12 +59,9 @@ NSPoint menuOrigin(NSPoint anchor, NSRect work, const Layout& menu, NSWindow* co
     }
     const NSRect owner = [card.window convertRectToScreen:[card convertRect:card.bounds toView:nil]];
     const NSRect work = card.window.screen.visibleFrame;
-    auto cursorAction = hit.action;
     if (state.reorder.dragging()) [NSCursor.closedHandCursor set];
     else if (inside || card->trackingPress) {
-        NSCursor* cursor = cursorAction == Action::ReorderAccount ? NSCursor.openHandCursor :
-            cursorAction == Action::Surface || cursorAction == Action::Detail ? NSCursor.arrowCursor : NSCursor.pointingHandCursor;
-        [cursor set];
+        [(hit.action == Action::ReorderAccount ? NSCursor.openHandCursor : NSCursor.arrowCursor) set];
     }
     const int hovered = state.hoveredRow;
     if (config.compact && hovered >= 0 && static_cast<size_t>(hovered) < config.rows.size()) {

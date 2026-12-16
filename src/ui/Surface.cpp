@@ -101,6 +101,7 @@ HRESULT Surface::buffers(HWND hwnd, UINT w, UINT h, float dpi) {
         bitmap = CreateDIBSection(memory, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
         if (!bitmap) return E_OUTOFMEMORY;
         oldBitmap = SelectObject(memory, bitmap);
+        if (!oldBitmap) return E_FAIL;
         RECT rect{0, 0, static_cast<LONG>(w), static_cast<LONG>(h)};
         hr = software->BindDC(memory, &rect);
     }

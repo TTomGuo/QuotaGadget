@@ -94,7 +94,7 @@ void contextMenuTests() {
         const auto& close = layout.items.at(6);
         const auto& cancel = layout.items.at(7);
         require(check.mark == Mark::Check && check.ink == Ink::Accent && confirm.ink == Ink::Accent &&
-                    check.rgb == confirm.rgb && check.rgb == (light ? std::optional<uint32_t>{0x2563eb} : std::nullopt) &&
+                    check.rgb == confirm.rgb && check.rgb == (light ? std::optional<uint32_t>{0x1d4ed8} : std::nullopt) &&
                     close.mark == Mark::Close && close.ink == Ink::Secondary && cancel.ink == Ink::Primary &&
                     !close.rgb && !cancel.rgb && layout.hit(20, 70).action == Action::ConfirmReset,
                 "confirmation actions have a blue check and a neutral cancel glyph below the divider");
@@ -145,10 +145,10 @@ void savedResetBadgeTests() {
                     const auto& icon = layout.items.at(i - 2);
                     const auto& halo = layout.items.at(i - 1);
                     const auto& label = layout.items.at(i + 1);
-                    const float h = compact ? 10.0f : 13.0f;
-                    const float w = count > 9 ? h + 5 : h;
-                    const float right = icon.rect.x + (compact ? 16.0f : 26.0f);
-                    const float bottom = icon.rect.y + (compact ? 17.0f : 27.0f);
+                    const float h = compact ? 9.0f : 13.0f;
+                    const float w = count > 9 ? h + (compact ? 3 : 5) : h;
+                    const float right = icon.rect.x + (compact ? 17.5f : 26.0f);
+                    const float bottom = icon.rect.y + (compact ? 18.0f : 27.0f);
                     require(fill.mark == Mark::Box && fill.radius == h / 2 &&
                                 fill.rect == Rect{right - w, bottom - h, w, h} &&
                                 fill.rgb == (light ? std::optional<uint32_t>{0x2563eb} : std::nullopt) &&
@@ -156,7 +156,7 @@ void savedResetBadgeTests() {
                                 halo.rect == Rect{right - w - 1, bottom - h - 1, w + 2, h + 2},
                             "badge pill and glass halo fit the bottom-right corner of each ring");
                     require(label.mark == Mark::Text && label.text == (count > 9 ? L"9+" : L"2") &&
-                                label.size == (compact ? 7 : 9) && label.bold && label.mono &&
+                                label.size == (compact ? 7.5f : 9) && label.bold && label.mono &&
                                 label.align == Align::Center && label.ink == (light ? Ink::White : Ink::DarkInk) &&
                                 label.rect == fill.rect,
                             "saved reset count is centered in contrasting tabular text and caps at 9+");

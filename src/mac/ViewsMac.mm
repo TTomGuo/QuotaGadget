@@ -84,7 +84,7 @@ Layout cardLayout(const AppConfig& config, const View& state) {
 - (void)mouseMoved:(NSEvent*)event {
     const int row = [self hitForEvent:event].index;
     drawing->items.front().rect = row < 0 ? qg::Rect{} : drawing->regions[row].rect;
-    [(row < 0 ? NSCursor.arrowCursor : NSCursor.pointingHandCursor) set];
+    [NSCursor.arrowCursor set];
     self.needsDisplay = YES;
 }
 - (void)mouseDragged:(NSEvent*)event { [self mouseMoved:event]; }

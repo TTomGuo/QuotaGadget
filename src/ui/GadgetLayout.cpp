@@ -123,11 +123,16 @@ struct GadgetBuilder : Builder {
     GadgetBuilder(const AppConfig& config, const View& view) : Builder(view.light), cfg(config), v(view) {
         out.glassOpacity = static_cast<float>(std::clamp(cfg.opacity, 0, 100)) / 100.0f;
     }
-    void quotaPercent(Rect r, const QuotaWindow& w, float size, Align align, bool dim = false) {
+    Item& quotaPercent(Rect r, const QuotaWindow& w, float size, Align align, bool dim = false) {
         auto& pct = text(r, percent(w), size, Ink::Primary, true, align);
         pct.mono = true;
         pct.rgb = quotaGradient(v.light, static_cast<float>(remainingPercent(w)) / 100);
-        if (dim) pct.opacity = .72f;
+        if (dim) {
+            // Muted colored ink washes out on light glass. Keep the arc in color.
+            if (v.light) pct.rgb.reset();
+            pct.opacity = .72f;
+        }
+        return pct;
     }
     void ring(const AccountRow& row, const QuotaWindow* window, Rect gauge, float stroke, float icon,
               bool secondary = false, bool menu = false) {
@@ -140,23 +145,24 @@ struct GadgetBuilder : Builder {
             arc.fraction = static_cast<float>(remaining(*window) / 100);
         }
         const float inset = (gauge.w - icon) / 2;
-        const Rect center{gauge.x + inset, gauge.y + inset, icon, icon};
+        const bool badge = !menu && row.account.provider == ProviderKind::Codex && row.quota.savedResets > 0;
+        const float lift = badge && gauge.w == 20 ? 1.f : 0.f;
+        const Rect center{gauge.x + inset, gauge.y + inset - lift, icon, icon};
         if (!secondary && v.resetting == row.account) add(Mark::Refresh, center, Ink::Accent).angle = v.spin;
         else add(secondary ? Mark::Claude : providerMark(row.account.provider), center);
-        if (!menu && row.account.provider == ProviderKind::Codex && row.quota.savedResets > 0)
-            resetBadge(gauge, row.quota.savedResets);
+        if (badge) resetBadge(gauge, row.quota.savedResets);
     }
     void resetBadge(Rect gauge, int count) {
         const bool small = gauge.w == 20;
-        const float h = small ? 10.f : 13.f;
-        const float w = h + (count > 9 ? 5 : 0);
-        const Rect pill{gauge.x + gauge.w + 1 - w, gauge.y + gauge.h + 2 - h, w, h};
+        const float h = small ? 9.f : 13.f;
+        const float w = h + (count > 9 ? (small ? 3 : 5) : 0);
+        const Rect pill{gauge.x + gauge.w + (small ? 2.5f : 1.f) - w, gauge.y + gauge.h + 2 - h, w, h};
         const Rect halo{pill.x - 1, pill.y - 1, w + 2, h + 2};
         if (small && (halo.x < out.viewport.x || halo.x + halo.w > out.viewport.x + out.viewport.w)) return;
         add(Mark::Box, halo, Ink::Glass, h / 2 + 1).opacity = *out.glassOpacity;
         auto& fill = add(Mark::Box, pill, Ink::Accent, h / 2);
         if (v.light) fill.rgb = 0x2563eb;
-        text(pill, count > 9 ? L"9+" : std::to_wstring(count), small ? 7.f : 9.f,
+        text(pill, count > 9 ? L"9+" : std::to_wstring(count), small ? 7.5f : 9.f,
              v.light ? Ink::White : Ink::DarkInk, true, Align::Center).mono = true;
     }
     void poolBody(const AccountRow& row, float y, std::string_view pool, const QuotaWindow* limit) {
@@ -178,7 +184,7 @@ struct GadgetBuilder : Builder {
         const auto metric = [&](const QuotaWindow& w, std::wstring_view label, float top) {
             text({60, top, 18, 17}, label, 11, Ink::SecondaryText).mono = true;
             quotaPercent({84, top, 34, 17}, w, 12, Align::Right);
-            text({128, top, 64, 17}, formatCountdown(w.resetEpoch, v.now), 11, Ink::SecondaryText, false,
+            text({out.width - 16 - 64, top, 64, 17}, formatCountdown(w.resetEpoch, v.now), 11, Ink::SecondaryText, false,
                  Align::Right).mono = true;
         };
         if (five && week) {
@@ -206,8 +212,8 @@ struct GadgetBuilder : Builder {
         float y = top + 7;
         if (!quota.tier.empty()) {
             struct Tint { uint32_t dark, lightFill, lightText; };
-            const Tint tint = provider == ProviderKind::Codex ? Tint{0x86efac, 0x16a34a, 0x15803d} :
-                              provider == ProviderKind::Claude ? Tint{0xfcd34d, 0xd97706, 0xb45309} :
+            const Tint tint = provider == ProviderKind::Codex ? Tint{0x86efac, 0x16a34a, 0x166534} :
+                              provider == ProviderKind::Claude ? Tint{0xfcd34d, 0xd97706, 0x92400e} :
                                                                  Tint{0x93c5fd, 0x2563eb, 0x1d4ed8};
             const auto label = utf8ToWide(quota.tier);
             const float width = std::clamp(10.f + static_cast<float>(label.size()) * (ag ? 4.f : 5.f), 30.f, 76.f);
@@ -238,7 +244,7 @@ struct GadgetBuilder : Builder {
                 auto& bg = add(Mark::Box, badge, Ink::Primary, 7);
                 bg.rgb = color;
                 bg.opacity = .13f;
-                text(badge, L"Low · " + percent(*claude), 9, Ink::Primary, true, Align::Center).rgb = color;
+                text(badge, L"Low · " + percent(*claude), 9, Ink::Primary, true, Align::Center).rgb = v.light ? 0x9f1239 : color;
             }
             poolBody(row, y + 17, "Claude", claude);
         }
@@ -291,7 +297,7 @@ struct GadgetBuilder : Builder {
         box({x - 1, y - 1, 7, 7}, v.light ? Ink::LightTaskbar : Ink::DarkTaskbar, 3.5f);
         add(Mark::Box, {x, y, 5, 5}, Ink::Primary, 2.5f).rgb = color;
     }
-    void stripAccount(const AccountRow& row, const PoolLimits& limits, Rect gauge, bool menu) {
+    void stripAccount(const AccountRow& row, const PoolLimits& limits, Rect gauge, bool menu, bool hot = false) {
         const auto& q = row.quota;
         const auto* limit = limits.primary;
         const Rect value{gauge.x + gauge.w + 4, 0, valueWidth(limit), out.height};
@@ -303,12 +309,23 @@ struct GadgetBuilder : Builder {
             text(value, unavailable ? L"!" : L"…", 11, Ink::SecondaryText, true, Align::Left);
             return;
         }
-        quotaPercent(value, *limit, 11, Align::Left, !q.error.empty() || isQuotaStale(q, v.now));
+        const bool dim = !q.error.empty() || isQuotaStale(q, v.now);
+        auto& ink = quotaPercent(value, *limit, 11, Align::Left, dim).rgb;
+        if (v.light && ink && (hot || menu || cfg.taskbar || cfg.opacity < 88)) {
+            // Darken the gradient on translucent system bars and under the hover tint.
+            *ink -= (*ink >> 3) & 0x1f1f1f;
+        }
     }
-    void statusDot(float x, float y) {
+    void statusDot(float controlsX = 0) {
         const Freshness status(cfg.rows, v.now);
         if (!status.failed && !status.stale) return;
-        stripDot(x, y, status.color(v.light));
+        // Grow into the reserved control space without moving the slots or their hit targets.
+        if (controlsX) stripDot(controlsX + 13, 4, status.color(v.light));
+        else {
+            // End before Refresh's hit region, even when the pointer enters at the last pixel.
+            stripDot(out.width - 3, (out.height - 5) / 2, status.color(v.light));
+            out.width += 6;
+        }
     }
     void menuBar() {
         out.height = 22;
@@ -321,7 +338,7 @@ struct GadgetBuilder : Builder {
             x += 16 + 4 + valueWidth(limits.primary) + 2 * stripInset;
         }
         out.width = cfg.rows.empty() ? 0 : x - 2 * stripInset + 6;
-        statusDot(1, 2);
+        statusDot();
     }
     void compact() {
         const float left = (cfg.taskbar ? 4.f : 6.f) - stripInset;
@@ -358,9 +375,10 @@ struct GadgetBuilder : Builder {
             slot.x -= out.scroll;
             if (slot.x < left || (slot.x > left && slot.x + slot.w > left + available)) continue;
             out.viewport.w += slot.w;
-            if (static_cast<int>(i) == v.hoveredRow) box({slot.x, 2, slot.w, 26}, Ink::Tonal, 12);
+            const bool hot = static_cast<int>(i) == v.hoveredRow;
+            if (hot) box({slot.x, 2, slot.w, 26}, Ink::Tonal, 12);
             const auto& row = cfg.rows[i];
-            stripAccount(row, PoolLimits(row), {slot.x + stripInset, 5, 20, 20}, false);
+            stripAccount(row, PoolLimits(row), {slot.x + stripInset, 5, 20, 20}, false, hot);
         }
         if (cfg.rows.empty()) {
             out.viewport.w = 70 + 2 * stripInset;
@@ -376,7 +394,7 @@ struct GadgetBuilder : Builder {
             if (cfg.taskbar) button(controlsX + 20, 6, 18, Mark::Expand, Action::ModeNormal, L"Float");
             else button(controlsX + 20, 6, 18, Mark::Taskbar, Action::ModeTaskbar, systemBarLabel());
         }
-        statusDot(controls ? controlsX + 13 : 2, 4);
+        statusDot(controls ? controlsX : 0);
         focusRing(v);
     }
 };

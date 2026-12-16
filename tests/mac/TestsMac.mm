@@ -134,7 +134,7 @@ void checkToolbarPointer(WidgetTestMacApp* app) {
     if (NSCursor.currentCursor != NSCursor.arrowCursor)
         throw std::runtime_error("toolbar margin must use the arrow");
     hover(bar, compact);
-    if (NSCursor.currentCursor != NSCursor.pointingHandCursor || pressed())
+    if (NSCursor.currentCursor != NSCursor.arrowCursor || pressed())
         throw std::runtime_error("toolbar hover cursor or idle opacity");
     [bar mouseDown:mouse(bar, compact, NSEventTypeLeftMouseDown)];
     if (!pressed()) throw std::runtime_error("toolbar press must paint immediately");
@@ -165,8 +165,8 @@ void checkToolbarPointer(WidgetTestMacApp* app) {
         throw std::runtime_error("Compact account detail must show only the custom tooltip");
     hover(card, refresh);
     if (![card.toolTip isEqualToString:@"Refresh"] || app->tooltip.visible ||
-        NSCursor.currentCursor != NSCursor.pointingHandCursor)
-        throw std::runtime_error("Compact Refresh must replace the account tooltip and use the pointing hand");
+        NSCursor.currentCursor != NSCursor.arrowCursor)
+        throw std::runtime_error("Compact Refresh must replace the account tooltip and use the arrow");
     for (NSInteger count : {1, 2}) {
         const auto calls = app.manualRefreshes;
         click(card, refresh, count);
@@ -175,8 +175,8 @@ void checkToolbarPointer(WidgetTestMacApp* app) {
     }
     hover(card, menuBar);
     if (![card.toolTip isEqualToString:@"Menu Bar"] || app->tooltip.visible ||
-        NSCursor.currentCursor != NSCursor.pointingHandCursor)
-        throw std::runtime_error("Compact Menu Bar must show only its own tooltip and use the pointing hand");
+        NSCursor.currentCursor != NSCursor.arrowCursor)
+        throw std::runtime_error("Compact Menu Bar must show only its own tooltip and use the arrow");
     click(card, menuBar);
     if (app->model->config.displayStyle() != DisplayStyle::Taskbar || app->cardPanel.visible)
         throw std::runtime_error("Compact Menu Bar single click must dock the card");
@@ -202,8 +202,8 @@ void checkSettingsPointer(MacApp* app) {
     escape(card);
     const auto remove = actionPoint(app->layout, Action::Remove);
     hover(card, remove);
-    if (![card.toolTip isEqualToString:@"Remove account"] || NSCursor.currentCursor != NSCursor.pointingHandCursor)
-        throw std::runtime_error("remove button lost its tooltip or pointing hand");
+    if (![card.toolTip isEqualToString:@"Remove account"] || NSCursor.currentCursor != NSCursor.arrowCursor)
+        throw std::runtime_error("remove button lost its tooltip or arrow");
     auto& state = app->model->view;
     state.appUpdateAvailable = state.manualUpdateFeedback = true;
     for (auto feedback : {L"Up to date", L"App check failed", L"Move to Applications to update", L"Updated · Reopen app"}) {
@@ -223,7 +223,7 @@ void checkOpacitySlider(MacApp* app, const std::wstring& path) {
     const CGFloat y = actionPoint(app->layout, Action::SetOpacity).y;
     auto event = [&](CGFloat x, NSEventType type) { return mouse(surface, NSMakePoint(x, y), type); };
     hover(surface, NSMakePoint(101, y));
-    if (NSCursor.currentCursor != NSCursor.pointingHandCursor)
+    if (NSCursor.currentCursor != NSCursor.arrowCursor)
         throw std::runtime_error("opacity slider hover cursor");
     auto checkDrag = [&](int percent) {
         if (app->model->config.opacity != percent || loadConfigFile(path).opacity != 88 ||
@@ -326,7 +326,7 @@ void checkWidgetControls() {
     const NSPoint settingsRow = actionPoint(app->menuLayout, Action::Settings);
     hover(menuView, settingsRow);
     if (!app->menuLayout.items.front().rect.contains(settingsRow.x, settingsRow.y) ||
-        NSCursor.currentCursor != NSCursor.pointingHandCursor)
+        NSCursor.currentCursor != NSCursor.arrowCursor)
         throw std::runtime_error("menu hover missed Settings");
     const auto hideRow = actionPoint(app->menuLayout, Action::Hide);
     const auto divider = NSMakePoint(settingsRow.x, (settingsRow.y + hideRow.y) / 2);
