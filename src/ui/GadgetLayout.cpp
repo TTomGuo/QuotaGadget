@@ -38,7 +38,7 @@ std::wstring ageLabel(int64_t age) {
     return std::to_wstring(age / 86400) + L"d";
 }
 
-std::wstring quotaWindowLabel(std::string_view name) {
+std::wstring quotaWindowLabel(std::string_view name, std::wstring_view separator = L" ") {
     const auto pool = quotaPool(name);
     const auto period = quotaPeriod(name);
     if (period == QuotaPeriod::Other) {
@@ -53,7 +53,7 @@ std::wstring quotaWindowLabel(std::string_view name) {
     const auto split = name.rfind(' ');
     if (split == name.npos) return label;
     auto result = utf8ToWide(pool.empty() ? name.substr(0, split) : pool);
-    result += L' ';
+    result += separator;
     result += label;
     return result;
 }
@@ -92,7 +92,7 @@ double remaining(const QuotaWindow& w) {
 }
 
 // Compare before rounding. Prefer 5h at equal remaining quota, then keep provider order.
-const QuotaWindow* limiting(const AccountQuota& quota, std::string_view pool = {}) {
+const QuotaWindow* limiting(const AccountQuota& quota, std::string_view pool) {
     const QuotaWindow* best = nullptr;
     for (const auto& w : quota.windows) {
         if (!pool.empty() && quotaPool(w.name) != pool) continue;
@@ -102,6 +102,20 @@ const QuotaWindow* limiting(const AccountQuota& quota, std::string_view pool = {
     }
     return best;
 }
+
+// The Antigravity star always represents Gemini, even when only Claude has data.
+struct PoolLimits {
+    std::string_view primaryPool;
+    const QuotaWindow* primary;
+    const QuotaWindow* claude;
+
+    explicit PoolLimits(const AccountRow& row)
+        : primaryPool(row.account.provider == ProviderKind::Antigravity ? "Gemini" : ""),
+          primary(limiting(row.quota, primaryPool)),
+          claude(primaryPool.empty() ? nullptr : limiting(row.quota, "Claude")) {}
+
+    bool claudeLow() const { return claude && remaining(*claude) <= 20; }
+};
 
 struct GadgetBuilder : Builder {
     const AppConfig& cfg;
@@ -176,13 +190,11 @@ struct GadgetBuilder : Builder {
             metric(*limit, {}, y + 17);
         }
     }
-    Rect accountBlock(const AccountRow& row, float top) {
+    Rect accountBlock(const AccountRow& row, const PoolLimits& limits, float top) {
         const auto provider = row.account.provider;
         const auto& quota = row.quota;
         const bool ag = provider == ProviderKind::Antigravity;
-        const auto primary = ag ? "Gemini" : "";
-        const auto* limit = limiting(quota, primary);
-        const auto* claude = ag ? limiting(quota, "Claude") : nullptr;
+        const auto* claude = limits.claude;
         const Rect card{8, top, out.width - 16, 69.f + (ag ? 17 : 0) + (claude ? 66 : 0)};
         add(Mark::Box, card, Ink::White, 11).opacity = v.light ? .80f : .045f;
         auto& border = add(Mark::Outline, card, Ink::White, 11);
@@ -215,20 +227,18 @@ struct GadgetBuilder : Builder {
             text({16, y, 100, 13}, L"Gemini", 9, Ink::SecondaryText, true);
             y += 17;
         }
-        poolBody(row, y, primary, limit);
+        poolBody(row, y, limits.primaryPool, limits.primary);
         if (claude) {
             box({16, y + 41, out.width - 32, 1}, Ink::Divider);
             y += 49;
             text({16, y, 100, 13}, L"Claude", 9, Ink::SecondaryText, true);
-            const bool lower = !limit || remaining(*claude) < remaining(*limit);
-            if (lower || remainingPercent(*claude) <= 20) {
+            if (limits.claudeLow()) {
                 const auto color = quotaGradient(v.light, remainingPercent(*claude) / 100.f);
-                const Rect badge{right - 80, y - 1, 80, 14};
+                const Rect badge{right - 56, y - 1, 56, 14};
                 auto& bg = add(Mark::Box, badge, Ink::Primary, 7);
                 bg.rgb = color;
                 bg.opacity = .13f;
-                text(badge, (lower ? L"Limiting · " : L"Low · ") + percent(*claude), 9, Ink::Primary,
-                     true, Align::Center).rgb = color;
+                text(badge, L"Low · " + percent(*claude), 9, Ink::Primary, true, Align::Center).rgb = color;
             }
             poolBody(row, y + 17, "Claude", claude);
         }
@@ -263,7 +273,7 @@ struct GadgetBuilder : Builder {
         clipped = true;
         float y = 30;
         for (size_t i = 0; i < cfg.rows.size(); ++i) {
-            const auto card = accountBlock(cfg.rows[i], y);
+            const auto card = accountBlock(cfg.rows[i], PoolLimits(cfg.rows[i]), y);
             region(card, Action::Detail, {}, static_cast<int>(i));
             y += card.h + 5;
         }
@@ -277,26 +287,28 @@ struct GadgetBuilder : Builder {
         const int left = limit ? remainingPercent(*limit) : 0;
         return left == 100 ? 27.f : left >= 10 ? 20.f : 14.f;
     }
-    void stripAccount(const AccountRow& row, const QuotaWindow* limit, Rect gauge, bool menu) {
+    void stripDot(float x, float y, uint32_t color) {
+        box({x - 1, y - 1, 7, 7}, v.light ? Ink::LightTaskbar : Ink::DarkTaskbar, 3.5f);
+        add(Mark::Box, {x, y, 5, 5}, Ink::Primary, 2.5f).rgb = color;
+    }
+    void stripAccount(const AccountRow& row, const PoolLimits& limits, Rect gauge, bool menu) {
         const auto& q = row.quota;
+        const auto* limit = limits.primary;
         const Rect value{gauge.x + gauge.w + 4, 0, valueWidth(limit), out.height};
         ring(row, limit, gauge, menu ? 2.f : 2.2f, menu ? 8.f : 10.f, false, menu);
+        if (limits.claudeLow())
+            stripDot(gauge.x + gauge.w - 5, gauge.y, quotaGradient(v.light, remainingPercent(*limits.claude) / 100.f));
         if (!limit) {
-            text(value, q.fetchedEpoch || !q.error.empty() ? L"!" : L"…", 11, Ink::SecondaryText, true, Align::Left);
+            const bool unavailable = !q.windows.empty() || q.fetchedEpoch || !q.error.empty();
+            text(value, unavailable ? L"!" : L"…", 11, Ink::SecondaryText, true, Align::Left);
             return;
-        }
-        if (row.account.provider == ProviderKind::Antigravity && quotaPool(limit->name) == "Claude") {
-            const float x = gauge.x + gauge.w - 6;
-            box({x - 1, gauge.y - 1, 9, 5}, v.light ? Ink::LightTaskbar : Ink::DarkTaskbar, 2.5f);
-            for (float dx : {0.f, 4.f}) box({x + dx, gauge.y, 3, 3}, Ink::Primary, 1.5f);
         }
         quotaPercent(value, *limit, 11, Align::Left, !q.error.empty() || isQuotaStale(q, v.now));
     }
     void statusDot(float x, float y) {
         const Freshness status(cfg.rows, v.now);
         if (!status.failed && !status.stale) return;
-        box({x - 1, y - 1, 7, 7}, v.light ? Ink::LightTaskbar : Ink::DarkTaskbar, 3.5f);
-        add(Mark::Box, {x, y, 5, 5}, Ink::Primary, 2.5f).rgb = status.color(v.light);
+        stripDot(x, y, status.color(v.light));
     }
     void menuBar() {
         out.height = 22;
@@ -304,9 +316,9 @@ struct GadgetBuilder : Builder {
         out.cornerRadius = 0;
         float x = 6;
         for (const auto& row : cfg.rows) {
-            const auto* limit = limiting(row.quota);
-            stripAccount(row, limit, {x, 3, 16, 16}, true);
-            x += 16 + 4 + valueWidth(limit) + 2 * stripInset;
+            const PoolLimits limits(row);
+            stripAccount(row, limits, {x, 3, 16, 16}, true);
+            x += 16 + 4 + valueWidth(limits.primary) + 2 * stripInset;
         }
         out.width = cfg.rows.empty() ? 0 : x - 2 * stripInset + 6;
         statusDot(1, 2);
@@ -322,7 +334,7 @@ struct GadgetBuilder : Builder {
         clipped = true;
         float content = 0;
         for (size_t i = 0; i < cfg.rows.size(); ++i) {
-            const float w = 2 * stripInset + 20 + 4 + valueWidth(limiting(cfg.rows[i].quota));
+            const float w = 2 * stripInset + 20 + 4 + valueWidth(PoolLimits(cfg.rows[i]).primary);
             region({left + content, 0, w, out.height}, Action::Detail, {}, static_cast<int>(i));
             content += w;
             if (content - w / 2 <= v.scroll) out.scroll = content;
@@ -348,7 +360,7 @@ struct GadgetBuilder : Builder {
             out.viewport.w += slot.w;
             if (static_cast<int>(i) == v.hoveredRow) box({slot.x, 2, slot.w, 26}, Ink::Tonal, 12);
             const auto& row = cfg.rows[i];
-            stripAccount(row, limiting(row.quota), {slot.x + stripInset, 5, 20, 20}, false);
+            stripAccount(row, PoolLimits(row), {slot.x + stripInset, 5, 20, 20}, false);
         }
         if (cfg.rows.empty()) {
             out.viewport.w = 70 + 2 * stripInset;
@@ -508,13 +520,22 @@ Layout makeAccountHoverLayout(const AccountRow& row, const View& view, bool task
     builder.out.width = normalCardWidth;
     builder.out.glassOpacity = 1.f;
     builder.out.cornerRadius = 14;
-    const auto card = builder.accountBlock(row, 8);
+    const PoolLimits limits(row);
+    const auto card = builder.accountBlock(row, limits, 8);
     const float width = builder.out.width - 24;
     float y = card.y + card.h + 4;
-    const auto* limit = limiting(row.quota);
-    if (limit) {
-        builder.text({12, y, width, 16}, L"Limiting · " + quotaWindowLabel(limit->name) + L" · " + percent(*limit),
-                     10, Ink::Primary, true);
+    const auto summary = [](const QuotaWindow& window) {
+        return quotaWindowLabel(window.name, L" · ") + L" · " + percent(window);
+    };
+    if (limits.primary) {
+        const auto prefix = limits.primaryPool.empty() ? L"Limiting · " : L"";
+        builder.text({12, y, width, 16}, prefix + summary(*limits.primary), 10, Ink::Primary, true);
+        y += 16;
+    }
+    if (limits.claudeLow()) {
+        builder.add(Mark::Box, {12, y + 5.5f, 5, 5}, Ink::Primary, 2.5f).rgb =
+            quotaGradient(view.light, remainingPercent(*limits.claude) / 100.f);
+        builder.text({22, y, width - 10, 16}, summary(*limits.claude), 10, Ink::Primary, true);
         y += 16;
     }
     const auto detail = freshnessDetail({&row, 1}, view);

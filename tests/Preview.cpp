@@ -321,7 +321,17 @@ int renderAllPreviews(const std::wstring& directory) {
             state.hovered = true;
             state.setPointer({Action::Detail, 2, {}});
             capture(L"taskbar-hover", sample, state);
+            savePreviewPng(renderer, makeAccountHoverLayout(sample.rows.back(), state, true),
+                           joinPath(directory, prefix + L"192-detail-antigravity.png"));
             state = view;
+            savePreviewPng(renderer, makeMenuBarLayout(sample, state),
+                           joinPath(directory, prefix + L"192-menu-bar.png"));
+            auto& windows = sample.rows.back().quota.windows;
+            windows = {{"Gemini Week", 26, 0}, {"Claude Week", 79, 0}};
+            capture(L"taskbar-claude-21", sample, state);
+            windows = {{"Claude Week", 94, 0}};
+            capture(L"taskbar-missing-gemini", sample, state);
+            sample.rows = config.rows;
             state.barFlyout = true;
             capture(L"flyout", sample, state);
             state.setFace(Face::Settings);

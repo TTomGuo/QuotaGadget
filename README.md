@@ -72,6 +72,8 @@ QuotaGadget discovers local accounts on first launch. In **Settings**, you can a
 | **Move / Reorder** | Drag widget anywhere · Drag `⋮⋮` in **Settings** (`Esc` cancels) | Drag widget anywhere · Drag `⋮⋮` in **Settings** (`Esc` cancels) |
 | **Keep above other windows** | Toggle **Always on top** in **Settings** | Toggle **Always on top** in **Settings** |
 
+In Compact, Taskbar and Menu Bar modes, the Antigravity star shows the lowest remaining Gemini quota across its available windows. A dot on the ring warns when Antigravity’s Claude pool has 20% or less remaining. If only Claude has data, the star shows **!** without an arc and the card says **Gemini unavailable**.
+
 Configuration, cached quotas, and isolated Codex profiles are stored locally in `%APPDATA%\QuotaGadget\` on Windows and `~/Library/Application Support/QuotaGadget/` on macOS. QuotaGadget reads Claude usage from disk without accessing Claude OAuth tokens or the macOS Keychain.
 
 ## Build from Source

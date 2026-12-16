@@ -40,6 +40,7 @@ void providerLoginTests();
 void layoutTests();
 void radialLayoutTests();
 void compactLimitTests();
+void geminiCompactTests();
 void freshnessTests();
 void reorderTests();
 void appVersionTests();
@@ -165,6 +166,7 @@ int runAll() {
 #endif
                           {"radial layout", radialLayoutTests},
                           {"limiting pools and strip geometry", compactLimitTests},
+                          {"Gemini compact quota and nested Claude warning", geminiCompactTests},
                           {"immediate failure, stale and recovery", freshnessTests},
                           {"animated Settings reorder", reorderTests},
                           {"app version precedence", appVersionTests},

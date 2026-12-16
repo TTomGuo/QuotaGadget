@@ -14,7 +14,7 @@ namespace {
 const Item& textItem(const Layout& layout, std::wstring_view value) {
     auto it = std::ranges::find_if(layout.items,
                            [&](const Item& e) { return e.mark == Mark::Text && e.text == value; });
-    if (it == layout.items.end()) throw std::runtime_error("missing Radial text");
+    if (it == layout.items.end()) throw std::runtime_error("missing Radial text: " + wideToUtf8(value));
     return *it;
 }
 
@@ -492,18 +492,19 @@ void freshnessTests() {
                 require(detail.find(token) != detail.npos, "failure detail includes last success, cause and retry");
             const auto tip = makeAccountHoverLayout(cfg.rows.back(), view);
             textItem(tip, L"Network offline");
-            textItem(tip, L"Limiting · Claude Wk · 6%");
+            textItem(tip, L"Gemini · Wk · 74%");
+            textItem(tip, L"Claude · Wk · 6%");
             for (bool taskbar : {false, true}) {
                 cfg.setDisplayStyle(taskbar ? DisplayStyle::Taskbar : DisplayStyle::Compact);
                 const auto strip = makeTaskbarLayout(cfg, view);
-                require(textItem(strip, L"6%").opacity < 1 && textItem(strip, L"66%").opacity == 1 &&
+                require(textItem(strip, L"74%").opacity < 1 && textItem(strip, L"66%").opacity == 1 &&
                         std::ranges::any_of(strip.items, [&](const Item& i) {
                             return i.mark == Mark::Box && i.rect.w == 5 && i.rgb == (light ? 0xc81e40u : 0xf38ba8u);
                         }), "failed strip has a rose dot and dims only the affected value");
                 q.error.clear();
                 const auto recovered = makeTaskbarLayout(cfg, view);
                 require(recovered.regions == strip.regions &&
-                        (textItem(recovered, L"6%").opacity < 1) == (age > 900), "stale threshold stays independent");
+                        (textItem(recovered, L"74%").opacity < 1) == (age > 900), "stale threshold stays independent");
                 q.error = "Network offline";
             }
             cfg.setDisplayStyle(DisplayStyle::Normal);
@@ -551,23 +552,23 @@ void compactLimitTests() {
         if (item.text == L"5h" || item.text == L"Wk")
             require(item.mono && item.rect.x == 60 && item.rect.w == 18, "quota labels align across all pools");
     }
-    require(textItem(normal, L"Gemini").rect.y < textItem(normal, L"Limiting · 6%").rect.y &&
+    require(textItem(normal, L"Gemini").rect.y < textItem(normal, L"Low · 6%").rect.y &&
             textItem(normal, L"74%").rect.y < textItem(normal, L"6%").rect.y &&
             textItem(normal, L"6%").rect.x == textItem(normal, L"74%").rect.x &&
             textItem(normal, L"orbit@example.com").size == 9.5f, "Antigravity pools share one aligned card");
     cfg.compact = true;
     const auto compact = makeLayout(cfg, view);
-    require(compact.width == 204 && compact.height == 30 && compact.cornerRadius == 15 &&
-            compact.hit(171, 15).action == Action::Refresh && compact.hit(191, 15).action == Action::ModeTaskbar &&
-            !compact.togglesOnDoubleClick(171, 15, Face::Gadget), "three compact slots plus two fixed controls");
+    require(compact.width == 210 && compact.height == 30 && compact.cornerRadius == 15 &&
+            compact.hit(177, 15).action == Action::Refresh && compact.hit(197, 15).action == Action::ModeTaskbar &&
+            !compact.togglesOnDoubleClick(177, 15, Face::Gadget), "three compact slots plus two fixed controls");
     cfg.setDisplayStyle(DisplayStyle::Taskbar);
     const auto rest = makeTaskbarLayout(cfg, view);
     view.hovered = true;
     const auto expanded = makeTaskbarLayout(cfg, view);
-    require(rest.width == 152 && expanded.width == 202 && rest.height == 30 && expanded.viewport == rest.viewport &&
-            expanded.hit(189, 15).action == Action::ModeNormal, "hover adds Float and Refresh without reflow");
+    require(rest.width == 158 && expanded.width == 208 && rest.height == 30 && expanded.viewport == rest.viewport &&
+            expanded.hit(195, 15).action == Action::ModeNormal, "hover adds Float and Refresh without reflow");
     for (auto strip : {&compact, &expanded}) {
-        const auto& last = textItem(*strip, L"6%").rect;
+        const auto& last = textItem(*strip, L"74%").rect;
         const auto divider = std::ranges::find(strip->items, Ink::Divider, &Item::ink);
         const auto& refresh = strip->regions.at(3).rect;
         const auto& mode = strip->regions.at(4).rect;
@@ -576,21 +577,8 @@ void compactLimitTests() {
                     strip->width == mode.x + mode.w + 6, "inline controls have balanced gaps");
     }
     const auto menu = makeMenuBarLayout(cfg, view);
-    require(menu.width == 142 && menu.height == 22 && !menu.glass && makeMenuBarLayout({}, view).width == 0,
+    require(menu.width == 148 && menu.height == 22 && !menu.glass && makeMenuBarLayout({}, view).width == 0,
             "macOS sizes each account to its limiting value");
-    for (auto strip : {&compact, &rest, &expanded, &menu}) {
-        const auto& value = textItem(*strip, L"6%");
-        const bool mac = strip == &menu;
-        require(value.rgb == quotaGradient(false, .06f) && value.mono && value.size == 11 && value.bold &&
-                value.rect.w == 14 && value.align == Align::Left &&
-                std::ranges::count(strip->items, Mark::Arc, &Item::mark) == 3 &&
-                std::ranges::any_of(strip->items, [&](const Item& i) {
-                    return i.mark == Mark::Arc && i.size == (mac ? 2.f : 2.2f) && i.rect.w == (mac ? 16 : 20) &&
-                           i.fraction == .06f && value.rect.x == i.rect.x + i.rect.w + 4;
-                }) && std::ranges::count_if(strip->items, [](const Item& i) {
-                    return i.mark == Mark::Box && i.rect.w == 3 && i.rect.h == 3;
-                }) == 2, "all strips use the same limiting value, arc, ink and dual-dot marker");
-    }
     {
         AppConfig mixed;
         mixed.taskbar = true;
@@ -609,22 +597,7 @@ void compactLimitTests() {
         require(focused.scroll == 92 && focused.hit(10, 15).index == 2 && textItem(focused, L"100%").rect.w == 27,
                 "keyboard focus reveals the entire wider slot");
     }
-    auto& windows = cfg.rows.back().quota.windows;
-    for (int left : {0, 19, 20, 21, 100}) {
-        windows = {{"Gemini Week", 100, 0}, {"Claude/GPT 5h", 100. - left, 0}};
-        const auto layout = makeAccountHoverLayout(cfg.rows.back(), view);
-        require(std::ranges::any_of(layout.items, [](const Item& i) { return i.text.starts_with(L"Low · "); }) ==
-                (left <= 20), "non-limiting Claude warning includes 20 percent");
-    }
-    windows = {{"Gemini Week", 0, 0}, {"Claude 5h", 79, 0}};
-    textItem(makeAccountHoverLayout(cfg.rows.back(), view), L"Limiting · 21%");
-    windows = {{"Gemini Week", 30, 0}, {"Claude/GPT 5h", 30, 0}};
-    textItem(makeAccountHoverLayout(cfg.rows.back(), view), L"Limiting · Claude 5h · 70%");
-    windows = {{"Gemini Week", 30.1, 0}, {"Claude 5h", 30, 0}};
-    textItem(makeAccountHoverLayout(cfg.rows.back(), view), L"Limiting · Gemini Wk · 70%");
-    windows = {{"Claude Week", 100, 0}};
-    textItem(makeTaskbarLayout(cfg, view), L"0%");
-    textItem(makeAccountHoverLayout(cfg.rows.back(), view), L"Gemini unavailable");
+    cfg.rows.back().quota.windows = {{"Gemini Week", 100, 0}};
     for (float width : {110.f, 160.f, 190.f}) {
         view.maxWidth = width;
         view.scroll = 9999;
@@ -635,6 +608,101 @@ void compactLimitTests() {
         require(over.width <= width && narrow.viewport == over.viewport && narrow.width + 50 == over.width &&
                 narrow.scroll == over.maxScroll && detailRegionRect(narrow, 2)->w == 46,
                 "overflow preserves complete slots and the hover reserve");
+    }
+}
+
+void geminiCompactTests() {
+    AppConfig cfg;
+    View view;
+    populatePreviewSample(cfg, view);
+    auto& ag = cfg.rows.back();
+    const auto checkStrips = [&](std::wstring_view label, float fraction, int claude) {
+        cfg.setDisplayStyle(DisplayStyle::Compact);
+        const auto compact = makeLayout(cfg, view);
+        cfg.setDisplayStyle(DisplayStyle::Taskbar);
+        const auto rest = makeTaskbarLayout(cfg, view);
+        view.hovered = true;
+        const auto expanded = makeTaskbarLayout(cfg, view);
+        view.hovered = false;
+        const auto menu = makeMenuBarLayout(cfg, view);
+        for (auto strip : {&compact, &rest, &expanded, &menu}) {
+            const bool mac = strip == &menu;
+            const float diameter = mac ? 16.f : 20.f;
+            const auto& codex = textItem(*strip, L"66%");
+            const auto& claudeAccount = textItem(*strip, L"38%");
+            const auto& value = textItem(*strip, label);
+            const float x = claudeAccount.rect.x + claudeAccount.rect.w + 8;
+            const float y = (strip->height - diameter) / 2;
+            require(claudeAccount.rect.x == codex.rect.x + codex.rect.w + 8 + diameter + 4 &&
+                    value.rect.x == x + diameter + 4 && value.align == Align::Left &&
+                    value.rect.w == (label == L"100%" ? 27 : label.size() < 3 ? 14 : 20),
+                    "the displayed primary determines strip spacing and digit width");
+            require(std::ranges::count(strip->items, Mark::Antigravity, &Item::mark) == 1 &&
+                    std::ranges::count(strip->items, Mark::Arc, &Item::mark) == (label == L"!" ? 2 : 3) &&
+                    std::ranges::count_if(strip->items, [](const Item& i) { return i.text.ends_with(L'%'); }) ==
+                        (label == L"!" ? 2 : 3), "only primary quotas have percentages and arcs");
+            if (label != L"!") {
+                require(value.rgb == quotaGradient(view.light, fraction) && value.mono && value.size == 11 && value.bold &&
+                        std::ranges::any_of(strip->items, [&](const Item& i) {
+                            return i.mark == Mark::Arc && i.size == (mac ? 2.f : 2.2f) && i.fraction == fraction &&
+                                   i.rect == Rect{x, y, diameter, diameter};
+                        }), "Gemini drives the Antigravity ring and percentage color");
+            }
+            const auto dot = std::ranges::find_if(strip->items, [](const Item& i) {
+                return i.mark == Mark::Box && i.rect.w == 5 && i.rect.h == 5;
+            });
+            require((dot != strip->items.end()) == (claude <= 20), "Claude warning includes 20% and clears at 21%");
+            if (dot != strip->items.end()) {
+                require(dot->rect == Rect{x + diameter - 5, y, 5, 5} &&
+                        dot->rgb == quotaGradient(view.light, claude / 100.f) &&
+                        std::ranges::any_of(strip->items, [&](const Item& i) {
+                            return i.mark == Mark::Box && i.rect == Rect{dot->rect.x - 1, y - 1, 7, 7} &&
+                                   i.ink == (view.light ? Ink::LightTaskbar : Ink::DarkTaskbar);
+                        }), "the low Claude dot has a contrasting halo on the top-right edge");
+            }
+        }
+    };
+    for (bool light : {false, true}) {
+        view.light = light;
+        checkStrips(L"74%", .74f, 6);
+        for (bool taskbar : {false, true}) {
+            const auto tip = makeAccountHoverLayout(ag, view, taskbar);
+            textItem(tip, L"Gemini · Wk · 74%");
+            textItem(tip, L"Claude · Wk · 6%");
+            textItem(tip, L"Low · 6%");
+        }
+        view.barFlyout = true;
+        const auto flyout = makeLayout(cfg, view);
+        for (auto label : {L"Gemini", L"92%", L"74%", L"Claude", L"17%", L"6%", L"Low · 6%"})
+            textItem(flyout, label);
+        view.barFlyout = false;
+    }
+    ag.quota.windows = {{"Gemini 5h", 8, 0}, {"Gemini Week", 26, 0}, {"Claude Week", 79, 0}};
+    checkStrips(L"74%", .74f, 21);
+    ag.quota.windows = {{"Gemini Week", 26, 0}, {"Gemini 5h", 94, 0}, {"Claude Week", 80, 0}};
+    checkStrips(L"6%", .06f, 20);
+    textItem(makeAccountHoverLayout(ag, view), L"Gemini · 5h · 6%");
+    for (int left : {0, 19, 20, 21, 100}) {
+        ag.quota.windows = {{"Gemini Week", 0, 0}, {"Claude/GPT 5h", 100. - left, 0}, {"Gemini 5h", 0, 0}};
+        checkStrips(L"100%", 1.f, left);
+        const auto tip = makeAccountHoverLayout(ag, view);
+        textItem(tip, L"Gemini · 5h · 100%");
+        require(std::ranges::any_of(tip.items, [](const Item& i) { return i.text.starts_with(L"Low · "); }) ==
+                    (left <= 20) &&
+                std::ranges::any_of(tip.items, [](const Item& i) { return i.text.starts_with(L"Claude · 5h · "); }) ==
+                    (left <= 20), "only low secondary pools get a badge and hover note");
+    }
+    ag.quota.windows = {{"Gemini Week", 30.1, 0}, {"Gemini 5h", 30, 0}, {"Claude 5h", 80, 0}};
+    textItem(makeAccountHoverLayout(ag, view), L"Gemini · Wk · 70%");
+    ag.quota.windows = {{"Claude Week", 100, 0}};
+    checkStrips(L"!", 0, 0);
+    const auto missing = makeAccountHoverLayout(ag, view);
+    textItem(missing, L"Gemini unavailable");
+    textItem(missing, L"Claude · Wk · 0%");
+    for (auto& row : cfg.rows) {
+        if (row.account.provider == ProviderKind::Antigravity) continue;
+        row.quota.windows = {{"Week", 30, 0}, {"5h", 30, 0}};
+        textItem(makeAccountHoverLayout(row, view), L"Limiting · 5h · 70%");
     }
 }
 
