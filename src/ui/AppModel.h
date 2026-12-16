@@ -37,7 +37,7 @@ struct AppModel {
     bool insertAccountRow(const AccountSpec&, bool* cancelReorder = nullptr);
     void removeAccountRow(int index);
     bool undoRemoveAccount();
-    void clearUndoRemove(bool clearStatus = false);
+    bool moveAccount(int from, int to);
     void commitAccountReorder(uint64_t now);
     std::optional<AddAccountResult> prepareAddAccount(ProviderKind);
     std::optional<AppUpdateTaskResult> prepareAppUpdate(bool manual, int64_t now);
@@ -57,7 +57,8 @@ struct AppModel {
 
 private:
     struct RemovedAccount { AccountRow row; size_t index{}; };
-    std::optional<RemovedAccount> lastRemoved;
+    std::vector<RemovedAccount> removedRows;
+    void updateUndoStatus();
     std::optional<int> opacityAtPress;
     std::optional<AccountSpec> resetTarget;
     std::string resetEmail;

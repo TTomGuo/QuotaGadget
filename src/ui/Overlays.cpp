@@ -154,139 +154,7 @@ void TooltipWindow::hide() {
     shownText.clear();
 }
 
-HoverBarPlacement placeHoverBarRect(RECT card, RECT work, LONG width, LONG height) {
-    const LONG x = std::clamp(card.right - width, work.left, std::max(work.left, work.right - width));
-    const bool below = card.top - height < work.top;
-    const LONG y = std::clamp(below ? card.bottom : card.top - height, work.top,
-                              std::max(work.top, work.bottom - height));
-    return {{x, y, x + width, y + height}, below};
-}
-
-void HoverBarWindow::show(HWND parent, UINT scaleDpi, bool light, float angle, bool onTop, bool flyout) {
-    RECT card, work;
-    if (!windowArea(parent, card, work)) return;
-    const auto size = [scaleDpi](float dip) { return std::lround(dip * scaleDpi / 96.0f); };
-    const auto next = placeHoverBarRect(card, work, size(hoverBarWidth), size(hoverBarHeight));
-    const auto& r = next.rect;
-    const bool reposition = !showing || !EqualRect(&r, &placement.rect) || topmost != onTop;
-    const bool restyle = !window || layout.light != light;
-    if (!reposition && !restyle && dpi == scaleDpi && spin == angle && barFlyout == flyout && next.below == placement.below)
-        return;
-    if (!window) {
-        owner = parent;
-        const DWORD style = WS_EX_NOACTIVATE | (onTop ? WS_EX_TOPMOST : 0);
-        if (!createFramelessPopup(parent, L"QuotaGadget.HoverBar", proc<HoverBarWindow>, style, r, this)) return;
-        topmost = onTop;
-    }
-    if (restyle) applyFramelessChrome(window, light);
-    if (reposition) {
-        UINT flags = SWP_NOREDRAW;
-        if (topmost == onTop) flags |= SWP_NOZORDER;
-        if (!position(window, onTop ? HWND_TOPMOST : HWND_NOTOPMOST, r, flags))
-            return;
-        topmost = onTop;
-        tooltip.hide();
-    }
-    placement = next;
-    dpi = scaleDpi;
-    spin = angle;
-    barFlyout = flyout;
-    layout = makeHoverBarLayout(light, next.below, spin, hovered, pressed, barFlyout);
-    if (paint(reposition) && !showing) {
-        showing = true;
-        ShowWindow(window, SW_SHOWNOACTIVATE);
-    }
-}
-
-void HoverBarWindow::hide() {
-    if (!showing) return;
-    showing = false;
-    tooltip.hide();
-    hovered = pressed = Action::Surface;
-    trackMouse(window, TME_CANCEL | TME_LEAVE | TME_HOVER);
-    ShowWindow(window, SW_HIDE);
-}
-
-Hit HoverBarWindow::hit(LPARAM point) const {
-    return pixelHit(layout, point, dpi);
-}
-
-bool HoverBarWindow::paint(bool commit) {
-    if (surface.paint(window, layout, dpi, commit)) return true;
-    hide();
-    return false;
-}
-
-void HoverBarWindow::setPointer(Action over, Action down) {
-    if (hovered == over && pressed == down) return;
-    tooltip.hide();
-    hovered = over;
-    pressed = down;
-    layout = makeHoverBarLayout(layout.light, placement.below, spin, hovered, pressed, barFlyout);
-    paint();
-}
-
-LRESULT HoverBarWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
-    switch (msg) {
-    case WM_SETCURSOR: {
-        POINT p{};
-        GetCursorPos(&p);
-        ScreenToClient(window, &p);
-        SetCursor(LoadCursorW(nullptr, hit(MAKELPARAM(p.x, p.y)).action == Action::Surface ? IDC_ARROW : IDC_HAND));
-        return TRUE;
-    }
-    case WM_MOUSEACTIVATE:
-        return MA_NOACTIVATE;
-    case WM_MOUSEMOVE:
-        if (showing) {
-            SendMessageW(owner, pointer, TRUE, 0);
-            const auto action = hit(lp).action;
-            setPointer(action, action == pressed ? pressed : Action::Surface);
-            if (!showing) return 0;
-            trackMouse(window, tooltip.visible() ? TME_LEAVE : TME_LEAVE | TME_HOVER);
-        }
-        return 0;
-    case WM_MOUSEHOVER:
-        if (showing && pressed == Action::Surface) {
-            POINT anchor{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
-            ClientToScreen(window, &anchor);
-            tooltip.show(owner, anchor, dpi, layout.light, hit(lp).tip);
-        }
-        return 0;
-    case WM_MOUSELEAVE:
-        if (showing) {
-            tooltip.hide();
-            setPointer(Action::Surface);
-            SendMessageW(owner, pointer, FALSE, 0);
-        }
-        return 0;
-    case WM_LBUTTONDOWN:
-        if (showing) {
-            const auto action = hit(lp).action;
-            setPointer(action, action);
-        }
-        return 0;
-    case WM_LBUTTONUP:
-        if (showing) {
-            const auto action = hit(lp).action;
-            if (action != Action::Surface && action == pressed)
-                PostMessageW(owner, selected, static_cast<WPARAM>(action), 0);
-            setPointer(action);
-        }
-        return 0;
-    case WM_CANCELMODE:
-    case WM_CAPTURECHANGED:
-        if (showing) setPointer(hovered);
-        return 0;
-    }
-    return DefWindowProcW(window, msg, wp, lp);
-}
-
 namespace {
-
-void setMenuCursor(int index) {
-    SetCursor(LoadCursorW(nullptr, index < 0 ? IDC_ARROW : IDC_HAND));
-}
 
 LONG pixels(float dip, UINT dpi) {
     return static_cast<LONG>(std::ceil(dip * dpi / 96.0f));
@@ -418,10 +286,7 @@ LRESULT PopupMenuWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_SETCURSOR:
         if (showing && LOWORD(lp) == HTCLIENT) {
-            POINT p{};
-            GetCursorPos(&p);
-            ScreenToClient(window, &p);
-            setMenuCursor(hit(MAKELPARAM(p.x, p.y)));
+            SetCursor(LoadCursorW(nullptr, IDC_ARROW));
             return TRUE;
         }
         break;
@@ -431,7 +296,7 @@ LRESULT PopupMenuWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
             mouseActive = true;
             const auto index = hit(lp);
             // Windows suppresses WM_SETCURSOR while the popup holds capture.
-            setMenuCursor(index);
+            SetCursor(LoadCursorW(nullptr, IDC_ARROW));
             highlight(index);
             if (index != pressed) pressed = -1;
         }

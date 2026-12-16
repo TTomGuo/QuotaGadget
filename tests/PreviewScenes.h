@@ -112,20 +112,16 @@ void renderStressPreviews(Save save, Menu menu) {
             }
             rows = extreme;
             config.compact = false;
-            const auto card = makeLayout(config, view);
-            for (bool below : {false, true}) {
-                for (const auto action : {Action::Surface, Action::Refresh, Action::ModeCompact, Action::Settings}) {
-                    auto bar = makeHoverBarLayout(light, below, 0, action);
-                    const auto name = std::string(below ? "bar-below-" : "bar-above-") +
-                        (action == Action::Surface ? "idle" : action == Action::Refresh ? "refresh" :
-                         action == Action::ModeCompact ? "compact" : "settings");
-                    scene(name, card, &bar, card.width - bar.width, below ? card.height : -bar.height);
-                    if (action != Action::Surface) {
-                        bar = makeHoverBarLayout(light, below, 0, action, action);
-                        scene(name + "-press", card, &bar, card.width - bar.width, below ? card.height : -bar.height);
-                    }
-                }
+            for (const auto action : {Action::Refresh, Action::ModeCompact, Action::Settings}) {
+                const auto name = std::string("header-") + (action == Action::Refresh ? "refresh" :
+                    action == Action::ModeCompact ? "compact" : "settings");
+                const Hit target{action, -1, {}};
+                view.setPointer(target);
+                scene(name, makeLayout(config, view));
+                view.setPointer(target, target);
+                scene(name + "-press", makeLayout(config, view));
             }
+            view.setPointer({});
             for (bool visible : {false, true}) {
                 auto popup = menu(buildTrayContextMenu(visible, true), light, dpi);
                 scene(visible ? "menu-hide" : "menu-show", popup);

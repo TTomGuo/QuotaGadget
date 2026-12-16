@@ -20,7 +20,7 @@ struct SettingsBuilder : Builder {
     void button(Rect r, const wchar_t* label, Action a, bool enabled = true) {
         pill(r, a, enabled);
         text(r, label, 11, enabled ? Ink::Primary : Ink::SecondaryText, enabled, Align::Center);
-        if (enabled) region(r, a);
+        region(r, enabled ? a : Action::Disabled);
     }
     void destructive(Rect r, Action a, int index = -1) {
         const bool hot = over(a, index);
@@ -38,19 +38,24 @@ struct SettingsBuilder : Builder {
         const auto& row = cfg.rows[static_cast<size_t>(i)];
         auto r = out.cards[static_cast<size_t>(i)];
         r.y += v.reorder.offset(i);
-        const bool hot = over(Action::ReorderAccount, i);
+        const bool hot = over(Action::ReorderAccount, i) || over(Action::Account, i);
         if (lifted) add(Mark::Shadow, r, Ink::Elevated, 8);
         box(r, lifted || hot ? Ink::Elevated : Ink::Tonal, 8);
         add(Mark::Grip, {20, r.y + 6, 16, 22}, hot ? Ink::Primary : Ink::Secondary);
         add(providerMark(row.account.provider), {43, r.y + 9, 16, 16});
         text({67, r.y, 169, 34}, utf8ToWide(shortAccountLabel(cfg.rows, static_cast<size_t>(i))), 12, Ink::Primary, true);
-        region(r, Action::ReorderAccount, {}, i);
+#ifdef _WIN32
+        region(r, Action::Account, L"Alt+Up or Alt+Down to reorder · Delete to remove", i);
+#else
+        region(r, Action::Account, {}, i);
+#endif
+        region({18, r.y + 3, 21, 28}, Action::ReorderAccount, L"Drag to reorder", i);
         destructive({240, r.y + 4, 28, 26}, Action::Remove, i);
     }
     void themeRow(float y) {
         struct ThemeChoice { const wchar_t* name; Action action; };
         static constexpr ThemeChoice choices[] = {
-            {L"Auto", Action::ThemeAuto}, {L"Dark", Action::ThemeDark}, {L"Light", Action::ThemeLight},
+            {L"System", Action::ThemeAuto}, {L"Light", Action::ThemeLight}, {L"Dark", Action::ThemeDark},
         };
         const auto selected = cfg.theme == "dark" ? Action::ThemeDark : cfg.theme == "light" ? Action::ThemeLight : Action::ThemeAuto;
         text({26, y, 62, 34}, L"Theme");
@@ -98,8 +103,10 @@ struct SettingsBuilder : Builder {
     void statusRow(float y) {
         box({14, y, 258, 31}, Ink::Tonal, 8);
         if (!v.signingIn) {
-            text({22, y, v.canUndoRemove ? 184.f : 242.f, 31}, v.status, 11, Ink::SecondaryText);
-            if (v.canUndoRemove) button({210, y + 3, 58, 25}, L"Undo", Action::UndoRemove);
+            const Rect message{22, y, v.undoCount ? 184.f : 242.f, 31};
+            text(message, v.status, 11, Ink::SecondaryText);
+            region(message, Action::Status);
+            if (v.undoCount) button({210, y + 3, 58, 25}, L"Undo", Action::UndoRemove);
             return;
         }
         add(Mark::Refresh, {19, y, 20, 31}, Ink::Secondary).angle = v.spin;
@@ -118,12 +125,10 @@ struct SettingsBuilder : Builder {
                                                status == L"Move to Applications to update");
         const bool warning = retry || needsInstaller;
         const bool busy = v.manualUpdateFeedback && v.updatingApp;
-        const bool showDetail = v.appUpdateAvailable && result && (needsInstaller || status == L"Updated · Restarting…");
-        if (!showDetail)
-            togglePill({62, y, 56, 24}, cfg.autoUpdateApp ? L"✓ Auto" : L"Auto", cfg.autoUpdateApp,
-                       Action::AutoUpdateApp, 12, L"Auto-update");
+        togglePill({52, y, 94, 24}, cfg.autoUpdateApp ? L"✓ Auto-update" : L"Auto-update", cfg.autoUpdateApp,
+                   Action::AutoUpdateApp, 12);
         if (!v.appUpdateAvailable) return;
-        const Rect r{showDetail ? 62.f : 124.f, y, showDetail ? 158.f : busy || (result && !retry) ? 96.f : 67.f, 24};
+        const Rect r{150, y, 84, 24};
         if (result) {
             auto& bg = add(Mark::Box, r, Ink::Primary, 12);
             bg.rgb = warning ? 0xf59e0b : 0x10b981;
@@ -137,13 +142,13 @@ struct SettingsBuilder : Builder {
             if (retry) glyph.rgb = amber;
         }
         const auto label = busy ? L"Checking…" : !result ? L"Check" : retry ? L"Retry" :
-            showDetail ? status.c_str() : status == L"Updated · Reopen app" ? L"✓ Updated" : L"✓ Up to date";
+            needsInstaller ? L"Installer needed" : status.starts_with(L"Updated") ? L"✓ Updated" : L"✓ Up to date";
         const float inset = refresh ? 25.f : 0.f;
         const bool idleCheck = !result && !v.updatingApp;
         auto& title = text({r.x + inset, y, r.w - inset, r.h}, label, needsInstaller ? 10.f : 11.f,
                            idleCheck ? Ink::Primary : Ink::SecondaryText, idleCheck, refresh ? Align::Left : Align::Center);
-        if (result) title.rgb = warning ? amber : (v.light ? 0x059669 : 0x34d399);
-        if (!v.updatingApp) region(r, action, L"Check for updates");
+        if (result) title.rgb = warning ? amber : (v.light ? 0x065f46 : 0x6ee7b7);
+        region(r, v.updatingApp ? Action::Disabled : action, L"Check for updates");
     }
     void settings() {
         Rect back{14, 10, 28, 28};
@@ -164,6 +169,8 @@ struct SettingsBuilder : Builder {
             text({16, y, 250, 22}, L"No accounts", 12, Ink::SecondaryText);
             y += 22;
         } else y -= ReorderState::pitch - ReorderState::height;
+        // Keep Add, preferences and footer anchored through a sequence of removals.
+        if (v.undoCount) y = 50 + (count + static_cast<float>(v.undoCount) - 1) * ReorderState::pitch + ReorderState::height;
         y += 6;
         struct AddControl { Action action; ProviderKind provider; const wchar_t* add; const wchar_t* present; };
         static constexpr AddControl controls[]{
@@ -177,11 +184,16 @@ struct SettingsBuilder : Builder {
             x += 88;
         }
         y += 27;
-        if (v.signingIn || v.canUndoRemove || !v.status.empty()) {
-            statusRow(y + 6);
-            y += 37;
+        if (v.signingIn || v.undoCount || !v.status.empty()) statusRow(y + 6);
+        else if (count > 1) {
+#ifdef _WIN32
+            constexpr auto hint = L"Drag the grips or use Alt+↑ / ↓ to reorder";
+#else
+            constexpr auto hint = L"Drag the grips to reorder accounts";
+#endif
+            text({16, y + 6, 254, 31}, hint, 11, Ink::SecondaryText, false, Align::Center);
         }
-        y += 12;
+        y += 49;
         box({14, y, 258, 108}, Ink::Tonal, 10);
         themeRow(y);
         opacityRow(y += 34);
@@ -192,9 +204,9 @@ struct SettingsBuilder : Builder {
         togglePill({147, y + 7, 117, 26}, cfg.launchAtStartup ? L"✓ Launch at login" : L"Launch at login", cfg.launchAtStartup,
                    Action::ToggleStartup, 8);
         y += 52;
-        text({16, y, 42, 24}, appVersionWide, 11, Ink::SecondaryText);
+        text({14, y, 36, 24}, appVersionWide, 11, Ink::SecondaryText);
         updateControls(y);
-        destructive({226, y, 44, 24}, Action::Quit);
+        destructive({236, y, 36, 24}, Action::Quit);
         vertical(44, y + 38, v);
     }
 };

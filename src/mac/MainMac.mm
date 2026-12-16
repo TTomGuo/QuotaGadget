@@ -106,6 +106,7 @@ using namespace qg;
         const auto appearance = [button.effectiveAppearance bestMatchFromAppearancesWithNames:
             @[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]];
         View barView;
+        barView.now = nowEpochSeconds();
         barView.light = config.lightTheme([appearance isEqualToString:NSAppearanceNameAqua]);
         if (statusItem.length != NSVariableStatusItemLength) statusItem.length = NSVariableStatusItemLength;
         auto strip = makeMenuBarLayout(config, barView);
@@ -119,7 +120,7 @@ using namespace qg;
         button.image = [NSImage imageWithSystemSymbolName:@"gauge.medium" accessibilityDescription:@"QuotaGadget"];
         [button.image setTemplate:YES];
     }
-    NSString* summary = stringValue(formatTraySummary(config.rows, 1024));
+    NSString* summary = stringValue(formatTraySummary(config.rows, 1024, nowEpochSeconds()));
     if (![button.toolTip isEqualToString:summary]) button.toolTip = summary;
 }
 - (void)dismissFlyout {
@@ -158,6 +159,9 @@ using namespace qg;
     state.maxWidth = std::max(95., work.size.width - 32);
     state.maxHeight = std::max(94., work.size.height - 62);
     state.now = nowEpochSeconds();
+    state.refreshing = std::ranges::any_of(jobs, [](const auto& job) {
+        return std::holds_alternative<FetchResult>(job->result);
+    });
     auto appearance = [NSApp.effectiveAppearance bestMatchFromAppearancesWithNames:
         @[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]];
     state.light = config.lightTheme([appearance isEqualToString:NSAppearanceNameAqua]);
@@ -234,9 +238,7 @@ using namespace qg;
     if (card->moved) [cardPanel setFrameOrigin:card->originAtPress];
     card->trackingPress = false;
     card->moved = false;
-    bar->trackingPress = false;
     card->pressed = {};
-    bar->pressed = {};
     card.toolTip = nil;
     model->view.setPointer({});
     model->view.manualUpdateFeedback = false;
@@ -263,9 +265,12 @@ using namespace qg;
     case Action::ConfirmReset: {
         if (auto task = model->prepareReset([self fetchingRow:model->selectedResetRow()]))
             [self startJob:std::move(*task)];
-        else [self showResetStatus];
+        else [self showStatus:model->view.status];
         return;
     }
+    case Action::Freshness:
+        [self showStatus:freshnessDetail(model->config.rows, model->view)];
+        return;
     case Action::Refresh: [self refresh:YES]; break;
     case Action::AddCodex: [self add:ProviderKind::Codex]; break;
     case Action::AddClaude: [self add:ProviderKind::Claude]; break;
@@ -373,7 +378,7 @@ using namespace qg;
     if (std::holds_alternative<AppUpdateTaskResult>(job->result)) [self scheduleAppUpdate];
     for (const auto& account : effects.fetch) [self fetch:account manual:effects.manual];
     [self arrange];
-    if (std::holds_alternative<ConsumeResetTask>(job->result)) [self showResetStatus];
+    if (std::holds_alternative<ConsumeResetTask>(job->result)) [self showStatus:model->view.status];
 }
 - (void)startJob:(WorkerResult)work {
     auto job = std::make_shared<MacJob>(std::move(work));

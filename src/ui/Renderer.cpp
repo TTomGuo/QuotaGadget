@@ -1,6 +1,7 @@
 #include "Renderer.h"
 #include "platform/Handles.h"
 #include <wincodec.h>
+#include <dwrite_1.h>
 #include <array>
 #include <cmath>
 #include <functional>
@@ -204,6 +205,7 @@ struct GraphicsContext::Resources {
         bool bold{};
         Align align{};
         bool mono{};
+        float tracking{};
         bool operator==(const FontKey&) const = default;
     };
     const wchar_t* monoFamily = nullptr;
@@ -275,11 +277,16 @@ struct GraphicsContext::Resources {
             const DWRITE_TRIMMING trim{};
             check(layout->SetTrimming(&trim, nullptr));
         }
+        if (key.tracking) {
+            ComPtr<IDWriteTextLayout1> spaced;
+            check(layout.As(&spaced));
+            check(spaced->SetCharacterSpacing(0, key.tracking, 0, {0, length}));
+        }
         check(layout->SetTypography(numbers.Get(), {0, length}));
         return layout;
     }
     IDWriteTextLayout* textLayout(const Item& e) {
-        const FontKey key{e.size, e.bold, e.align, e.mono};
+        const FontKey key{e.size, e.bold, e.align, e.mono, e.tracking};
         const auto hash = std::hash<std::wstring_view>{}(e.text) ^ std::hash<float>{}(e.rect.w);
         auto& slot = texts[hash % texts.size()];
         if (!slot.layout || slot.font != key || slot.width != e.rect.w || slot.height != e.rect.h ||
@@ -432,6 +439,9 @@ struct Renderer::State {
                     drawArc(target.Get(), graphics.factory.Get(), graphics.resources->paths, brush.Get(),
                             graphics.resources->stroke.Get(), e, light);
                     break;
+                case Mark::Outline:
+                    target->DrawRoundedRectangle(rounded(e.rect, e.radius), brush.Get(), e.size);
+                    break;
                 case Mark::Box:
                     target->FillRoundedRectangle(rounded(e.rect, e.radius), brush.Get());
                     break;
@@ -467,7 +477,7 @@ void Renderer::detach() {
 DWRITE_TEXT_METRICS Renderer::measureText(const Item& item, float width) {
     auto& shared = *graphics->resources;
     shared.initializeText();
-    const GraphicsContext::Resources::FontKey key{item.size, item.bold, item.align, item.mono};
+    const GraphicsContext::Resources::FontKey key{item.size, item.bold, item.align, item.mono, item.tracking};
     auto layout = shared.createTextLayout(item, key, width, 65536.0f);
     DWRITE_TEXT_METRICS metrics{};
     check(layout->GetMetrics(&metrics));

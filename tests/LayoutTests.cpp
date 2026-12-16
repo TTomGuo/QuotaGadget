@@ -136,27 +136,27 @@ void savedResetBadgeTests() {
                 for (auto& row : config.rows) row.quota.savedResets = count;
                 const auto layout = makeLayout(config, view);
                 require(layout.width == empty.width && layout.height == empty.height &&
-                            (compact ? layout.height == 40 : layout.width == normalCardWidth) &&
-                            layout.viewport == empty.viewport && layout.items.size() == empty.items.size() + 9,
-                        "the three badges add only paint marks and preserve gadget dimensions");
+                            (compact ? layout.height == 30 : layout.width == normalCardWidth) &&
+                            layout.viewport == empty.viewport && layout.items.size() == empty.items.size() + 3,
+                        "Codex badges add only paint marks and preserve gadget dimensions");
                 for (size_t i = 0; i < layout.items.size(); ++i) {
                     const auto& fill = layout.items[i];
                     if (fill.ink != Ink::Accent) continue;
                     const auto& icon = layout.items.at(i - 2);
                     const auto& halo = layout.items.at(i - 1);
                     const auto& label = layout.items.at(i + 1);
-                    const float h = compact ? 12.0f : 14.0f;
-                    const float w = count > 9 ? (compact ? 17.0f : 20.0f) : h;
-                    const float right = icon.rect.x + (compact ? 21.0f : 28.5f);
-                    const float bottom = icon.rect.y + (compact ? 21.5f : 28.5f);
+                    const float h = compact ? 10.0f : 13.0f;
+                    const float w = count > 9 ? h + 5 : h;
+                    const float right = icon.rect.x + (compact ? 16.0f : 26.0f);
+                    const float bottom = icon.rect.y + (compact ? 17.0f : 27.0f);
                     require(fill.mark == Mark::Box && fill.radius == h / 2 &&
                                 fill.rect == Rect{right - w, bottom - h, w, h} &&
                                 fill.rgb == (light ? std::optional<uint32_t>{0x2563eb} : std::nullopt) &&
-                                halo.mark == Mark::Box && halo.ink == Ink::Glass && halo.radius == h / 2 + 1.5f &&
-                                halo.rect == Rect{right - w - 1.5f, bottom - h - 1.5f, w + 3, h + 3},
+                                halo.mark == Mark::Box && halo.ink == Ink::Glass && halo.radius == h / 2 + 1 &&
+                                halo.rect == Rect{right - w - 1, bottom - h - 1, w + 2, h + 2},
                             "badge pill and glass halo fit the bottom-right corner of each ring");
                     require(label.mark == Mark::Text && label.text == (count > 9 ? L"9+" : L"2") &&
-                                label.size == (compact ? 8 : 9) && label.bold && label.mono &&
+                                label.size == (compact ? 7 : 9) && label.bold && label.mono &&
                                 label.align == Align::Center && label.ink == (light ? Ink::White : Ink::DarkInk) &&
                                 label.rect == fill.rect,
                             "saved reset count is centered in contrasting tabular text and caps at 9+");
@@ -169,81 +169,45 @@ void savedResetBadgeTests() {
                 }
                 require(std::ranges::count_if(layout.items, [](const Item& item) {
                             return item.mark == Mark::Box && item.ink == Ink::Accent;
-                        }) == 3,
-                        "Codex, Claude and Antigravity each have a badge in both modes");
+                        }) == 1,
+                        "Only Codex has a badge in both modes");
             }
         }
     }
     view.maxWidth = 95;
-    view.scroll = 20;
+    view.scroll = 52;
     const auto partial = makeLayout(config, view);
     require(std::ranges::none_of(partial.items, [](const Item& item) {
                 return item.ink == Ink::Accent;
             }),
-            "a badge intersecting the compact viewport edge is hidden as a unit");
+            "offscreen badges are hidden");
     view.scroll = 9999;
     const auto end = makeLayout(config, view);
     require(std::ranges::count_if(end.items, [](const Item& item) {
                 return item.ink == Ink::Accent;
-            }) == 1 && end.hit(25, 21).index == 2,
-            "the last compact account shows its complete badge at the scroll limit");
+            }) == 0 && end.hit(25, 21).index == 2,
+            "the last compact account has no Codex badge at the scroll limit");
 }
 
-void hoverBarLayoutTests() {
-#ifdef _WIN32
-    constexpr RECT work{-1920, -100, 0, 900};
-    const auto above = placeHoverBarRect({-170, -74, -14, 60}, work, 76, 26);
-    const RECT expectedAbove{-90, -100, -14, -74};
-    require(!above.below && EqualRect(&above.rect, &expectedAbove),
-            "the bar fits exactly above the card and shares its right edge");
-    const auto flipped = placeHoverBarRect({-170, -75, -14, 60}, work, 76, 26);
-    const RECT expectedBelow{-90, 60, -14, 86};
-    require(flipped.below && EqualRect(&flipped.rect, &expectedBelow),
-            "one pixel less room flips the bar directly below");
-    const auto left = placeHoverBarRect({-2020, 10, -1864, 90}, work, 76, 26);
-    const auto right = placeHoverBarRect({-140, 10, 16, 90}, work, 76, 26);
-    const auto tall = placeHoverBarRect({-312, -100, 0, 892}, work, 152, 52);
-    require(left.rect.left == work.left && right.rect.right == work.right &&
-                tall.below && tall.rect.bottom == work.bottom,
-            "placement clamps both horizontal edges and stays inside a work area with a tall card");
-#endif
-    for (bool below : {false, true}) {
-        const auto bar = makeHoverBarLayout(below, below, 57, Action::ModeCompact);
-        const float pillY = below ? 4.0f : 0.0f;
-        const auto& pill = bar.items.front();
-        require(bar.width == 76 && bar.width == hoverBarWidth && bar.height == 26 && !bar.glass && bar.light == below &&
-                    pill.mark == Mark::Box && pill.ink == Ink::Glass && pill.radius == 11 &&
-                    pill.rect == Rect{0, pillY, hoverBarWidth, 22},
-                "the hover bar leaves four transparent DIPs on the card side of the pill");
-        const auto refresh = bar.hit(16, pillY + 11), compact = bar.hit(38, pillY + 11),
-                   settings = bar.hit(hoverBarWidth - 16, pillY + 11);
-        constexpr size_t expectedItems = 5;
-        require(refresh.action == Action::Refresh && refresh.tip == L"Refresh" &&
-                    compact.action == Action::ModeCompact && compact.tip == L"Compact" &&
-                    settings.action == Action::Settings && settings.tip == L"Settings" &&
-                    bar.hit(38, below ? 2.0f : 24.0f).action == Action::Surface,
-                "the hover bar controls have labeled hit targets and the touch strip has no action");
-        const auto& refreshGlyph = bar.items.at(1);
-        const auto& highlight = bar.items.at(2);
-        require(bar.items.size() == expectedItems && refreshGlyph.mark == Mark::Refresh && refreshGlyph.angle == 57 &&
-                    highlight.mark == Mark::Box && highlight.ink == (bar.light ? Ink::Tonal : Ink::Elevated) &&
-                    highlight.opacity == 1 && highlight.radius == 7 && highlight.rect == Rect{28, pillY + 2, 20, 18},
-                "only the hovered control has a highlight and the refresh glyph uses the live spin angle");
-        const auto pressed = makeHoverBarLayout(below, below, 57, Action::ModeCompact, Action::ModeCompact);
-        const auto outside = makeHoverBarLayout(below, below, 57, Action::ModeCompact, Action::Settings);
-        require(pressed.items.at(2).opacity == .65f && outside.items.at(2).opacity == 1 &&
-                    pressed.items.at(2).rect == highlight.rect,
-                "only pressing the hovered toolbar control dims its highlight");
-        for (bool flyout : {false, true}) {
-            const auto idle = makeHoverBarLayout(below, below, 0, Action::Surface, Action::Surface, flyout);
-            const Hit mode = flyout ? Hit{Action::ModeNormal, -1, L"Float"} : compact;
-            require(idle.regions.size() == 3 && idle.items.size() == 4 &&
-                        idle.items.at(2).mark == (flyout ? Mark::Expand : Mark::Collapse) &&
-                        idle.hit(26.75f, pillY + 11) == refresh && idle.hit(27, pillY + 11) == mode &&
-                        idle.hit(48.75f, pillY + 11) == mode && idle.hit(49, pillY + 11) == settings &&
-                        idle.hit(71, pillY + 11).action == Action::Surface,
-                    "only the middle slot changes to Float in a flyout");
-        }
+void pinnedHeaderTests() {
+    for (bool flyout : {false, true}) {
+        View v;
+        v.barFlyout = flyout;
+        v.maxHeight = 150;
+        AppConfig cfg;
+        cfg.rows.resize(6);
+        const auto idle = makeLayout(cfg, v);
+        v.scroll = idle.maxScroll;
+        v.setPointer({Action::Refresh, -1, {}}, {Action::Refresh, -1, {}});
+        const auto end = makeLayout(cfg, v);
+        require(end.width == 248 && end.viewport.y == 32 && end.maxScroll > 0 &&
+                end.hit(22, 16).action == Action::Freshness && end.hit(178, 16).action == Action::Refresh &&
+                end.hit(203, 16).action == (flyout ? Action::ModeNormal : Action::ModeCompact) &&
+                end.hit(228, 16).action == Action::Settings, "header controls remain pinned through overflow");
+        require(std::ranges::equal(idle.regions.begin(), idle.regions.begin() + 4,
+                                   end.regions.begin(), end.regions.begin() + 4) &&
+                std::ranges::any_of(end.items, [](const Item& i) { return i.rect.w == 3 && !i.clipped; }),
+                "scroll thumb accompanies a fixed header");
     }
 }
 
@@ -313,11 +277,11 @@ void layoutTests() {
                         return bg.mark == Mark::Box && bg.rect == item->rect &&
                                bg.ink == Ink::Tonal && bg.opacity == (enabled ? 1.f : .45f);
                     }) && withClaude.hit(item->rect.x + 5, item->rect.y + 10).action ==
-                              (enabled ? Action::AddCodex : Action::Surface),
+                              (enabled ? Action::AddCodex : Action::Disabled),
                 "only the enabled add pill has strong ink and an action");
     }
     require(!hasAction(layout, Action::UndoRemove), "idle Settings has no Undo button");
-    view.canUndoRemove = true;
+    view.undoCount = 1;
     view.status = L"Removed example.";
     const auto undoLayout = makeLayout(cfg, view);
     const auto undo = std::ranges::find(undoLayout.items, L"Undo", &Item::text);
@@ -326,9 +290,27 @@ void layoutTests() {
                 undo->rect == Rect{210, status->rect.y + 3, 58, 25} && status->rect.w == 184 &&
                 undoLayout.hit(239, undo->rect.y + 12).action == Action::UndoRemove,
             "Undo has its own hit target beside the removal message");
-    view.canUndoRemove = false;
+    view.undoCount = 0;
     view.status.clear();
     cfg.rows.pop_back();
+    {
+        auto removed = cfg.rows.back();
+        cfg.rows.pop_back();
+        view.undoCount = 1;
+        view.focus = {Action::UndoRemove, -1, {}};
+        const auto after = makeLayout(cfg, view);
+        for (const auto& r : layout.regions) {
+            if (r.hit.action == Action::Quit || r.hit.action == Action::UpdateApp ||
+                r.hit.action == Action::ThemeAuto || r.hit.action == Action::AddCodex)
+                require(std::ranges::find(after.regions, r) != after.regions.end(), "removal keeps controls anchored");
+        }
+        require(after.height == layout.height && std::ranges::any_of(after.items, [](const Item& i) {
+            return i.mark == Mark::Outline && i.ink == Ink::Accent && i.size >= 1.5f && i.size <= 2 && i.clipped;
+        }), "keyboard focus is visible inside the stable Settings viewport");
+        view.focus = {};
+        view.undoCount = 0;
+        cfg.rows.push_back(std::move(removed));
+    }
     const Hit back = layout.hit(28, 24);
     require(back.action == Action::Done && back.tip == L"Back" && !hasAction(layout, Action::Hide), "Back header and quiet footer");
     const auto hasItem = [&](auto predicate) { return std::ranges::any_of(layout.items, predicate); };
@@ -404,7 +386,7 @@ void layoutTests() {
             "rich hover retains full Unicode identity and tier");
     savedResetBadgeTests();
     contextMenuTests();
-    hoverBarLayoutTests();
+    pinnedHeaderTests();
     retryColorTests();
 }
 

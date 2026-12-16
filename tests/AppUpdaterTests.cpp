@@ -323,14 +323,14 @@ void appUpdateSettingsTests() {
         });
     };
     const auto label = [&](std::wstring_view text) { return findLabel(text) != layout.items.end(); };
-    for (const auto* removed : {L"Accounts", L"Add account", L"Preferences", L"Updates", L"Auto-update app", L"Auto-update"})
+    for (const auto* removed : {L"Accounts", L"Add account", L"Preferences", L"Updates", L"Auto-update app", L"Auto"})
         require(!label(removed), "redundant Settings labels removed");
-    require(label(L"No accounts") && label(L"Auto") && !label(L"✓ Auto") && label(appVersionWide) && label(L"Check") &&
+    require(label(L"No accounts") && label(L"System") && label(L"Auto-update") && !label(L"✓ Auto-update") && label(appVersionWide) && label(L"Check") &&
             hasAction(layout, Action::AutoUpdateApp) && hasAction(layout, Action::UpdateApp),
             "manual check works with auto off");
     config.autoUpdateApp = true;
     layout = makeLayout(config, view);
-    require(label(L"✓ Auto") && label(L"Check"), "auto on is checked and retains manual Check");
+    require(label(L"✓ Auto-update") && label(L"Check"), "auto on is checked and retains manual Check");
     const auto control = [&](Action action) {
         const auto region = std::find_if(layout.regions.begin(), layout.regions.end(),
                                          [&](const Region& item) { return item.hit.action == action; });
@@ -347,10 +347,11 @@ void appUpdateSettingsTests() {
             "Theme precedes two full, non-overlapping preference pills on one row");
     const auto update = control(Action::UpdateApp), quit = control(Action::Quit);
     const auto autoPill = control(Action::AutoUpdateApp);
-    require(autoPill == Rect{62, quit.y, 56, 24} && update == Rect{124, quit.y, 67, 24} &&
+    require(autoPill == Rect{52, quit.y, 94, 24} && update == Rect{150, quit.y, 84, 24} &&
             autoPill.x + autoPill.w < update.x && update.x + update.w < quit.x &&
-            layout.hit(autoPill.x, autoPill.y).tip == L"Auto-update",
-            "Auto, Check and Quit share the footer with clear gaps and an Auto hint");
+            control(Action::ThemeAuto).x < control(Action::ThemeLight).x &&
+            control(Action::ThemeLight).x < control(Action::ThemeDark).x,
+            "Auto-update, Check and Quit share the footer. System, Light and Dark are in order");
     view.status = L"Could not save settings.";
     layout = makeSettingsLayout(config, view);
     require(std::any_of(layout.items.begin(), layout.items.end(), [&](const Item& item) {
@@ -367,17 +368,15 @@ void appUpdateSettingsTests() {
     view.updatingApp = false;
     view.appUpdateStatus = L"Up to date";
     layout = makeLayout(config, view);
-    require(control(Action::UpdateApp) == Rect{124, quit.y, 96, 24} && label(L"✓ Up to date") &&
+    require(control(Action::UpdateApp) == update && label(L"✓ Up to date") &&
             control(Action::AutoUpdateApp) == autoPill, "can re-check or toggle Auto after a compact result");
     for (auto status : {L"Updated · Restarting…", L"Run installer to update", L"Move to Applications to update"}) {
         view.appUpdateStatus = status;
         layout = makeLayout(config, view);
-        const auto title = findLabel(status), version = findLabel(appVersionWide);
-        const auto wide = control(Action::UpdateApp);
-        require(title != layout.items.end() && version != layout.items.end() && wide == Rect{62, quit.y, 158, 24} &&
-                title->rect == wide && version->rect.y == wide.y && version->rect.x + version->rect.w < wide.x &&
-                wide.x + wide.w < quit.x && !hasAction(layout, Action::AutoUpdateApp) && !label(L"✓ Auto"),
-                "long manual feedback replaces Auto without overlapping version or Quit");
+        require(control(Action::UpdateApp) == update && control(Action::AutoUpdateApp) == autoPill &&
+                control(Action::Quit) == quit && label(L"✓ Auto-update") &&
+                view.tooltip(layout.hit(update.x, update.y)) == status,
+                "long feedback remains available without moving controls or hiding Auto-update");
     }
     view.appUpdateStatus = L"Updated · Reopen app";
     layout = makeLayout(config, view);
@@ -404,7 +403,7 @@ void appUpdateSettingsTests() {
     isolated.view.manualUpdateFeedback = true;
     isolated.view.appUpdateStatus = L"Updated · Restarting…";
     layout = makeLayout(isolated.config, isolated.view);
-    require(!hasAction(layout, Action::UpdateApp) && control(Action::AutoUpdateApp) == autoPill && label(L"✓ Auto"),
+    require(!hasAction(layout, Action::UpdateApp) && control(Action::AutoUpdateApp) == autoPill && label(L"✓ Auto-update"),
             "isolated mode keeps Auto and suppresses manual feedback even with a stale result");
     view.face = Face::Gadget;
     for (bool compact : {false, true}) {

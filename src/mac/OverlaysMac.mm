@@ -29,18 +29,12 @@ NSPoint menuOrigin(NSPoint anchor, NSRect work, const Layout& menu, NSWindow* co
 
 @implementation MacApp (Overlays)
 - (void)createOverlays {
-    bar = [GadgetView new];
-    bar->app = self;
-    bar->isBar = YES;
-    bar->drawing = &toolbar;
-    barPanel = panel(bar, YES);
     DrawingView* tip = [DrawingView new];
     tip->drawing = &detail;
     tooltip = panel(tip, NO);
 }
 - (void)hideHoverPanels {
     hideChild(tooltip);
-    hideChild(barPanel);
 }
 - (void)pointerChanged {
     [self pointerChangedAt:NSEvent.mouseLocation];
@@ -55,10 +49,10 @@ NSPoint menuOrigin(NSPoint anchor, NSRect work, const Layout& menu, NSWindow* co
     const auto& config = model->config;
     NSPoint inCard = [card convertPoint:[card.window convertPointFromScreen:mouse] fromView:nil];
     const bool inside = NSPointInRect(inCard, card.bounds);
-    const bool inBar = barPanel.visible && NSPointInRect(mouse, barPanel.frame);
     const auto hit = inside ? layout.hit(inCard.x, inCard.y) : Hit{};
     const auto tip = state.tooltip(hit);
-    card.toolTip = tip.empty() ? nil : stringValue(tip);
+    card.toolTip = hit.action == Action::Freshness ? stringValue(freshnessDetail(config.rows, state)) :
+        tip.empty() ? nil : stringValue(tip);
     if (state.setPointer(hit, card->pressed)) {
         layout = cardLayout(config, state);
         card.needsDisplay = YES;
@@ -66,19 +60,8 @@ NSPoint menuOrigin(NSPoint anchor, NSRect work, const Layout& menu, NSWindow* co
     const NSRect owner = [card.window convertRectToScreen:[card convertRect:card.bounds toView:nil]];
     const NSRect work = card.window.screen.visibleFrame;
     auto cursorAction = hit.action;
-    if (state.face == Face::Gadget && !config.compact && (inside || inBar || bar->trackingPress)) {
-        const NSPoint p = [bar convertPoint:[barPanel convertPointFromScreen:mouse] fromView:nil];
-        auto action = inBar ? toolbar.hit(p.x, p.y).action : Action::Surface;
-        if (inBar) cursorAction = action;
-        const bool below = NSMaxY(owner) + hoverBarHeight > NSMaxY(work);
-        toolbar = makeHoverBarLayout(state.light, below, state.spin, action, bar->pressed.action, state.barFlyout);
-        NSRect r = NSMakeRect(std::clamp(NSMaxX(owner) - toolbar.width, NSMinX(work), NSMaxX(work) - toolbar.width),
-                              below ? std::max(NSMinY(work), NSMinY(owner) - toolbar.height) : NSMaxY(owner),
-                              toolbar.width, toolbar.height);
-        showChild(barPanel, card.window, r);
-    } else hideChild(barPanel);
     if (state.reorder.dragging()) [NSCursor.closedHandCursor set];
-    else if (inside || inBar || bar->trackingPress) {
+    else if (inside || card->trackingPress) {
         NSCursor* cursor = cursorAction == Action::ReorderAccount ? NSCursor.openHandCursor :
             cursorAction == Action::Surface || cursorAction == Action::Detail ? NSCursor.arrowCursor : NSCursor.pointingHandCursor;
         [cursor set];
@@ -101,10 +84,10 @@ NSPoint menuOrigin(NSPoint anchor, NSRect work, const Layout& menu, NSWindow* co
         return isFetchFor(job->result, row->account);
     });
 }
-- (void)showResetStatus {
-    if (model->view.status.empty() || !cardPanel.visible) return;
+- (void)showStatus:(std::wstring_view)message {
+    if (message.empty() || !cardPanel.visible) return;
     const NSRect work = cardPanel.screen.visibleFrame;
-    detail = makeMacTooltipLayout(model->view.status, model->view.light, NSWidth(work), NSHeight(work));
+    detail = makeMacTooltipLayout(message, model->view.light, NSWidth(work), NSHeight(work));
     const auto size = CGSizeMake(detail.width, detail.height);
     const auto origin = macTooltipOrigin(cardPanel.frame, work, size, model->config.compact);
     showChild(tooltip, cardPanel, {origin, size});
@@ -114,7 +97,7 @@ NSPoint menuOrigin(NSPoint anchor, NSRect work, const Layout& menu, NSWindow* co
     const auto* target = model->confirmResetRow([self fetchingRow:row]);
     if (!target) {
         [self hideQuickMenu];
-        [self showResetStatus];
+        [self showStatus:model->view.status];
         return;
     }
     menuLayout = makeMacPopupMenuLayout(buildResetConfirmation(*target), model->view.light);
@@ -173,7 +156,7 @@ NSPoint menuOrigin(NSPoint anchor, NSRect work, const Layout& menu, NSWindow* co
     localClicks = [NSEvent addLocalMonitorForEventsMatchingMask:clicks handler:^NSEvent*(NSEvent* e) {
         if (e.window && e.window == self->menuPanel) return e;
         [self hideQuickMenu];
-        if (e.window != self->cardPanel && e.window != self->barPanel && e.window != self->statusItem.button.window)
+        if (e.window != self->cardPanel && e.window != self->statusItem.button.window)
             [self dismissFlyout];
         return e;
     }];

@@ -116,9 +116,7 @@ Layout cardLayout(const AppConfig& config, const View& state) {
 - (void)mouseExited:(NSEvent*)event {
     (void)event;
     [NSCursor.arrowCursor set];
-    if (app->model->view.face == Face::Settings) { [app pointerChanged]; return; }
-    // Let the pointer cross between the attached toolbar and the card.
-    [app performSelector:@selector(pointerChanged) withObject:nil afterDelay:0.08];
+    [app pointerChanged];
 }
 - (void)rightMouseDown:(NSEvent*)event { [app quickMenu:event inView:self]; }
 - (void)mouseDown:(NSEvent*)event {
@@ -154,7 +152,7 @@ Layout cardLayout(const AppConfig& config, const View& state) {
     } else if (owner->model->view.reorder.dragging() && !drawing->cards.empty()) {
         owner->model->view.reorder.move(p.y - drawing->cards.front().y, grab, steadyMillis());
         [owner arrange];
-    } else if (!isBar && (owner->model->view.face == Face::Gadget || pressed.action == Action::Surface)) {
+    } else if (pressed.action == Action::Detail || pressed.action == Action::Surface) {
         const NSPoint now = [self.window convertPointToScreen:event.locationInWindow];
         const CGFloat dx = now.x - start.x, dy = now.y - start.y;
         if (!moved && std::abs(dx) <= 4 && std::abs(dy) <= 4) return;
@@ -198,7 +196,7 @@ Layout cardLayout(const AppConfig& config, const View& state) {
         const NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
         const Hit hit = drawing->hit(p.x, p.y);
         if (hit.action == down.action && hit.index == down.index) {
-            if (!isBar && !owner->model->view.barFlyout && event.clickCount == 2 &&
+            if (!owner->model->view.barFlyout && event.clickCount == 2 &&
                 drawing->togglesOnDoubleClick(p.x, p.y, owner->model->view.face))
                 [owner activate:{Action::ToggleCompact, -1, {}}];
             else [owner activate:hit];
@@ -226,9 +224,10 @@ Layout cardLayout(const AppConfig& config, const View& state) {
 - (void)scrollWheel:(NSEvent*)event {
     auto owner = app;
     auto delta = event.scrollingDeltaY;
-    if (owner->model->config.compact && owner->model->view.face == Face::Gadget && fabs(event.scrollingDeltaX) > fabs(delta))
-        delta = event.scrollingDeltaX;
-    owner->model->view.scroll -= delta * (event.hasPreciseScrollingDeltas ? 1 : 12);
+    const bool across = owner->model->config.compact && owner->model->view.face == Face::Gadget;
+    if (across && fabs(event.scrollingDeltaX) > fabs(delta)) delta = event.scrollingDeltaX;
+    const auto step = event.hasPreciseScrollingDeltas ? 1.f : across ? compactPitch : 12.f;
+    owner->model->view.scrollBy(-delta * step, across, drawing->maxScroll);
     [owner arrange];
     [owner pointerChanged];
 }

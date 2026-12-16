@@ -216,7 +216,7 @@ void accountChanges() {
     require(model.config.rows.front().account == f.owned && !model.view.reorder.dragging(),
           "failed reorder restores the original slots and releases the drag");
     model.removeAccountRow(0);
-    require(model.config.rows.size() == 2 && model.config.rows.front().account == f.owned && !model.view.canUndoRemove,
+    require(model.config.rows.size() == 2 && model.config.rows.front().account == f.owned && !model.view.undoCount,
           "failed removal restores the row at its original slot");
     const AccountSpec another{ProviderKind::Claude, joinPath(joinPath(f.home, L"profiles"), randomPathId())};
     require(!model.insertAccountRow(another) && model.config.rows.size() == 2,
@@ -260,10 +260,10 @@ void undoRemoval() {
     model.saveCacheChecked();
     const auto accounts = readFileBytes(f.options.config), cache = readFileBytes(model.cache);
     model.removeAccountRow(1);
-    require(model.view.canUndoRemove && model.view.status == L"Removed alex." &&
+    require(model.view.undoCount && model.view.status == L"Removed alex." &&
                 loadConfigFile(f.options.config).rows.size() == 2 && Json::parse(readFileBytes(model.cache)).items().empty(),
             "removal offers one labeled undo and persists immediately");
-    require(model.undoRemoveAccount() && !model.view.canUndoRemove && model.view.status.empty() &&
+    require(model.undoRemoveAccount() && !model.view.undoCount && model.view.status.empty() &&
                 rows.at(1).account == f.owned && rows[1].quota.codexAccountId == "fixture-workspace" &&
                 readFileBytes(f.options.config) == accounts && readFileBytes(model.cache) == cache && !model.undoRemoveAccount(),
             "undo restores the original slot, live identity, config and quota cache exactly once");
@@ -272,21 +272,22 @@ void undoRemoval() {
     model.options.config = joinPath(f.home, L"blocked");
     createDirectories(model.options.config);
     require(!model.undoRemoveAccount() && rows.size() == 2 && model.config.findAccount(f.owned) == rows.end() &&
-                !model.view.canUndoRemove && model.view.status.starts_with(L"Could not save settings") &&
+                model.view.undoCount == 1 && model.view.status.starts_with(L"Could not save settings") &&
                 Json::parse(readFileBytes(model.cache)).items().empty(), "failed undo rolls back and retains the save error");
     model.options.config = f.options.config;
-    require(model.insertAccountRow(f.owned), "re-add fixture");
-    model.removeAccountRow(2);
+    require(model.undoRemoveAccount() && rows[1].account == f.owned, "failed undo can be retried");
+    model.removeAccountRow(1);
+    model.removeAccountRow(0);
+    require(model.view.undoCount == 2 && model.undoRemoveAccount() && rows.front().account == f.local &&
+                model.view.undoCount == 1 && model.view.status == L"Removed alex.", "LIFO restores the latest removal");
     model.view.reorder.begin(2, 0);
     model.view.reorder.move(60, 0, 100);
     model.commitAccountReorder(101);
-    require(!model.undoRemoveAccount() && model.view.status.empty(), "committed reorder discards undo and its banner");
-    model.removeAccountRow(0);
-    require(model.insertAccountRow(f.owned) && !model.undoRemoveAccount() && model.view.status.empty(),
-            "adding a different row discards undo");
+    require(model.undoRemoveAccount() && rows[1].account == f.owned && !model.view.undoCount,
+            "committed reorder preserves pending undo");
     model.removeAccountRow(1);
-    require(model.prepareAddAccount(ProviderKind::Claude) && !model.undoRemoveAccount() && model.view.status.empty(),
-            "beginning sign-in discards pending undo before a worker completes");
+    require(model.insertAccountRow(f.owned) && !model.undoRemoveAccount() && model.view.status.empty(),
+            "re-adding an account retires only its own undo record");
 }
 
 void opacityGesture() {
@@ -355,17 +356,17 @@ void actionTransitions() {
     require(!act(Action::Refresh).handled, "host handles refresh");
     require(act(Action::Settings).showFloatingCard && model.view.face == Face::Settings, "open floating settings");
     model.config.rows.push_back({f.local, {}});
-    require(act(Action::Remove).cancelReorder && model.config.rows.empty() && model.view.canUndoRemove,
+    require(act(Action::Remove).cancelReorder && model.config.rows.empty() && model.view.undoCount,
             "removal enables undo");
     require(act(Action::UndoRemove).cancelReorder && model.config.rows.front().account == f.local, "undo restores row");
     act(Action::Remove);
     model.view.barFlyout = true;
     const auto denied = act(Action::ModeTaskbar, false);
-    require(denied.handled && !denied.transition && model.view.face == Face::Settings && model.view.canUndoRemove,
+    require(denied.handled && !denied.transition && model.view.face == Face::Settings && model.view.undoCount,
             "unavailable dock preserves the settings session");
     const auto dock = act(Action::ModeTaskbar);
     require(dock.transition && !dock.showFloatingCard && model.config.taskbar && model.view.face == Face::Gadget &&
-                !model.view.barFlyout && !model.view.canUndoRemove, "docking closes settings and clears undo");
+                !model.view.barFlyout && !model.view.undoCount, "docking closes settings and clears undo");
     require(!act(Action::Settings).showFloatingCard && act(Action::Done).cancelReorder && model.view.face == Face::Gadget,
             "docked settings do not open a floating card");
     require(act(Action::ModeCompact).showFloatingCard && model.config.compact &&

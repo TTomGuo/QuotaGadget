@@ -34,6 +34,10 @@ ColorF paletteColor(Ink ink, bool light);
 enum class Face { Gadget, Settings };
 enum class Action {
     Surface,
+    Freshness,
+    Account,
+    Status,
+    Disabled,
     Refresh,
     Settings,
     ToggleCompact,
@@ -84,13 +88,17 @@ struct View {
     void setFace(Face next);
     ProviderKind signingInProvider = ProviderKind::Codex;
     std::optional<AccountSpec> resetting;
-    bool canUndoRemove = false;
+    size_t undoCount = 0;
+    bool refreshing = false;
+    Hit focus{};
     bool manualUpdateFeedback = false;
     std::wstring status;
     std::wstring appUpdateStatus;
     bool updatingApp = false, appUpdateAvailable = true;
     ReorderState reorder;
     float spin = 0, scroll = 0, maxHeight = 960, maxWidth = 1920;
+    float scrollRemainder = 0;
+    void scrollBy(float delta, bool horizontal, float limit);
     int64_t now = 0;
 };
 struct Rect {
@@ -100,6 +108,7 @@ struct Rect {
 };
 enum class Mark {
     Box,
+    Outline,
     Shadow,
     Text,
     Codex,
@@ -132,7 +141,7 @@ struct Item {
     std::wstring text;
     bool mono{};
     bool wrap{};
-    float sweep{}, fraction{};
+    float sweep{}, fraction{}, tracking{};
     std::optional<uint32_t> rgb;
     bool operator==(const Item&) const = default;
 };
@@ -158,10 +167,10 @@ struct Layout {
 };
 Layout makeLayout(const AppConfig&, const View&);
 
-inline constexpr float normalCardWidth = 184;
-Layout makeAccountHoverLayout(const AccountRow& row, const View& view);
+inline constexpr float normalCardWidth = 248, compactPitch = 52;
+Layout makeAccountHoverLayout(const AccountRow& row, const View& view, bool taskbar = false);
 Layout makeMenuBarLayout(const AppConfig&, const View&);
-inline constexpr float compactControlWidth = 22, compactControlsWidth = 2 * compactControlWidth + 3;
+inline constexpr float compactControlsWidth = 44;
 inline constexpr float taskbarRestPadding = 6;
 Layout makeTaskbarLayout(const AppConfig&, const View&);
 constexpr const wchar_t* systemBarLabel() {
@@ -185,7 +194,8 @@ MenuItems buildWidgetContextMenu(bool compact, const AccountRow* row = nullptr, 
 MenuItems buildResetConfirmation(const AccountRow&);
 MenuItems buildTrayContextMenu(bool visible, bool compact, bool taskbar = false);
 std::string_view shortAccountLabel(const std::vector<AccountRow>&, size_t index);
-std::wstring formatTraySummary(const std::vector<AccountRow>&, size_t maxChars = 127);
+std::wstring formatTraySummary(const std::vector<AccountRow>&, size_t maxChars = 127, int64_t now = 0);
+std::wstring freshnessDetail(std::span<const AccountRow>, const View&);
 Layout makeSettingsLayout(const AppConfig&, const View&);
 int opacityFromSliderDip(float dipX);
 
@@ -202,6 +212,7 @@ struct Builder {
                Align align = Align::Left);
     void region(Rect rect, Action action, std::wstring_view tip = {}, int index = -1);
     void control(Rect rect, Mark mark, Action action, const wchar_t* tip, float angle = 0);
+    void focusRing(const View&);
     void vertical(float clipTop, float contentHeight, const View& view);
 };
 
@@ -255,10 +266,5 @@ Layout buildPopupMenuLayout(std::span<const MenuItem> items, bool light, float s
                             TextMeasureFn measure, void* context);
 Layout buildTooltipLayout(std::wstring_view text, bool light, float maxWidth, float maxHeight,
                           TextMeasureFn measure, void* context);
-
-inline constexpr float hoverBarWidth = 76, hoverBarHeight = 26;
-
-Layout makeHoverBarLayout(bool light, bool below, float spin, Action hovered = Action::Surface,
-                          Action pressedAction = Action::Surface, bool barFlyout = false);
 
 } // namespace qg

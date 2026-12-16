@@ -8,7 +8,7 @@ namespace qg {
 
 void GadgetWindow::ensureTopmost() {
     if (!hwnd || closing || raisingTopmost || model.config.taskbar || !model.config.alwaysOnTop || !IsWindowVisible(hwnd) ||
-        menu.visible() || hoverBar.visible()) return;
+        menu.visible()) return;
     // SetWindowPos can synchronously send WM_WINDOWPOSCHANGED even without WM_WINDOWPOSCHANGING.
     raisingTopmost = true;
     SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
@@ -25,7 +25,6 @@ void GadgetWindow::close() {
     jobs.cancelAll();
     menu.hide();
     clearTip();
-    hideHoverBar();
     ShowWindow(hwnd, SW_HIDE);
     if (jobs.empty()) DestroyWindow(hwnd);
 }
@@ -73,18 +72,13 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
             animationFrame(steadyMillis());
         else if (wp == spinTimer) {
             model.view.spin = std::fmod(model.view.spin + 12.f, 360.0f);
-            if (model.config.compact || model.config.taskbar || model.view.resetting || model.view.face == Face::Settings) arrange();
-            else if (hoverBar.visible()) updateHoverBar();
-        } else if (wp == hoverTimer) {
-            if (hoverCheckPending) {
-                cancelHoverCheck();
-                if (!captured && !hoverWindow()) hideHoverBar();
-            }
+            arrange();
         } else if (wp == taskbarTimer) {
             syncTaskbar();
         } else if (wp == clockTimer) {
             if (widgetVisible()) {
                 arrange();
+                refreshQuotaTip();
                 ensureTopmost();
             } else model.view.now = nowEpochSeconds();
             updateTray();
@@ -126,7 +120,7 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_ACTIVATE: {
         const auto next = reinterpret_cast<HWND>(lp);
         if (LOWORD(wp) == WA_INACTIVE && flyoutOpen() && !captured && !model.view.signingIn &&
-            next != hwnd && (!next || next != taskbarHwnd) && !menu.ownsPointWindow(next) && !hoverBar.ownsPointWindow(next))
+            next != hwnd && (!next || next != taskbarHwnd) && !menu.ownsPointWindow(next))
             dismissFlyout();
         break;
     }
@@ -142,13 +136,6 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
         else if (lp == WM_RBUTTONUP)
             trayMenu();
         return 0;
-    case HoverBarWindow::pointer:
-        if (wp)
-            cancelHoverCheck();
-        else
-            hoverBarLeave();
-        return 0;
-    case HoverBarWindow::selected:
     case PopupMenuWindow::selected:
         if (!closing) activate({static_cast<Action>(wp), -1, {}});
         return 0;
@@ -177,7 +164,7 @@ LRESULT GadgetWindow::taskbarMessage(HWND window, UINT msg, WPARAM wp, LPARAM lp
         return 0;
     }
     case WM_MOUSEACTIVATE:
-        return MA_NOACTIVATE;
+        return MA_ACTIVATE;
     case WM_DPICHANGED:
         taskbarDpi = HIWORD(wp);
         arrange(true);
@@ -207,8 +194,7 @@ LRESULT GadgetWindow::inputMessage(HWND window, UINT msg, WPARAM wp, LPARAM lp) 
             GetCursorPos(&p);
             ScreenToClient(window, &p);
             const auto a = drawing.hit(dips(p.x, window), dips(p.y, window)).action;
-            SetCursor(LoadCursorW(nullptr, a == Action::ReorderAccount ? IDC_SIZEALL :
-                a == Action::Surface || a == Action::Detail ? IDC_ARROW : IDC_HAND));
+            SetCursor(LoadCursorW(nullptr, (moved || a == Action::ReorderAccount) ? IDC_SIZEALL : IDC_ARROW));
             return TRUE;
         }
         break;
@@ -218,10 +204,11 @@ LRESULT GadgetWindow::inputMessage(HWND window, UINT msg, WPARAM wp, LPARAM lp) 
     case WM_MOUSEWHEEL: {
         if (drawing.maxScroll <= 0) return 0;
         const float direction = msg == WM_MOUSEHWHEEL ? 1.0f : -1.0f;
-        const auto next = std::clamp(state.scroll + direction * 36.0f * GET_WHEEL_DELTA_WPARAM(wp) / WHEEL_DELTA,
-                                     0.0f, drawing.maxScroll);
-        if (next == state.scroll) return 0;
-        state.scroll = next;
+        const bool across = strip || (state.face == Face::Gadget && model.config.compact);
+        const float step = across ? compactPitch : 36.f;
+        state.scrollBy(direction * step * GET_WHEEL_DELTA_WPARAM(wp) / WHEEL_DELTA, across, drawing.maxScroll);
+        if (state.scroll == drawing.scroll) return 0;
+        state.focus = {};
         arrange();
         POINT p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
         ScreenToClient(window, &p);
@@ -237,6 +224,8 @@ LRESULT GadgetWindow::inputMessage(HWND window, UINT msg, WPARAM wp, LPARAM lp) 
         return 0;
     }
     case WM_LBUTTONDOWN:
+        if (strip) SetFocus(window);
+        state.focus = {};
         clearTip();
         start = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
         ClientToScreen(window, &start);
@@ -277,7 +266,6 @@ LRESULT GadgetWindow::inputMessage(HWND window, UINT msg, WPARAM wp, LPARAM lp) 
         tooltip.hide();
         resetStatusAnchor.reset();
         updatePointer({}, strip && wasHovered, window);
-        hoverBarLeave();
         return 0;
     }
     case WM_LBUTTONUP:
@@ -289,8 +277,23 @@ LRESULT GadgetWindow::inputMessage(HWND window, UINT msg, WPARAM wp, LPARAM lp) 
             drawing.togglesOnDoubleClick(dips(GET_X_LPARAM(lp)), dips(GET_Y_LPARAM(lp)), model.view.face))
             activate({Action::ToggleCompact, -1, {}});
         return 0;
+    case WM_KILLFOCUS:
+        if (state.focus.action != Action::Surface) {
+            state.focus = {};
+            tooltip.hide();
+            arrange();
+        }
+        break;
+    case WM_SYSKEYDOWN:
+        if (wp != VK_UP && wp != VK_DOWN) break;
+        [[fallthrough]];
     case WM_KEYDOWN:
-        if (wp != VK_ESCAPE) return 0;
+        if (wp != VK_ESCAPE) {
+            if (!captured) keyboard(window, wp, GetKeyState(VK_SHIFT) < 0, msg == WM_SYSKEYDOWN);
+            return 0;
+        }
+        state.focus = {};
+        clearTip(true);
         if (!captured && flyoutOpen()) dismissFlyout();
         else if (!captured && model.view.face == Face::Settings) activate({Action::Done, -1, {}});
         [[fallthrough]];
@@ -299,7 +302,6 @@ LRESULT GadgetWindow::inputMessage(HWND window, UINT msg, WPARAM wp, LPARAM lp) 
         if (captured) {
             cancelDrag();
             arrange();
-            hoverBarLeave();
         }
         return 0;
     }
@@ -384,6 +386,7 @@ void GadgetWindow::fetch(const AccountSpec& a, bool manual) {
 void GadgetWindow::refresh(bool manual) {
     for (auto& row : model.config.rows) fetch(row.account, manual);
     arrange();
+    refreshQuotaTip();
 }
 void GadgetWindow::scheduleAppUpdate() {
     KillTimer(hwnd, appUpdateTimer);
@@ -432,6 +435,7 @@ void GadgetWindow::done(LPARAM message) {
     }
     arrange();
     if (std::holds_alternative<ConsumeResetTask>(*result)) showResetStatus();
+    else if (std::holds_alternative<FetchResult>(*result)) refreshQuotaTip();
     updateTray();
 }
 

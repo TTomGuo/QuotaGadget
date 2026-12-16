@@ -27,7 +27,6 @@ private:
     static constexpr UINT_PTR spinTimer = 3;
     static constexpr UINT_PTR reorderTimer = 4;
     static constexpr UINT_PTR appUpdateTimer = 5;
-    static constexpr UINT_PTR hoverTimer = 6;
     static constexpr UINT_PTR taskbarTimer = 7;
 
     AppModel model;
@@ -52,7 +51,6 @@ private:
     Surface taskbarSurface{true};
     std::wstring taskbarClassName;
     TooltipWindow tooltip;
-    HoverBarWindow hoverBar{tooltip};
     PopupMenuWindow menu;
     Hit pressed;
     POINT start{};
@@ -65,7 +63,6 @@ private:
     bool captured = false;
     bool moved = false;
     bool animating = false;
-    bool hoverCheckPending = false;
     float grabOffset = 0;
     UINT dpi = 96;
     UINT taskbarDpi = 96;
@@ -94,6 +91,7 @@ private:
     void widgetMenu(HWND target, POINT screenPoint);
     void close();
     void clearTip(bool forceArrange = false);
+    void refreshQuotaTip();
     void showResetStatus();
     void updatePointer(Hit target, bool forceArrange = false, HWND window = nullptr);
     void hover(HWND target, LPARAM, const Hit&);
@@ -103,12 +101,7 @@ private:
     void animationFrame(uint64_t now);
     void cancelDrag();
     void moveRow(float clientY);
-    bool showsHoverControls() const;
-    void updateHoverBar();
-    void hideHoverBar();
-    void cancelHoverCheck();
-    void hoverBarLeave();
-    HWND hoverWindow() const;
+    void keyboard(HWND, WPARAM key, bool shift, bool alt);
     bool movable(Action) const;
     void mouseMove(HWND window, LPARAM);
     void mouseUp(HWND window, LPARAM);

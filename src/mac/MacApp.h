@@ -29,7 +29,6 @@ struct MacJob {
 
 @interface GadgetView : TrackedView {
 @public
-    BOOL isBar;
     bool trackingPress, moved;
     NSPoint originAtPress;
     qg::Hit pressed;
@@ -47,12 +46,12 @@ Layout cardLayout(const AppConfig& config, const View& state);
 @public
     std::optional<qg::AppModel> model;
     std::optional<NSPoint> anchorTopLeft, placedTopLeft;
-    qg::Layout layout, toolbar, menuLayout, detail;
+    qg::Layout layout, menuLayout, detail;
     std::vector<std::shared_ptr<MacJob>> jobs;
     bool closing;
     NSStatusItem *statusItem;
-    GadgetView *card, *bar;
-    NSPanel *cardPanel, *barPanel, *tooltip, *menuPanel;
+    GadgetView *card;
+    NSPanel *cardPanel, *tooltip, *menuPanel;
     NSTimer *timer, *appUpdateTimer, *animation;
 @private
     std::optional<qg::Layout> lastMenuBarLayout;
@@ -81,6 +80,6 @@ Layout cardLayout(const AppConfig& config, const View& state);
 - (BOOL)fetchingRow:(const qg::AccountRow*)row;
 - (void)quickMenu:(NSEvent *)event inView:(NSView *)source;
 - (void)hideQuickMenu;
-- (void)showResetStatus;
+- (void)showStatus:(std::wstring_view)message;
 - (void)showResetConfirmation;
 @end

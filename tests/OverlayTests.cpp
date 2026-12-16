@@ -53,16 +53,15 @@ void detailSlots() {
     config.rows.resize(3);
     for (const bool narrow : {false, true}) {
         View view;
-        view.maxWidth = narrow ? 210.f : 400.f;
-        view.scroll = narrow ? 25.f : 0.f;
+        view.maxWidth = narrow ? 160.f : 400.f;
+        view.scroll = narrow ? 52.f : 0.f;
         const auto idle = makeTaskbarLayout(config, view);
         require(!detailRegionRect(idle, -1) && !detailRegionRect(idle, 3), "missing account slots have no anchor");
-        const Rect full[]{{9, 0, 71, 40}, {80, 0, 71, 40}, {151, 0, 71, 40}};
-        const Rect clipped[]{{6, 0, 49, 40}, {55, 0, 71, 40}, {126, 0, 37, 40}};
+        const Rect full[]{{4, 0, 52, 30}, {56, 0, 52, 30}, {108, 0, 52, 30}};
         view.hovered = true;
         for (int row = 0; row < 3; ++row) {
             const auto slot = detailRegionRect(idle, row);
-            require(slot == (narrow ? clipped[row] : full[row]), "slot anchor uses visible horizontal bounds");
+            require(narrow && row == 0 ? !slot : slot == full[row - (narrow ? 1 : 0)], "slot anchor uses visible horizontal bounds");
             view.setPointer({Action::Detail, row, {}});
             const auto hovered = makeTaskbarLayout(config, view);
             require(hovered.width - idle.width == compactControlsWidth - taskbarRestPadding &&
@@ -87,7 +86,7 @@ void hoveredAccountRows() {
                    {{ProviderKind::Antigravity, {}}, {}},
                    {{ProviderKind::Claude, {}}, {}}};
     config.rows[1].quota.windows = {{"Gemini Week", 0, 1000}, {"Claude/GPT Week", 0, 1000}};
-    const auto isHighlight = [](const Item& item) { return item.mark == Mark::Box && item.ink == Ink::Tonal; };
+    const auto isHighlight = [](const Item& item) { return item.mark == Mark::Box && item.ink == Ink::Tonal && item.clipped; };
     for (bool compact : {false, true}) {
         config.compact = compact;
         View view;
@@ -113,7 +112,7 @@ void hoveredAccountRows() {
                         r.x >= viewport.x && r.y >= viewport.y && r.x + r.w <= viewport.x + viewport.w &&
                         r.y + r.h <= viewport.y + viewport.h,
                     "hover highlight is drawn before the selected gauge and fits the viewport");
-            require(r.h == 32 && box->radius == 14, "Compact highlight is a rounded account pill");
+            require(r.h == 26 && box->radius == 12, "Compact highlight is a rounded account pill");
         }
     }
 }
@@ -167,17 +166,17 @@ void accountTooltipTests() {
     const auto freshness = [&](int64_t fetched, std::wstring_view expected) {
         codex.quota.fetchedEpoch = fetched;
         const auto hover = makeAccountHoverLayout(codex, view);
-        const auto cached = std::ranges::find_if(hover.items, [](const Item& i) { return i.text.starts_with(L"Cached"); });
+        const auto cached = std::ranges::find_if(hover.items, [](const Item& i) { return i.text.starts_with(L"Stale"); });
         require(expected.empty() ? cached == hover.items.end() : cached != hover.items.end() && cached->text == expected,
                 "account hover marks only stale quotas and reports the cache age");
     };
     freshness(now + 1, {});
     freshness(now - 900, {});
-    freshness(now - 901, L"Cached · 15m ago");
-    freshness(now - 3599, L"Cached · 59m ago");
-    freshness(now - 3600, L"Cached · 1h ago");
-    freshness(now - 86400, L"Cached · 1d ago");
-    freshness(0, L"Cached");
+    freshness(now - 901, L"Stale · 15m");
+    freshness(now - 3599, L"Stale · 59m");
+    freshness(now - 3600, L"Stale · 1h");
+    freshness(now - 86400, L"Stale · 1d");
+    freshness(0, L"Stale");
 
     const auto localDecember = [](int day) {
         std::tm date{};
@@ -212,13 +211,13 @@ void accountTooltipTests() {
     AccountRow offline{{ProviderKind::Codex, L"synthetic-profile-directory"}, {}};
     offline.quota.error = "Quota unavailable";
     const auto missing = makeAccountHoverLayout(offline, view);
-    require(std::ranges::count(missing.items, L"Quota unavailable", &Item::text) == 1 &&
+    require(std::ranges::count(missing.items, L"Quota unavailable", &Item::text) >= 1 &&
                 std::ranges::none_of(missing.items, [](const Item& i) { return i.text.find(L"synthetic-profile") != i.text.npos; }),
             "unavailable account hover omits the profile directory");
     const std::vector<AccountRow> many{codex, ag, offline, codex, ag, offline};
     const auto full = formatTraySummary(many, 1024);
-    require(full.size() > 127 && full.starts_with(L"Codex (sample) · 5h 86% Wk 66%\nAntigravity · ") &&
-                full.ends_with(L"\nCodex · —"),
+    require(full.size() > 127 && full.starts_with(L"Sync failed · Codex (sample) · 5h 86% Wk 66%\nAntigravity · ") &&
+                full.ends_with(L"\nCodex · Unavailable"),
             "roomy status menu identifies repeated providers and includes the last offline account");
     require(formatTraySummary(many) == formatTraySummary(many, 127), "Windows tray default limit");
     for (size_t limit = 0; limit <= full.size(); ++limit) {
@@ -229,7 +228,7 @@ void accountTooltipTests() {
         } else if (limit && summary != L"…") {
             require(summary.ends_with(L" …"), "truncated tray marks omitted windows");
             const auto prefix = std::wstring_view(summary).substr(0, summary.size() - 2);
-            require(full.starts_with(prefix) && (prefix.ends_with(L'%') || prefix.ends_with(L'—')),
+            require(full.starts_with(prefix) && (prefix.ends_with(L'%') || prefix.ends_with(L"Unavailable") || prefix == L"Sync failed · "),
                     "tray truncates only after a complete window or offline row");
         }
     }

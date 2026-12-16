@@ -275,13 +275,70 @@ int renderAllPreviews(const std::wstring& directory) {
                 if (!compact) {
                     if (!CopyFileW(joinPath(directory, name).c_str(),
                                    joinPath(directory, prefix + L"card.png").c_str(), FALSE)) return 1;
-                    const auto bar = makeHoverBarLayout(light, false, 0);
-                    savePreviewPng(renderer, card, joinPath(directory, prefix + L"radial-hover.png"), &bar,
-                                   {card.width - bar.width, -bar.height});
+                    view.setPointer({Action::Settings, -1, {}});
+                    savePreviewPng(renderer, makeLayout(config, view), joinPath(directory, prefix + L"radial-hover.png"));
+                    view.setPointer({});
                 } else {
                     saveTooltipPreview(renderer, config, view, joinPath(directory, prefix + L"tooltip-compact.png"));
                 }
             }
+            const auto capture = [&](std::wstring_view name, const AppConfig& sample, const View& state) {
+                savePreviewPng(renderer, makeLayout(sample, state),
+                               joinPath(directory, prefix + L"192-" + std::wstring(name) + L".png"));
+            };
+            AppConfig sample;
+            sample.rows = config.rows;
+            auto state = view;
+            for (bool compact : {false, true}) {
+                sample.compact = compact;
+                const std::wstring mode = compact ? L"compact-" : L"normal-";
+                capture(mode + L"fresh", sample, state);
+                for (auto& row : sample.rows) {
+                    row.quota.fetchedEpoch = state.now - 30;
+                    row.quota.error = "Offline. Could not reach the quota service.";
+                }
+                capture(mode + L"failed-30s", sample, state);
+                if (compact) savePreviewPng(renderer, makeAccountHoverLayout(sample.rows.back(), state),
+                    joinPath(directory, prefix + L"192-detail-failed.png"));
+                for (auto& row : sample.rows) {
+                    row.quota.fetchedEpoch = state.now - 901;
+                    row.quota.error.clear();
+                }
+                capture(mode + L"stale-901s", sample, state);
+                sample.rows = config.rows;
+                state.focus = {Action::Detail, 2, {}};
+                capture(mode + L"focus", sample, state);
+                state.focus = {};
+            }
+            sample.setDisplayStyle(DisplayStyle::Taskbar);
+            capture(L"taskbar-rest", sample, state);
+            sample.rows.back().quota.error = "Offline";
+            capture(L"taskbar-failed", sample, state);
+            sample.rows.back().quota.error.clear();
+            sample.rows.back().quota.fetchedEpoch -= 901;
+            capture(L"taskbar-stale", sample, state);
+            sample.rows = config.rows;
+            state.hovered = true;
+            state.setPointer({Action::Detail, 2, {}});
+            capture(L"taskbar-hover", sample, state);
+            state = view;
+            state.barFlyout = true;
+            capture(L"flyout", sample, state);
+            state.setFace(Face::Settings);
+            sample.rows.pop_back();
+            state.undoCount = 1;
+            state.status = L"Removed orbit.";
+            state.manualUpdateFeedback = true;
+            state.appUpdateStatus = L"Up to date";
+            capture(L"settings-undo-success", sample, state);
+            const Hit update{Action::UpdateApp, -1, {}};
+            state.setPointer(update);
+            capture(L"settings-success-hover", sample, state);
+            state.setPointer(update, update);
+            capture(L"settings-success-pressed", sample, state);
+            state.setPointer({});
+            state.focus = {Action::SetOpacity, -1, {}};
+            capture(L"settings-focus", sample, state);
             config.theme = light ? "light" : "dark";
             view.face = Face::Settings;
             savePreviewPng(renderer, makeLayout(config, view), joinPath(directory, prefix + L"settings.png"));

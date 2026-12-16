@@ -47,6 +47,7 @@ ColorF paletteColor(Ink ink, bool light) {
 }
 
 std::wstring_view View::tooltip(Hit target) const {
+    if (target.action == Action::Status) return status;
     if (target.action != Action::UpdateApp || !manualUpdateFeedback) return target.tip;
     if (appUpdateStatus == L"Up to date") return {};
     return appUpdateStatus;
@@ -66,9 +67,21 @@ bool View::setPointer(Hit target, Hit down) {
 }
 void View::setFace(Face next) {
     if (face != next) manualUpdateFeedback = false;
+    focus = {};
     face = next;
-    scroll = 0;
+    scroll = scrollRemainder = 0;
     setPointer({});
+}
+void View::scrollBy(float delta, bool horizontal, float limit) {
+    // Preserve small touchpad deltas while keeping compact rings whole.
+    if (horizontal) {
+        scrollRemainder += delta;
+        delta = std::trunc(scrollRemainder / compactPitch) * compactPitch;
+        scrollRemainder -= delta;
+    }
+    scroll = std::clamp(scroll + delta, 0.f, limit);
+    if ((scroll == 0 && scrollRemainder < 0) || (scroll == limit && scrollRemainder > 0))
+        scrollRemainder = 0;
 }
 
 Mark providerMark(ProviderKind p) {
@@ -105,6 +118,18 @@ void Builder::control(Rect r, Mark m, Action a, const wchar_t* tip, float angle)
     add(m, r, Ink::Secondary).angle = angle;
     region(r, a, tip);
 }
+void Builder::focusRing(const View& v) {
+    if (v.focus.action == Action::Surface) return;
+    for (const auto& region : out.regions) {
+        if (region.hit.action != v.focus.action || region.hit.index != v.focus.index) continue;
+        auto r = region.rect;
+        const float inset = region.hit.action == Action::Detail ? 1.5f : 0.f;
+        r = {r.x + inset, r.y + inset, r.w - 2 * inset, r.h - 2 * inset};
+        clipped = region.clipped;
+        add(Mark::Outline, r, Ink::Accent, inset ? 10.f : 6.f).size = 1.75f;
+        return;
+    }
+}
 void Builder::vertical(float clipTop, float contentHeight, const View& v) {
     out.height = std::min(contentHeight, std::max(94.0f, v.maxHeight));
     out.viewport = {0, clipTop, out.width, out.height - clipTop - 4};
@@ -115,6 +140,14 @@ void Builder::vertical(float clipTop, float contentHeight, const View& v) {
     for (auto& r : out.regions)
         if (r.clipped) r.rect.y -= out.scroll;
     for (auto& c : out.cards) c.y -= out.scroll;
+    if (out.maxScroll > 0) {
+        clipped = false;
+        const float track = out.viewport.h - 8;
+        const float h = std::max(12.f, track * track / (track + out.maxScroll));
+        const float y = clipTop + 4 + (track - h) * out.scroll / out.maxScroll;
+        box({out.width - 5, y, 3, h}, Ink::Secondary, 1.5f);
+    }
+    focusRing(v);
 }
 
 bool Rect::contains(float px, float py) const {
@@ -225,29 +258,6 @@ Layout buildTooltipLayout(std::wstring_view text, bool light, float maxWidth, fl
     result.items.resize(count);
     result.height = y + padding;
     return result;
-}
-
-Layout makeHoverBarLayout(bool light, bool below, float spin, Action hoveredAction, Action pressedAction, bool barFlyout) {
-    Builder bar(light);
-    bar.out.width = hoverBarWidth;
-    bar.out.height = hoverBarHeight;
-    bar.out.glass = false;
-    const float y = below ? 4.0f : 0.0f;
-    bar.box({0, y, hoverBarWidth, 22}, Ink::Glass, 11);
-
-    float x = 5;
-    const auto control = [&](Mark mark, Action action, const wchar_t* label, float angle = 0) {
-        if (hoveredAction == action)
-            bar.add(Mark::Box, {x + 1, y + 2, 20, 18}, light ? Ink::Tonal : Ink::Elevated, 7).opacity =
-                pressedAction == action ? .65f : 1.f;
-        bar.control({x, y, 22, 22}, mark, action, label, angle);
-        x += 22;
-    };
-    control(Mark::Refresh, Action::Refresh, L"Refresh", spin);
-    if (barFlyout) control(Mark::Expand, Action::ModeNormal, L"Float");
-    else control(Mark::Collapse, Action::ModeCompact, L"Compact");
-    control(Mark::Gear, Action::Settings, L"Settings");
-    return std::move(bar.out);
 }
 
 } // namespace qg

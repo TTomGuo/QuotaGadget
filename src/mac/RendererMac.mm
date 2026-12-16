@@ -57,6 +57,7 @@ NSAttributedString* attributed(const Item& item) {
     return [[NSAttributedString alloc] initWithString:text ?: @""
                                           attributes:@{NSFontAttributeName: font,
                                                        NSParagraphStyleAttributeName: paragraph,
+                                                       NSKernAttributeName: @(item.tracking),
                                                        (__bridge NSString*)kCTForegroundColorFromContextAttributeName: @YES}];
 }
 
@@ -311,6 +312,13 @@ void drawLayout(CGContextRef context, const Layout& layout) {
         if (item.rgb) rgb(context, *item.rgb);
         else ink(context, item.ink, layout.light);
         switch (item.mark) {
+        case Mark::Outline: {
+            auto path = owned(CGPathCreateWithRoundedRect(bounds(item.rect), item.radius, item.radius, nullptr));
+            CGContextSetLineWidth(context, item.size);
+            CGContextAddPath(context, path.get());
+            CGContextStrokePath(context);
+            break;
+        }
         case Mark::Box:
             fillRounded(context, bounds(item.rect), item.radius);
             break;

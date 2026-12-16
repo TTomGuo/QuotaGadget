@@ -42,36 +42,6 @@ private:
     RECT shownOwner{}, shownWork{};
 };
 
-struct HoverBarPlacement {
-    RECT rect;
-    bool below;
-};
-HoverBarPlacement placeHoverBarRect(RECT card, RECT work, LONG barWidth, LONG barHeight);
-
-class HoverBarWindow : public PopupHost {
-public:
-    static constexpr UINT pointer = WM_APP + 5;
-    static constexpr UINT selected = WM_APP + 6;
-    explicit HoverBarWindow(TooltipWindow& tooltips) : tooltip(tooltips) {}
-    void show(HWND owner, UINT dpi, bool light, float spin, bool topmost, bool flyout = false);
-    void hide();
-
-private:
-    friend class PopupHost;
-    LRESULT message(UINT, WPARAM, LPARAM);
-    Hit hit(LPARAM) const;
-    bool paint(bool commit = false);
-    void setPointer(Action over, Action down = Action::Surface);
-    HWND owner{};
-    TooltipWindow& tooltip;
-    HoverBarPlacement placement{};
-    Layout layout;
-    UINT dpi = 0;
-    float spin = 0;
-    Action hovered = Action::Surface, pressed = Action::Surface;
-    bool topmost = false, barFlyout = false;
-};
-
 namespace test { void popupMouseActions(); void resetMenuFixture(const std::wstring&, const AccountSpec&); }
 
 Layout makePopupMenuLayout(Surface&, const MenuItems&, bool light, UINT dpi, int active = -1);

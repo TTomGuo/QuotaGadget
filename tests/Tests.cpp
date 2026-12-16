@@ -39,6 +39,8 @@ void antigravityTests();
 void providerLoginTests();
 void layoutTests();
 void radialLayoutTests();
+void compactLimitTests();
+void freshnessTests();
 void reorderTests();
 void appVersionTests();
 void appUpdateSettingsTests();
@@ -98,7 +100,7 @@ static int bench() {
     open(0, card);
     open(1, makeLayout(taskbar, view));
     open(2, makeAccountHoverLayout(config.rows.front(), view));
-    open(3, makeHoverBarLayout(false, false, 0));
+    open(3, makeSettingsLayout(config, view));
     open(4, makePopupMenuLayout(surfaces[4], buildWidgetContextMenu(false), false, 96));
     PROCESS_MEMORY_COUNTERS_EX mem{};
     check(K32GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&mem),
@@ -162,6 +164,8 @@ int runAll() {
                           {"isolated provider login", providerLoginTests},
 #endif
                           {"radial layout", radialLayoutTests},
+                          {"limiting pools and strip geometry", compactLimitTests},
+                          {"immediate failure, stale and recovery", freshnessTests},
                           {"animated Settings reorder", reorderTests},
                           {"app version precedence", appVersionTests},
                           {"app update settings", appUpdateSettingsTests},

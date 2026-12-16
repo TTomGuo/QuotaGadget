@@ -33,7 +33,7 @@ void windowChrome() {
     {
         Popup peer;
         Surface main, secondary;
-        auto frame = makeHoverBarLayout(false, false, 0);
+        auto frame = makeLayout({}, {});
         require(main.paint(popup.hwnd, frame, 96) && secondary.paint(peer.hwnd, frame, 96), "paint sibling surfaces");
         if (!main.isLayered() && !secondary.isLayered()) {
             auto shared = GraphicsContext::acquire();
@@ -48,7 +48,7 @@ void windowChrome() {
         Popup peer;
         SetWindowLongPtrW(peer.hwnd, GWL_EXSTYLE, WS_EX_TOOLWINDOW | WS_EX_LAYERED);
         Surface layered(true);
-        auto frame = makeHoverBarLayout(false, false, 0);
+        auto frame = makeLayout({}, {});
         require(layered.paint(peer.hwnd, frame, 96), "prime the layered frame");
         const auto red = RGB(255, 0, 0);
         const auto markBuffer = [&] {
@@ -79,9 +79,7 @@ void windowChrome() {
         require(tooltip.visible(), "tooltip shown before its owner closes");
     }
     require(!tooltip.visible(), "owner destruction clears native popup state");
-    HoverBarWindow bar(tooltip);
     const UINT dpi = GetDpiForWindow(popup.hwnd);
-    bar.show(popup.hwnd, dpi, false, 0, false);
     const auto popupFor = [&](const PopupHost& host) {
         HWND toolbar = GetWindow(popup.hwnd, GW_HWNDPREV);
         while (toolbar && !host.ownsPointWindow(toolbar)) toolbar = GetWindow(toolbar, GW_HWNDPREV);
@@ -104,36 +102,6 @@ void windowChrome() {
         require(GetWindowRect(popupFor(tooltip), &rect) && rect.right - rect.left == 140, "rich content replaces text");
         tooltip.hide();
     }
-    const auto toolbar = popupFor(bar);
-    require(toolbar && bar.visible(), "create native toolbar for a hidden test owner");
-    const auto point = [](int x, UINT scale) { return MAKELPARAM(MulDiv(x, scale, 96), MulDiv(12, scale, 96)); };
-    const auto settings = point(60, dpi), mode = point(38, dpi), refresh = point(16, dpi);
-    const auto selection = [&](bool dispatch = false) {
-        MSG msg{};
-        if (!PeekMessageW(&msg, popup.hwnd, HoverBarWindow::selected, HoverBarWindow::selected, PM_REMOVE))
-            return Action::Surface;
-        if (dispatch) DispatchMessageW(&msg);
-        return static_cast<Action>(msg.wParam);
-    };
-    SendMessageW(toolbar, WM_MOUSEMOVE, 0, settings);
-    SendMessageW(toolbar, WM_LBUTTONUP, 0, settings);
-    SendMessageW(toolbar, WM_LBUTTONDOWN, MK_LBUTTON, settings);
-    SendMessageW(toolbar, WM_MOUSEMOVE, MK_LBUTTON, refresh);
-    SendMessageW(toolbar, WM_LBUTTONUP, 0, settings);
-    SendMessageW(toolbar, WM_LBUTTONDOWN, MK_LBUTTON, settings);
-    SendMessageW(toolbar, WM_CANCELMODE, 0, 0);
-    SendMessageW(toolbar, WM_LBUTTONUP, 0, settings);
-    SendMessageW(toolbar, WM_LBUTTONDOWN, MK_LBUTTON, settings);
-    SendMessageW(toolbar, WM_MOUSELEAVE, 0, 0);
-    SendMessageW(toolbar, WM_LBUTTONUP, 0, settings);
-    require(selection() == Action::Surface, "toolbar rejects unpaired, dragged-off and cancelled releases");
-    SendMessageW(toolbar, WM_LBUTTONDOWN, MK_LBUTTON, mode);
-    SendMessageW(toolbar, WM_LBUTTONUP, 0, mode);
-    require(selection() == Action::ModeCompact, "floating toolbar posts Compact from its middle slot");
-    SendMessageW(toolbar, WM_LBUTTONDOWN, MK_LBUTTON, settings);
-    SendMessageW(toolbar, WM_LBUTTONUP, 0, settings);
-    require(selection() == Action::Settings, "toolbar posts the matching Settings click");
-    bar.hide();
 
     struct SettingsFixture {
         std::wstring home = joinPath(temporaryDirectory(), randomPathId());
@@ -205,7 +173,7 @@ void windowChrome() {
     card.model.config.compact = false;
     card.model.view.setFace(Face::Settings);
     hoverAction(Action::ReorderAccount);
-    require(!card.tooltip.visible(), "Settings reorder-row hover dismisses account detail");
+    require(card.tooltip.visible(), "Settings grip describes reordering");
 
     MONITORINFO monitor{sizeof(monitor), {}, {}, 0};
     require(GetMonitorInfoW(MonitorFromWindow(popup.hwnd, MONITOR_DEFAULTTONEAREST), &monitor) != FALSE,
@@ -305,11 +273,6 @@ void windowChrome() {
             require(SetWindowPos(peer.hwnd, HWND_TOPMOST, 0, 0, 0, 0,
                                  SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) && peerAbove() && topmost(),
                     "another topmost window can cover the card without demoting it");
-            card.updateHoverBar();
-            require(card.hoverBar.visible(), "show the card's hover bar");
-            SendMessageW(popup.hwnd, WM_TIMER, GadgetWindow::clockTimer, 0);
-            require(peerAbove(), "clock does not raise the card while its hover bar is open");
-            card.hideHoverBar();
             SendMessageW(popup.hwnd, WM_TIMER, GadgetWindow::clockTimer, 0);
             require(!peerAbove(), "clock raises a covered card even if its topmost style was retained");
             ShowWindow(peer.hwnd, SW_HIDE);
@@ -354,7 +317,7 @@ void windowChrome() {
     SendMessageW(popup.hwnd, WM_MOUSEHOVER, 0, at(25));
     for (auto target : {inlineRefresh, inlineTaskbar, inlineRefresh}) {
         SendMessageW(popup.hwnd, WM_MOUSEMOVE, 0, target);
-        require(card.tooltip.visible() && !card.hoverBar.visible() && card.model.view.hoveredRow == -1 &&
+        require(card.tooltip.visible() && card.model.view.hoveredRow == -1 &&
                     card.model.view.hoveredAction == card.hit(target).action,
                 "Compact control hover replaces the account tip without opening the floating bar");
     }
@@ -400,12 +363,58 @@ void windowChrome() {
         SendMessageW(popup.hwnd, WM_LBUTTONDOWN, MK_LBUTTON, pos);
         SendMessageW(popup.hwnd, WM_LBUTTONUP, 0, pos);
     };
+    const auto key = [&](WPARAM k, bool shift = false, bool alt = false) {
+        card.keyboard(popup.hwnd, k, shift, alt);
+        return card.model.view.focus.action;
+    };
+    const auto noDrag = [&](HWND target, LPARAM p) {
+        SendMessageW(target, WM_LBUTTONDOWN, MK_LBUTTON, p);
+        SendMessageW(target, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(0, 0));
+        require(!card.moved && !card.model.view.reorder.dragging(), "control press cannot drag or reorder");
+        SendMessageW(target, WM_CANCELMODE, 0, 0);
+    };
+    for (auto action : {Action::Done, Action::Account, Action::Remove, Action::ThemeDark,
+                        Action::AlwaysOnTop, Action::ToggleStartup, Action::Quit}) {
+        const auto it = std::ranges::find_if(card.layout.regions, [=](const Region& r) { return r.hit.action == action; });
+        require(it != card.layout.regions.end(), "Settings drag fixture has its control");
+        const auto r = it->rect;
+        noDrag(popup.hwnd, MAKELPARAM(card.pixels(r.x + r.w / 2), card.pixels(r.y + r.h / 2)));
+    }
+    require(key(VK_TAB) == Action::Done && key(VK_DOWN) == Action::Account && key(VK_TAB) == Action::Remove &&
+            key(VK_TAB, true) == Action::Account && key(VK_END) == Action::Quit && key(VK_HOME) == Action::Done,
+            "Settings Tab, arrows and endpoints follow visible control order");
+    card.model.view.focus = {Action::SetOpacity, -1, {}};
+    key(VK_HOME);
+    key(VK_RIGHT);
+    key(VK_LEFT, true);
+    require(card.model.config.opacity == 4, "slider arrow steps are 5 and shifted 1");
+    key(VK_END);
+    key(VK_RIGHT);
+    require(card.model.config.opacity == 100, "slider clamps at End");
+    card.model.view.focus = {Action::ThemeAuto, -1, {}};
+    require(key(VK_RIGHT) == Action::ThemeLight && card.model.config.theme == "light" &&
+            key(VK_LEFT) == Action::ThemeAuto && card.model.config.theme == "auto", "theme arrows persist choices");
+    card.model.config.rows.push_back({{ProviderKind::Antigravity, {}}, {}});
+    card.arrange();
+    key(VK_HOME);
+    key(VK_TAB);
+    key(VK_DOWN, false, true);
+    require(card.model.view.focus.index == 1 && card.model.config.rows[1].account.provider == ProviderKind::Claude,
+            "Alt+Down moves the focused account with its focus");
+    key(VK_UP, false, true);
+    key(VK_DELETE);
+    require(card.model.view.undoCount == 1 && card.model.config.rows.size() == 1, "Delete removes the selected row");
+    card.model.view.focus = {Action::UndoRemove, -1, {}};
+    key(VK_SPACE);
+    require(card.model.config.rows.size() == 2, "Space activates Undo");
+    card.model.config.rows.pop_back();
+    card.arrange();
     clickSettings(Action::Remove);
     clickSettings(Action::UndoRemove);
-    require(card.model.config.rows.size() == 1 && !card.model.view.canUndoRemove, "native Undo restores the row");
+    require(card.model.config.rows.size() == 1 && !card.model.view.undoCount, "native Undo restores the row");
     clickSettings(Action::Remove);
     card.activate({Action::ToggleCompact, -1, {}});
-    require(card.model.view.face == Face::Gadget && !card.model.view.canUndoRemove && card.model.view.status.empty(),
+    require(card.model.view.face == Face::Gadget && !card.model.view.undoCount && card.model.view.status.empty(),
             "leaving Settings via Compact forgets Undo");
 
     // Taskbar geometry, horizontal offset clamping, fullscreen shell filters, dragging and mode switching.
@@ -519,28 +528,33 @@ void windowChrome() {
         card.model.config.taskbarOffset.reset();
         card.arrange(true);
         const auto clickMode = [&](Action expected) {
-            card.updateHoverBar();
-            const auto modeToolbar = popupFor(card.hoverBar);
-            require(modeToolbar && card.hoverBar.visible(), "create the native mode toolbar");
-            const auto spot = point(38, card.dpi);
-            SendMessageW(modeToolbar, WM_LBUTTONDOWN, MK_LBUTTON, spot);
-            SendMessageW(modeToolbar, WM_LBUTTONUP, 0, spot);
-            require(selection(true) == expected, "middle slot dispatches the expected mode action");
+            const auto spot = MAKELPARAM(card.pixels(203), card.pixels(16));
+            require(card.hit(spot).action == expected, "pinned middle slot has expected mode action");
+            SendMessageW(popup.hwnd, WM_LBUTTONDOWN, MK_LBUTTON, spot);
+            SendMessageW(popup.hwnd, WM_LBUTTONUP, 0, spot);
         };
         card.model.config.rows.push_back({{ProviderKind::Antigravity, {}}, {}});
         card.model.config.rows.front().quota.windows = {{"Gemini 5h", 14, 0}};
+        require(key(VK_HOME) == Action::Freshness && card.tooltip.visible() && key(VK_TAB) == Action::Refresh &&
+                key(VK_TAB) == Action::ModeCompact && key(VK_TAB) == Action::Settings && key(VK_END) == Action::Detail,
+                "Normal keyboard route includes freshness, three controls and the card");
+        for (int x : {30, 178, 203, 228}) noDrag(popup.hwnd, at(static_cast<float>(x)));
         clickMode(Action::ModeCompact);
-        require(card.model.config.displayStyle() == DisplayStyle::Compact && !card.hoverBar.visible(),
+        require(card.model.config.displayStyle() == DisplayStyle::Compact,
                 "Normal toolbar click switches to the Compact pill");
+        require(key(VK_HOME) == Action::Detail && card.tooltip.visible() &&
+                key(VK_RIGHT) == Action::Refresh && key(VK_END) == Action::ModeTaskbar, "Compact keyboard route");
+        noDrag(popup.hwnd, at(card.layout.width - 36));
+        noDrag(popup.hwnd, at(card.layout.width - 14));
         const auto dockPoint = at(card.layout.width - 14);
         SendMessageW(popup.hwnd, WM_LBUTTONDOWN, MK_LBUTTON, dockPoint);
         SendMessageW(popup.hwnd, WM_LBUTTONUP, 0, dockPoint);
         require(card.model.config.taskbar && card.model.config.displayStyle() == DisplayStyle::Taskbar &&
                     card.taskbarHwnd != nullptr && IsWindow(card.taskbarHwnd) &&
-                    !IsWindowVisible(popup.hwnd) && card.taskbarLayout.height == 40 && card.movable(Action::Surface),
+                    !IsWindowVisible(popup.hwnd) && card.taskbarLayout.height == 30 && card.movable(Action::Surface),
                 "switching to Taskbar hides the floating card and creates the horizontally draggable taskbar strip");
-        require(SendMessageW(card.taskbarHwnd, WM_MOUSEACTIVATE, 0, 0) == MA_NOACTIVATE,
-                "clicking the taskbar strip does not activate it");
+        require(SendMessageW(card.taskbarHwnd, WM_MOUSEACTIVATE, 0, 0) == MA_ACTIVATE,
+                "clicking the taskbar strip permits keyboard focus");
 
         const auto stripWidth = [&] {
             RECT rect{};
@@ -551,6 +565,12 @@ void windowChrome() {
         SendMessageW(card.taskbarHwnd, WM_MOUSEHOVER, 0, stripAt(25));
         checkRichHover(card.taskbarDpi);
         const LONG restWidth = stripWidth();
+        SendMessageW(card.taskbarHwnd, WM_KEYDOWN, VK_TAB, 0);
+        require(card.stripView.focus.action == Action::Detail && card.tooltip.visible() && stripWidth() > restWidth,
+                "Tab expands the resting strip and shows account detail");
+        SendMessageW(card.taskbarHwnd, WM_KEYDOWN, VK_END, 0);
+        require(card.stripView.focus.action == Action::ModeNormal, "End reaches strip Float");
+        SendMessageW(card.taskbarHwnd, WM_KEYDOWN, VK_ESCAPE, 0);
         const auto padding = stripAt(3); // Surface hit both before and after entering.
         SendMessageW(card.taskbarHwnd, WM_MOUSEMOVE, 0, padding);
         require(stripWidth() > restWidth &&
@@ -561,6 +581,8 @@ void windowChrome() {
         require(stripWidth() == restWidth && card.taskbarLayout.glassOpacity == 0,
                 "leaving taskbar padding immediately restores the transparent rest width");
         SendMessageW(card.taskbarHwnd, WM_MOUSEMOVE, 0, padding);
+        noDrag(card.taskbarHwnd, stripAt(card.taskbarLayout.width - 36));
+        noDrag(card.taskbarHwnd, stripAt(card.taskbarLayout.width - 14));
         SendMessageW(card.taskbarHwnd, WM_LBUTTONDOWN, MK_LBUTTON, stripAt(card.taskbarLayout.width - 14));
         SendMessageW(card.taskbarHwnd, WM_LBUTTONUP, 0, stripAt(-10));
         require(card.model.config.taskbar && card.taskbarHwnd && stripWidth() == restWidth && card.taskbarLayout.glassOpacity == 0,
@@ -604,9 +626,9 @@ void windowChrome() {
                         GetWindowRect(strip, &stripResting) != FALSE,
                     "read resting frames with the taskbar flyout open");
             SendMessageW(strip, WM_MOUSEMOVE, 0, padding);
-            require(card.taskbarLayout.width == restingDip + 41 && stripWidth() == card.pixels(restingDip + 41, strip) &&
+            require(card.taskbarLayout.width == restingDip + 38 && stripWidth() == card.pixels(restingDip + 38, strip) &&
                         GetWindowRect(popup.hwnd, &hovered) != FALSE && EqualRect(&resting, &hovered),
-                    "the open flyout keeps the exact same frame when hover widens the strip by 41 DIP");
+                    "the open flyout keeps the exact same frame when hover widens the strip by 38 DIP");
             require(GetWindowRect(strip, &stripHovered) != FALSE && stripHovered.left == stripResting.left,
                     "hover leaves the strip origin fixed even at the right placement limit");
             SendMessageW(strip, WM_MOUSELEAVE, 0, 0);
@@ -617,7 +639,7 @@ void windowChrome() {
         toggle(downPt);
         require(card.model.view.barFlyout && card.layout.width == normalCardWidth && IsWindowVisible(popup.hwnd) &&
                     card.taskbarHwnd == strip, "strip body opens a Normal flyout without replacing the strip");
-        SendMessageW(popup.hwnd, WM_MOUSEHOVER, 0, at(25));
+        SendMessageW(popup.hwnd, WM_MOUSEHOVER, 0, MAKELPARAM(card.pixels(25), card.pixels(60)));
         require(!card.tooltip.visible(), "anchored Normal flyout does not duplicate the hovered card");
         verifyPinnedFlyout();
         SendMessageW(popup.hwnd, WM_KEYDOWN, VK_ESCAPE, 0);
@@ -697,11 +719,13 @@ void windowChrome() {
                 "switching to Normal restores the large floating card");
         card.activate({Action::ModeTaskbar, -1, {}});
         card.activate({Action::ToggleFlyout, -1, {}});
-        SendMessageW(popup.hwnd, WM_LBUTTONDOWN, MK_LBUTTON, downPt);
+        const auto body = MAKELPARAM(card.pixels(25), card.pixels(60));
+        require(card.hit(body).action == Action::Detail, "drag from flyout body below pinned controls");
+        SendMessageW(popup.hwnd, WM_LBUTTONDOWN, MK_LBUTTON, body);
         SendMessageW(popup.hwnd, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(card.pixels(80), card.pixels(-80)));
         RECT drop{}, detached{};
         GetWindowRect(popup.hwnd, &drop);
-        SendMessageW(popup.hwnd, WM_LBUTTONUP, 0, downPt);
+        SendMessageW(popup.hwnd, WM_LBUTTONUP, 0, body);
         require(!card.taskbarHwnd && card.model.config.displayStyle() == DisplayStyle::Normal &&
                     GetWindowRect(popup.hwnd, &detached) && EqualRect(&drop, &detached) &&
                     loadConfigFile(config).left == card.model.config.left,
@@ -764,16 +788,16 @@ void resetMenuFixture(const std::wstring& home, const AccountSpec& account) {
         card.model.config.compact = compact;
         card.layout = makeLayout(card.model.config, card.model.view);
         const auto rowPoint = compact ? MAKELPARAM(card.pixels(94), card.pixels(20))
-                                      : MAKELPARAM(card.pixels(25), card.pixels(90));
+                                      : MAKELPARAM(card.pixels(25), card.pixels(140));
         bool above = false;
         const auto checkClearance = [&] {
             if (!compact) return;
             RECT frame{}, pill{};
             require(GetWindowRect(resetPopup, &frame) && GetWindowRect(popup.hwnd, &pill),
                     "read the native Compact popup and pill frames");
-            require(pill.bottom - pill.top == 40 && (above ? pill.top - frame.bottom : frame.top - pill.bottom) == 6 &&
+            require(pill.bottom - pill.top == 30 && (above ? pill.top - frame.bottom : frame.top - pill.bottom) == 6 &&
                     frame.left >= monitor.rcWork.left && frame.right <= monitor.rcWork.right,
-                    "Compact menu stays six DIP clear of the 40 DIP pill and inside the work area");
+                    "Compact menu stays six DIP clear of the 30 DIP pill and inside the work area");
         };
         const auto open = [&] {
             const auto* row = card.model.selectResetRow(card.hit(rowPoint));
@@ -782,8 +806,8 @@ void resetMenuFixture(const std::wstring& home, const AccountSpec& account) {
             menu.layout = makePopupMenuLayout(menu.surface, menu.items, false, menu.dpi);
             if (compact) {
                 const auto& work = monitor.rcWork;
-                const LONG y = above ? work.bottom - 40 : work.top;
-                SetWindowPos(popup.hwnd, nullptr, work.left + 8, y, static_cast<int>(card.layout.width), 40,
+                const LONG y = above ? work.bottom - 30 : work.top;
+                SetWindowPos(popup.hwnd, nullptr, work.left + 8, y, static_cast<int>(card.layout.width), 30,
                              SWP_NOACTIVATE | SWP_NOZORDER);
                 RECT pill{};
                 require(GetWindowRect(popup.hwnd, &pill) != FALSE, "read Compact anchor");
@@ -869,7 +893,6 @@ void resetMenuFixture(const std::wstring& home, const AccountSpec& account) {
                 card.model.options.isolated = false;
                 card.model.view.status.clear();
                 card.clearTip();
-                card.hideHoverBar();
             }
         }
         ShowWindow(popup.hwnd, SW_HIDE);

@@ -55,11 +55,14 @@ void AppModel::saveCacheChecked() {
 
 bool AppModel::insertAccountRow(const AccountSpec& account, bool* cancelReorder) {
     if (config.findAccount(account) != config.rows.end()) return false;
-    clearUndoRemove(true);
     if (cancelReorder) *cancelReorder = true;
     view.reorder.clear();
     config.rows.push_back({account, {}});
-    if (saveConfigChecked()) return true;
+    if (saveConfigChecked()) {
+        if (std::erase_if(removedRows, [&](const auto& entry) { return entry.row.account == account; }))
+            updateUndoStatus();
+        return true;
+    }
     config.rows.pop_back();
     return false;
 }
@@ -67,60 +70,61 @@ void AppModel::removeAccountRow(int index) {
     if (index < 0 || static_cast<size_t>(index) >= config.rows.size()) return;
     view.reorder.clear();
     auto& rows = config.rows;
-    clearUndoRemove();
-    const auto label = utf8ToWide(shortAccountLabel(rows, static_cast<size_t>(index)));
     auto removed = std::move(rows[index]);
     auto next = rows.erase(rows.begin() + index);
     if (!saveConfigChecked()) {
         rows.insert(next, std::move(removed));
         return;
     }
+    removedRows.push_back({std::move(removed), static_cast<size_t>(index)});
+    updateUndoStatus();
     saveCacheChecked();
-    lastRemoved = RemovedAccount{std::move(removed), static_cast<size_t>(index)};
-    view.canUndoRemove = true;
-    view.status = L"Removed " + label + L".";
 }
-void AppModel::clearUndoRemove(bool clearStatus) {
-    if (clearStatus && view.canUndoRemove) view.status.clear();
-    lastRemoved.reset();
-    view.canUndoRemove = false;
+void AppModel::updateUndoStatus() {
+    view.undoCount = removedRows.size();
+    view.status.clear();
+    if (!removedRows.empty()) {
+        const auto& row = removedRows.back().row;
+        const auto& email = row.quota.email;
+        view.status = L"Removed " + utf8ToWide(email.empty() ? providerName(row.account.provider) :
+                                              email.substr(0, email.find('@'))) + L".";
+    }
 }
 bool AppModel::undoRemoveAccount() {
+    if (removedRows.empty()) return false;
     auto& rows = config.rows;
-    if (!lastRemoved || config.findAccount(lastRemoved->row.account) != rows.end()) {
-        clearUndoRemove(true);
-        return false;
-    }
-    const auto restored = rows.insert(rows.begin() + std::min(lastRemoved->index, rows.size()), std::move(lastRemoved->row));
+    const auto& entry = removedRows.back();
+    const auto restored = rows.insert(rows.begin() + std::min(entry.index, rows.size()), entry.row);
     view.reorder.clear();
     if (!saveConfigChecked()) {
         rows.erase(restored);
-        clearUndoRemove();
         return false;
     }
+    removedRows.pop_back();
+    updateUndoStatus();
     saveCacheChecked();
-    clearUndoRemove(true);
     return true;
+}
+bool AppModel::moveAccount(int from, int to) {
+    const int count = static_cast<int>(config.rows.size());
+    if (from < 0 || to < 0 || from >= count || to >= count) return false;
+    if (from == to) return true;
+    ReorderState::moveToSlot(config.rows, from, to);
+    if (saveConfigChecked()) return true;
+    ReorderState::moveToSlot(config.rows, to, from);
+    return false;
 }
 void AppModel::commitAccountReorder(uint64_t now) {
     auto& drag = view.reorder;
     if (!drag.dragging()) return;
     int from = drag.lifted(), to = drag.target();
-    bool saved = true;
-    if (from != to) {
-        ReorderState::moveToSlot(config.rows, from, to);
-        saved = saveConfigChecked();
-        if (saved) clearUndoRemove(true);
-        else ReorderState::moveToSlot(config.rows, to, from);
-    }
-    drag.finish(saved, now);
+    drag.finish(moveAccount(from, to), now);
 }
 
 std::optional<AddAccountResult> AppModel::prepareAddAccount(ProviderKind provider) {
     if (view.signingIn) return {};
     AccountSpec local{provider, defaultProfileDir(provider)};
     if (provider != ProviderKind::Codex && config.hasProvider(provider)) return {};
-    clearUndoRemove(true);
     if (options.isolated) {
         view.status = L"Sign-in is unavailable in isolated mode.";
         return {};
@@ -307,7 +311,10 @@ ActionEffects AppModel::applyAction(Hit hit, bool canDock, bool rollbackThemeOnF
     }
     case Action::Done:
         effects.cancelReorder = true;
-        clearUndoRemove(true);
+        if (view.undoCount) {
+            removedRows.clear();
+            updateUndoStatus();
+        }
         view.setFace(Face::Gadget);
         effects.showFloatingCard = !config.taskbar;
         break;

@@ -35,7 +35,7 @@ void popupMouseActions() {
     const auto row = [](int y) { return MAKELPARAM(20, y); };
     const auto refresh = row(20), settings = row(108), divider = row(121), quit = row(178);
     SendMessageW(popup, WM_MOUSEMOVE, 0, settings);
-    require(GetCursor() == LoadCursorW(nullptr, IDC_HAND), "menu action uses hand during capture");
+    require(GetCursor() == LoadCursorW(nullptr, IDC_ARROW), "menu action uses arrow during capture");
     SendMessageW(popup, WM_MOUSEMOVE, 0, divider);
     require(GetCursor() == LoadCursorW(nullptr, IDC_ARROW), "menu separator uses arrow during capture");
     SendMessageW(popup, WM_LBUTTONUP, 0, quit);
