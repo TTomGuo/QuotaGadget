@@ -62,12 +62,8 @@ void PreviewBitmap::save(const std::wstring& path, float dpi) {
 }
 
 namespace {
-void savePreviewPng(Renderer& renderer, const Layout& layout, const std::wstring& path,
-                    const Layout* popup = nullptr, D2D1_POINT_2F offset = {}, float dpi = 192) {
-    const float x = std::min(0.0f, offset.x), y = std::min(0.0f, offset.y);
-    const float width = std::max(layout.width, popup ? offset.x + popup->width : 0) - x;
-    const float height = std::max(layout.height, popup ? offset.y + popup->height : 0) - y;
-    PreviewBitmap image(width, height, dpi);
+void savePreviewPng(Renderer& renderer, const Layout& layout, const std::wstring& path, float dpi = 192) {
+    PreviewBitmap image(layout.width, layout.height, dpi);
     auto& target = image.target;
     target->BeginDraw();
     target->Clear(D2D1::ColorF(0, 0));
@@ -75,17 +71,8 @@ void savePreviewPng(Renderer& renderer, const Layout& layout, const std::wstring
     ComPtr<ID2D1SolidColorBrush> backdrop;
     check(target->CreateSolidColorBrush(
         d2dColor(layout.light ? Ink::LightTaskbar : Ink::DarkTaskbar, layout.light), &backdrop));
-    target->SetTransform(D2D1::Matrix3x2F::Translation(-x, -y));
     target->FillRoundedRectangle(rounded({0, 0, layout.width, layout.height}, layout.cornerRadius), backdrop.Get());
-    auto hr = renderer.draw(target.Get(), layout);
-    if (SUCCEEDED(hr) && popup) {
-        target->SetTransform(D2D1::Matrix3x2F::Translation(offset.x - x, offset.y - y));
-        const auto shape = popup->glass
-                               ? rounded({0, 0, popup->width, popup->height}, popup->cornerRadius)
-                               : rounded(popup->items.front().rect, popup->items.front().radius);
-        target->FillRoundedRectangle(shape, backdrop.Get());
-        hr = renderer.draw(target.Get(), *popup);
-    }
+    const auto hr = renderer.draw(target.Get(), layout);
     check(target->EndDraw());
     check(hr);
     renderer.detach();
@@ -149,20 +136,6 @@ void saveOpacityShowcase(Renderer& renderer, const std::wstring& path) {
     check(target->EndDraw());
     renderer.detach();
     image.save(path, dpi);
-}
-
-void saveTooltipPreview(Renderer& renderer, const AppConfig& config, View view,
-                        const std::wstring& path) {
-    view.hoveredRow = 1;
-    const auto card = makeLayout(config, view);
-    const auto popup = makeAccountHoverLayout(config.rows[1], view);
-    const auto pixels = [](float dip) { return static_cast<LONG>(std::ceil(dip * 2)); };
-    const LONG x = 200, y = 200;
-    const auto slot = detailRegionRect(card, 1).value();
-    const ScreenEdges<LONG> owner{x + pixels(slot.x), y, x + pixels(slot.x + slot.w), y + pixels(card.height)};
-    const auto origin = placeTooltipOrigin(owner, {0, 0, 2000, 1600}, {}, pixels(popup.width), pixels(popup.height),
-                                           pixels(8), TooltipPlacement::HorizontalBar);
-    savePreviewPng(renderer, card, path, &popup, {(origin.x - x) / 2.0f, (origin.y - y) / 2.0f});
 }
 } // namespace
 
@@ -276,8 +249,6 @@ int renderAllPreviews(const std::wstring& directory) {
                     view.setPointer({Action::Settings, -1, {}});
                     savePreviewPng(renderer, makeLayout(config, view), joinPath(directory, prefix + L"radial-hover.png"));
                     view.setPointer({});
-                } else {
-                    saveTooltipPreview(renderer, config, view, joinPath(directory, prefix + L"tooltip-compact.png"));
                 }
             }
             const auto capture = [&](std::wstring_view name, const AppConfig& sample, const View& state) {
@@ -296,8 +267,6 @@ int renderAllPreviews(const std::wstring& directory) {
                     row.quota.error = "Offline. Could not reach the quota service.";
                 }
                 capture(mode + L"failed-30s", sample, state);
-                if (compact) savePreviewPng(renderer, makeAccountHoverLayout(sample.rows.back(), state),
-                    joinPath(directory, prefix + L"192-detail-failed.png"));
                 for (auto& row : sample.rows) {
                     row.quota.fetchedEpoch = state.now - 901;
                     row.quota.error.clear();
@@ -319,8 +288,6 @@ int renderAllPreviews(const std::wstring& directory) {
             state.hovered = true;
             state.setPointer({Action::Detail, 2, {}});
             capture(L"taskbar-hover", sample, state);
-            savePreviewPng(renderer, makeAccountHoverLayout(sample.rows.back(), state, true),
-                           joinPath(directory, prefix + L"192-detail-antigravity.png"));
             state = view;
             savePreviewPng(renderer, makeMenuBarLayout(sample, state),
                            joinPath(directory, prefix + L"192-menu-bar.png"));
@@ -365,9 +332,8 @@ int renderAllPreviews(const std::wstring& directory) {
         savePreviewPng(renderer, makeIconSheetLayout(), joinPath(directory, L"icon-b1-sheet.png"));
         saveOpacityShowcase(renderer, joinPath(directory, L"opacity-showcase.png"));
         renderStressPreviews(
-            [&](const std::string& name, const Layout& base, const Layout* top, float x, float y, int dpi) {
-                savePreviewPng(renderer, base, joinPath(directory, utf8ToWide(name)), top, {x, y},
-                               static_cast<float>(dpi));
+            [&](const std::string& name, const Layout& base, int dpi) {
+                savePreviewPng(renderer, base, joinPath(directory, utf8ToWide(name)), static_cast<float>(dpi));
             },
             [](const MenuItems& items, bool light, int dpi) {
                 return buildPopupMenuLayout(items, light, dpi / 96.f, 0);

@@ -28,21 +28,16 @@ NSPoint menuOrigin(NSPoint anchor, NSRect work, const Layout& menu, NSWindow* co
 }
 
 @implementation MacApp (Overlays)
-- (void)createOverlays {
-    DrawingView* tip = [DrawingView new];
-    tip->drawing = &detail;
-    tooltip = panel(tip, NO);
-}
-- (void)hideHoverPanels {
-    hideChild(tooltip);
+- (void)hideStatus {
+    if (statusPanel.visible) hideChild(statusPanel);
 }
 - (void)pointerChanged {
     [self pointerChangedAt:NSEvent.mouseLocation];
 }
 - (void)pointerChangedAt:(NSPoint)mouse {
+    [self hideStatus];
     if (menuPanel.visible || !cardPanel.visible || card->moved || closing) {
         card.toolTip = nil;
-        [self hideHoverPanels];
         return;
     }
     auto& state = model->view;
@@ -51,30 +46,15 @@ NSPoint menuOrigin(NSPoint anchor, NSRect work, const Layout& menu, NSWindow* co
     const bool inside = NSPointInRect(inCard, card.bounds);
     const auto hit = inside ? layout.hit(inCard.x, inCard.y) : Hit{};
     const auto tip = state.tooltip(hit);
-    card.toolTip = hit.action == Action::Freshness ? stringValue(freshnessDetail(config.rows, state)) :
-        tip.empty() ? nil : stringValue(tip);
+    card.toolTip = tip.empty() ? nil : stringValue(tip);
     if (state.setPointer(hit, card->pressed)) {
         layout = cardLayout(config, state);
         card.needsDisplay = YES;
     }
-    const NSRect owner = [card.window convertRectToScreen:[card convertRect:card.bounds toView:nil]];
-    const NSRect work = card.window.screen.visibleFrame;
     if (state.reorder.dragging()) [NSCursor.closedHandCursor set];
     else if (inside || card->trackingPress) {
         [(hit.action == Action::ReorderAccount ? NSCursor.openHandCursor : NSCursor.arrowCursor) set];
     }
-    const int hovered = state.hoveredRow;
-    if (config.compact && hovered >= 0 && static_cast<size_t>(hovered) < config.rows.size()) {
-        detail = makeAccountHoverLayout(config.rows[hovered], state);
-        const auto size = CGSizeMake(detail.width, detail.height);
-        CGRect slotOwner = owner;
-        if (const auto slot = detailRegionRect(layout, hovered); slot && slot->w > 0) {
-            slotOwner.origin.x = NSMinX(owner) + slot->x;
-            slotOwner.size.width = slot->w;
-        }
-        const auto origin = macTooltipOrigin(slotOwner, work, size, config.compact);
-        showChild(tooltip, card.window, {origin, size});
-    } else hideChild(tooltip);
 }
 - (BOOL)fetchingRow:(const AccountRow*)row {
     return row && std::ranges::any_of(jobs, [&](const auto& job) {
@@ -84,10 +64,15 @@ NSPoint menuOrigin(NSPoint anchor, NSRect work, const Layout& menu, NSWindow* co
 - (void)showStatus:(std::wstring_view)message {
     if (message.empty() || !cardPanel.visible) return;
     const NSRect work = cardPanel.screen.visibleFrame;
-    detail = buildTooltipLayout(message, model->view.light, NSWidth(work), NSHeight(work));
-    const auto size = CGSizeMake(detail.width, detail.height);
-    const auto origin = macTooltipOrigin(cardPanel.frame, work, size, model->config.compact);
-    showChild(tooltip, cardPanel, {origin, size});
+    if (!statusPanel) {
+        DrawingView* content = [DrawingView new];
+        content->drawing = &statusLayout;
+        statusPanel = panel(content, NO);
+    }
+    statusLayout = buildStatusLayout(message, model->view.light, NSWidth(work), NSHeight(work));
+    const auto size = CGSizeMake(statusLayout.width, statusLayout.height);
+    const auto origin = macStatusOrigin(cardPanel.frame, work, size, model->config.compact);
+    showChild(statusPanel, cardPanel, {origin, size});
 }
 - (void)showResetConfirmation {
     const auto* row = model->selectedResetRow();
@@ -115,7 +100,7 @@ NSPoint menuOrigin(NSPoint anchor, NSRect work, const Layout& menu, NSWindow* co
     const NSRect button = [source.window convertRectToScreen:[source convertRect:source.bounds toView:nil]];
     const NSPoint anchor = fromStatusItem ? NSMakePoint(NSMinX(button), NSMinY(button))
                                           : [source.window convertPointToScreen:event.locationInWindow];
-    [self hideHoverPanels];
+    [self hideStatus];
     const NSPoint point = [source convertPoint:event.locationInWindow fromView:nil];
     const auto* row = model->selectResetRow(source == card ? layout.hit(point.x, point.y) : Hit{});
     const bool busy = model->view.resetting || [self fetchingRow:row];

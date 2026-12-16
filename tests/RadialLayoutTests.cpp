@@ -549,10 +549,6 @@ void freshnessTests() {
             const auto detail = freshnessDetail(cfg.rows, view);
             for (auto token : {L"Network offline", L"Last success", L"retry"})
                 require(detail.find(token) != detail.npos, "failure detail includes last success, cause and retry");
-            const auto tip = makeAccountHoverLayout(cfg.rows.back(), view);
-            textItem(tip, L"Network offline");
-            textItem(tip, L"Gemini · Wk · 74%");
-            textItem(tip, L"Claude · Wk · 6%");
             for (bool taskbar : {false, true}) {
                 cfg.setDisplayStyle(taskbar ? DisplayStyle::Taskbar : DisplayStyle::Compact);
                 const auto strip = makeTaskbarLayout(cfg, view);
@@ -610,33 +606,25 @@ void compactLimitTests() {
     require(touchpad.scroll == 52, "four fractional wheel events move one account");
     touchpad.scrollBy(-156.f, true, 104.f);
     require(touchpad.scroll == 0, "scroll clamps at the first account");
-    const auto detail = makeAccountHoverLayout(cfg.rows.back(), view, true);
-    textItem(detail, L"Click to open flyout");
-    require(detail.width == 204 && detail.cornerRadius == 14 && std::ranges::all_of(detail.items, [&](const Item& item) {
-        return item.rect.x >= 0 && item.rect.x + item.rect.w <= detail.width;
-    }), "rich detail, including taskbar guidance, fits the popover width");
     const auto normal = makeLayout(cfg, view);
     require(normal.width == 204 && normal.height == 291 && normal.cornerRadius == 14 &&
-            std::ranges::count(normal.items, Mark::Hairline, &Item::mark) == 4 &&
-            std::ranges::count(detail.items, Mark::Hairline, &Item::mark) == 2, "flat glass sections and footer");
-    for (const auto* layout : {&normal, &detail}) {
-        for (const auto& item : layout->items) {
-            require(item.mark != Mark::Outline && (item.mark != Mark::Box || item.rect.w <= 15) &&
-                    !item.text.starts_with(L"Low · "), "no inner card, pill or tier background");
-            if (item.mark == Mark::Arc)
-                require(item.sweep == 360 && item.rect.h == item.rect.w &&
-                        ((item.rect.x == 12 && item.rect.w == 32 && item.size == 3) ||
-                         (item.rect.x == 17 && item.rect.w == 22 && item.size == 2.4f)),
-                        "primary and secondary rings share a center line");
-            if (item.text == L"5h" || item.text == L"Wk")
-                require(item.mono && item.rect.x == 55 && item.rect.w == 18, "quota labels align across all pools");
-            if (item.align == Align::Right && !item.text.ends_with(L'%'))
-                require(item.rect.x + item.rect.w == 192, "tier and countdown share the right rail");
-        }
+            std::ranges::count(normal.items, Mark::Hairline, &Item::mark) == 4, "flat glass sections");
+    for (const auto& item : normal.items) {
+        require(item.mark != Mark::Outline && (item.mark != Mark::Box || item.rect.w <= 15) &&
+                !item.text.starts_with(L"Low · "), "no inner card, pill or tier background");
+        if (item.mark == Mark::Arc)
+            require(item.sweep == 360 && item.rect.h == item.rect.w &&
+                    ((item.rect.x == 12 && item.rect.w == 32 && item.size == 3) ||
+                     (item.rect.x == 17 && item.rect.w == 22 && item.size == 2.4f)),
+                    "primary and secondary rings share a center line");
+        if (item.text == L"5h" || item.text == L"Wk")
+            require(item.mono && item.rect.x == 55 && item.rect.w == 18, "quota labels align across all pools");
+        if (item.align == Align::Right && !item.text.ends_with(L'%'))
+            require(item.rect.x + item.rect.w == 192, "tier and countdown share the right rail");
     }
     require(std::ranges::count_if(normal.items, [](const Item& i) {
                 return i.mark == Mark::Arc && i.rect.w == 32;
-            }) == 3 && std::ranges::count_if(detail.items, [](const Item& i) {
+            }) == 3 && std::ranges::count_if(normal.items, [](const Item& i) {
                 return i.mark == Mark::Claude && i.rect.w == 9 && i.rect.x == 23.5f;
             }) == 1 && textItem(normal, L"74%").rect.y < textItem(normal, L"6%").rect.y &&
             textItem(normal, L"6%").rect.x == textItem(normal, L"74%").rect.x &&
@@ -690,7 +678,7 @@ void compactLimitTests() {
         narrow.maxWidth = 144; // Two one-digit slots, or just one wider value.
         narrow.hovered = true;
         const auto first = makeTaskbarLayout(mixed, narrow);
-        require(first.width == 144 && textItem(first, L"9%").rect.w == 14 && !detailRegionRect(first, 2),
+        require(first.width == 144 && textItem(first, L"9%").rect.w == 14 && first.hit(91, 15).index == 1 && first.hit(92, 15).action != Action::Detail,
                 "two one-digit accounts fit exactly");
         narrow.focus = {Action::Detail, 2};
         const auto focused = makeTaskbarLayout(mixed, narrow);
@@ -706,7 +694,7 @@ void compactLimitTests() {
         view.hovered = true;
         const auto over = makeTaskbarLayout(cfg, view);
         require(over.width <= width && narrow.viewport == over.viewport && narrow.width + 50 == over.width &&
-                narrow.scroll == over.maxScroll && detailRegionRect(narrow, 2)->w == 46,
+                narrow.scroll == over.maxScroll && narrow.hit(narrow.viewport.w - 1, 15).index == 2 && narrow.regions.at(2).rect.w == 46,
                 "overflow preserves complete slots and the hover reserve");
     }
 }
@@ -772,15 +760,6 @@ void geminiCompactTests() {
     for (bool light : {false, true}) {
         view.light = light;
         checkStrips(L"74%", .74f, 6);
-        for (bool taskbar : {false, true}) {
-            const auto tip = makeAccountHoverLayout(ag, view, taskbar);
-            textItem(tip, L"Gemini · Wk · 74%");
-            const auto& note = textItem(tip, L"Claude · Wk · 6%");
-            require(std::ranges::any_of(tip.items, [&](const Item& item) {
-                return item.mark == Mark::Box && item.rect == Rect{12, note.rect.y + 5.5f, 5, 5} &&
-                       item.rgb == quotaGradient(light, .06f);
-            }), "a colored dot precedes the low Claude note");
-        }
         view.barFlyout = true;
         const auto flyout = makeLayout(cfg, view);
         for (auto label : {L"92%", L"74%", L"17%", L"6%"})
@@ -791,21 +770,13 @@ void geminiCompactTests() {
     checkStrips(L"74%", .74f, 21);
     ag.quota.windows.back().usedPercent = 100. - 20.4;
     checkStrips(L"74%", .74f, 20);
-    const auto roundedLow = makeAccountHoverLayout(ag, view);
-    textItem(roundedLow, L"Claude · Wk · 20%");
     ag.quota.windows.back().usedPercent = 100. - 20.5;
     checkStrips(L"74%", .74f, 21);
     ag.quota.windows = {{"Gemini Week", 26, 0}, {"Gemini 5h", 94, 0}, {"Claude Week", 80, 0}};
     checkStrips(L"6%", .06f, 20);
-    textItem(makeAccountHoverLayout(ag, view), L"Gemini · 5h · 6%");
     for (int left : {0, 19, 20, 21, 100}) {
         ag.quota.windows = {{"Gemini Week", 0, 0}, {"Claude/GPT 5h", 100. - left, 0}, {"Gemini 5h", 0, 0}};
         checkStrips(L"100%", 1.f, left);
-        const auto tip = makeAccountHoverLayout(ag, view);
-        textItem(tip, L"Gemini · 5h · 100%");
-        require(std::ranges::none_of(tip.items, [](const Item& i) { return i.text.starts_with(L"Low · "); }) &&
-                std::ranges::any_of(tip.items, [](const Item& i) { return i.text.starts_with(L"Claude · 5h · "); }) ==
-                    (left <= 20), "only low secondary pools get a hover note, without a badge");
     }
     for (int p = 0; p <= 100; ++p) {
         ag.quota.windows = {{"Claude Week", 100, 0}, {"Gemini 5h", 100. - p, 0}, {"Gemini Week", 0, 0}};
@@ -814,18 +785,12 @@ void geminiCompactTests() {
             std::ranges::reverse(ag.quota.windows);
         }
     }
-    ag.quota.windows = {{"Gemini Week", 30.1, 0}, {"Gemini 5h", 30, 0}, {"Claude 5h", 80, 0}};
-    textItem(makeAccountHoverLayout(ag, view), L"Gemini · Wk · 70%");
     ag.quota.windows = {{"Claude Week", 100, 0}};
     checkStrips(L"!", 0, 0);
-    const auto missing = makeAccountHoverLayout(ag, view);
+    view.barFlyout = true;
+    const auto missing = makeLayout(cfg, view);
     textItem(missing, L"Gemini unavailable");
-    textItem(missing, L"Claude · Wk · 0%");
-    for (auto& row : cfg.rows) {
-        if (row.account.provider == ProviderKind::Antigravity) continue;
-        row.quota.windows = {{"Week", 30, 0}, {"5h", 30, 0}};
-        textItem(makeAccountHoverLayout(row, view), L"Limiting · 5h · 70%");
-    }
+    textItem(missing, L"0%");
 }
 
 void radialLayoutTests() {

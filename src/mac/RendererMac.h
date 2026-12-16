@@ -16,6 +16,6 @@ NSImage* renderMenuBarImage(const Layout& strip);
 void drawLayout(CGContextRef context, const Layout&);
 float macTextWidth(const Item&);
 // AppKit screen coordinates, with the origin at the bottom left.
-CGPoint macTooltipOrigin(CGRect owner, CGRect visibleFrame, CGSize tooltip, bool compact);
+CGPoint macStatusOrigin(CGRect owner, CGRect visibleFrame, CGSize size, bool compact);
 
 } // namespace qg

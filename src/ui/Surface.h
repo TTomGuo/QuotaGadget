@@ -36,7 +36,7 @@ public:
         releaseDevice();
         layered = fixedLayered;
     }
-    bool restoreFrame(HWND); // OS exposure of a retained tooltip or menu
+    bool restoreFrame(HWND); // OS exposure of a retained status message
     bool paint(HWND, const Layout&, UINT dpi, bool commit = false);
 };
 

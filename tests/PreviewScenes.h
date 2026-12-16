@@ -75,9 +75,8 @@ void renderStressPreviews(Save save, Menu menu) {
             view.light = light;
             config.theme = light ? "light" : "dark";
             const auto prefix = std::string("stress-") + config.theme + "-" + std::to_string(dpi) + "-";
-            const auto scene = [&](std::string name, const Layout& layout, const Layout* overlay = nullptr,
-                                   float x = 0, float y = 0) {
-                save(prefix + name + ".png", layout, overlay, x, y, dpi);
+            const auto scene = [&](std::string name, const Layout& layout) {
+                save(prefix + name + ".png", layout, dpi);
             };
             for (bool compact : {false, true}) {
                 config.compact = compact;
@@ -91,12 +90,7 @@ void renderStressPreviews(Save save, Menu menu) {
                 scene(face + "empty", makeLayout(config, view));
                 rows = {unavailable};
                 view.hoveredRow = 0;
-                const auto offline = makeLayout(config, view);
-                scene(face + "offline", offline);
-                if (compact) {
-                    const auto tooltip = makeAccountHoverLayout(unavailable, view);
-                    scene(face + "tooltip", offline, &tooltip, 0, offline.height + 8);
-                }
+                scene(face + "offline", makeLayout(config, view));
                 rows = six;
                 view.maxWidth = 180;
                 view.maxHeight = 170;

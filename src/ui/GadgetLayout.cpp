@@ -38,7 +38,7 @@ std::wstring ageLabel(int64_t age) {
     return std::to_wstring(age / 86400) + L"d";
 }
 
-std::wstring quotaWindowLabel(std::string_view name, std::wstring_view separator = L" ") {
+std::wstring quotaWindowLabel(std::string_view name) {
     const auto pool = quotaPool(name);
     const auto period = quotaPeriod(name);
     if (period == QuotaPeriod::Other) {
@@ -53,7 +53,7 @@ std::wstring quotaWindowLabel(std::string_view name, std::wstring_view separator
     const auto split = name.rfind(' ');
     if (split == name.npos) return label;
     auto result = utf8ToWide(pool.empty() ? name.substr(0, split) : pool);
-    result += separator;
+    result += L' ';
     result += label;
     return result;
 }
@@ -519,52 +519,6 @@ MenuItems buildResetConfirmation(const AccountRow& row) {
     return {{Action::Surface, std::move(account)}, {Action::Surface, std::move(summary)},
             {Action::Surface, {}}, {Action::ConfirmReset, L"Confirm Reset", Mark::Check},
             {Action::CancelReset, L"Cancel", Mark::Close}};
-}
-
-Layout makeAccountHoverLayout(const AccountRow& row, const View& view, bool taskbar) {
-    const AppConfig config;
-    GadgetBuilder builder(config, view);
-    builder.out.items.reserve(36);
-    builder.out.width = normalCardWidth;
-    builder.out.glassOpacity = 1.f;
-    builder.out.cornerRadius = 14;
-    const PoolLimits limits(row);
-    const float height = builder.accountBlock(row, limits, 0);
-    builder.divider(height);
-    const float width = builder.out.width - 24;
-    float y = height + 7;
-    const auto summary = [](const QuotaWindow& window) {
-        return quotaWindowLabel(window.name, L" · ") + L" · " + percent(window);
-    };
-    if (limits.primary) {
-        const auto prefix = limits.primaryPool.empty() ? L"Limiting · " : L"";
-        builder.text({12, y, width, 16}, prefix + summary(*limits.primary), 10, Ink::Primary, true);
-        y += 16;
-    }
-    if (limits.claudeLow()) {
-        builder.add(Mark::Box, {12, y + 5.5f, 5, 5}, Ink::Primary, 2.5f).rgb =
-            quotaGradient(view.light, remainingPercent(*limits.claude) / 100.f);
-        builder.text({22, y, width - 10, 16}, summary(*limits.claude), 10, Ink::Primary, true);
-        y += 16;
-    }
-    const auto detail = freshnessDetail({&row, 1}, view);
-    if (taskbar)
-        builder.text({92, y, width - 80, 16}, view.barFlyout ? L"Click to close flyout" : L"Click to open flyout",
-                     10, Ink::SecondaryText, false, Align::Right);
-    for (size_t pos = 0; pos < detail.size();) {
-        const auto end = detail.find(L'\n', pos);
-        const auto line = detail.substr(pos, end - pos);
-        if (!row.quota.windows.empty() || line != L"Quota unavailable") {
-            auto& message = builder.text({12, y, taskbar && pos == 0 ? 76.f : width, 16}, line, 10, Ink::SecondaryText);
-            message.wrap = true;
-            message.rect.h = std::max(16.f, std::ceil(measureGadgetText(message, message.rect.w).height) + 2);
-            y += message.rect.h;
-        }
-        if (end == detail.npos) break;
-        pos = end + 1;
-    }
-    builder.out.height = y + 8;
-    return std::move(builder.out);
 }
 
 Layout makeMenuBarLayout(const AppConfig& config, const View& view) {

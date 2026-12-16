@@ -46,12 +46,12 @@ Layout cardLayout(const AppConfig& config, const View& state);
 @public
     std::optional<qg::AppModel> model;
     std::optional<NSPoint> anchorTopLeft, placedTopLeft;
-    qg::Layout layout, menuLayout, detail;
+    qg::Layout layout, menuLayout, statusLayout;
     std::vector<std::shared_ptr<MacJob>> jobs;
     bool closing;
     NSStatusItem *statusItem;
     GadgetView *card;
-    NSPanel *cardPanel, *tooltip, *menuPanel;
+    NSPanel *cardPanel, *statusPanel, *menuPanel;
     NSTimer *timer, *appUpdateTimer, *animation;
 @private
     std::optional<qg::Layout> lastMenuBarLayout;
@@ -72,9 +72,8 @@ Layout cardLayout(const AppConfig& config, const View& state);
 @end
 
 @interface MacApp (Overlays)
-- (void)createOverlays;
 - (void)monitorClicks:(BOOL)enabled;
-- (void)hideHoverPanels;
+- (void)hideStatus;
 - (void)pointerChanged;
 - (void)pointerChangedAt:(NSPoint)mouse;
 - (BOOL)fetchingRow:(const qg::AccountRow*)row;

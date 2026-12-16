@@ -34,7 +34,6 @@ using namespace qg;
     cardEffect.autoresizingMask = card.autoresizingMask;
     cardPanel = panel(container, YES);
     cardPanel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary;
-    [self createOverlays];
     if (!model->options.noTray) {
         statusItem = [NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];
         NSStatusBarButton* button = statusItem.button;
@@ -243,7 +242,7 @@ using namespace qg;
     model->view.setPointer({});
     model->view.manualUpdateFeedback = false;
     [self hideQuickMenu];
-    [self hideHoverPanels];
+    [self hideStatus];
     [cardPanel orderOut:nil];
     if (!statusItem) [NSApp terminate:nil];
 }

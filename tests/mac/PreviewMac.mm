@@ -29,32 +29,17 @@ void drawPreviewSurface(CGContextRef context, const Layout& layout) {
     drawLayout(context, layout);
 }
 
-void save(const std::filesystem::path& file, const Layout& base, const Layout* overlay = nullptr, CGPoint offset = {},
-          const Layout* controls = nullptr, int dpi = 192) {
-    auto frame = CGRectMake(0, 0, base.width, base.height);
-    if (controls) frame.size.height += controls->height;
-    if (overlay) frame = CGRectUnion(frame, CGRectMake(offset.x, offset.y, overlay->width, overlay->height));
+void save(const std::filesystem::path& file, const Layout& base, int dpi = 192) {
     const CGFloat scale = dpi / 96.0;
-    const auto w = static_cast<size_t>(std::ceil(frame.size.width * scale));
-    const auto h = static_cast<size_t>(std::ceil(frame.size.height * scale));
+    const auto w = static_cast<size_t>(std::ceil(base.width * scale));
+    const auto h = static_cast<size_t>(std::ceil(base.height * scale));
     auto space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
     auto context = CGBitmapContextCreate(nullptr, w, h, 8, 0, space, kCGImageAlphaPremultipliedLast);
     CGColorSpaceRelease(space);
     if (!context) throw std::runtime_error("Could not create Retina bitmap");
     CGContextTranslateCTM(context, 0, h);
     CGContextScaleCTM(context, scale, -scale);
-    CGContextTranslateCTM(context, -frame.origin.x, -frame.origin.y);
     drawPreviewSurface(context, base);
-    if (controls) {
-        CGContextSaveGState(context);
-        CGContextTranslateCTM(context, base.width - controls->width, base.height);
-        drawPreviewSurface(context, *controls);
-        CGContextRestoreGState(context);
-    }
-    if (overlay) {
-        CGContextTranslateCTM(context, offset.x, offset.y);
-        drawPreviewSurface(context, *overlay);
-    }
     auto image = CGBitmapContextCreateImage(context);
     CGContextRelease(context);
     if (!image) throw std::runtime_error("Could not snapshot Retina bitmap");
@@ -127,7 +112,6 @@ int renderMacPreviews(const char* directory) {
                 save(dir / (prefix + "menubar.png"), makeMenuBarLayout(config, view));
                 for (bool compact : {false, true}) {
                     config.compact = compact;
-                    view.hoveredRow = -1;
                     const auto card = makeLayout(config, view);
                     save(dir / (prefix + (compact ? "compact.png" : "radial.png")), card);
                     if (!compact) {
@@ -136,19 +120,8 @@ int renderMacPreviews(const char* directory) {
                         view.setPointer({Action::Settings, -1, {}});
                         save(dir / (prefix + "radial-hover.png"), makeLayout(config, view));
                         view.setPointer({});
-                        continue;
                     }
-                    view.hoveredRow = 1;
-                    const auto hovered = makeLayout(config, view);
-                    const auto tip = makeAccountHoverLayout(config.rows[1], view);
-                    const auto owner = CGRectMake(100, 500, hovered.width, hovered.height);
-                    const auto slot = detailRegionRect(hovered, 1).value();
-                    const auto slotOwner = CGRectMake(CGRectGetMinX(owner) + slot.x, CGRectGetMinY(owner), slot.w, CGRectGetHeight(owner));
-                    const auto anchor = macTooltipOrigin(slotOwner, CGRectMake(0, 0, 1000, 800), CGSizeMake(tip.width, tip.height), compact);
-                    const CGPoint offset{anchor.x - CGRectGetMinX(owner), CGRectGetMaxY(owner) - anchor.y - tip.height};
-                    save(dir / (prefix + "tooltip-compact.png"), hovered, &tip, offset);
                 }
-                view.hoveredRow = -1;
                 view.face = Face::Settings;
                 save(dir / (prefix + "settings.png"), makeLayout(config, view));
                 save(dir / (prefix + "menu.png"), buildPopupMenuLayout(buildTrayContextMenu(true, true), light, 2.f, 0));
@@ -157,8 +130,8 @@ int renderMacPreviews(const char* directory) {
                 save(dir / (prefix + "reset-confirm.png"), buildPopupMenuLayout(buildResetConfirmation(codex), light, 2.f));
             }
             renderStressPreviews(
-                [&](const std::string& name, const Layout& base, const Layout* top, float x, float y, int dpi) {
-                    save(dir / name, base, top, CGPointMake(x, y), nullptr, dpi);
+                [&](const std::string& name, const Layout& base, int dpi) {
+                    save(dir / name, base, dpi);
                 },
                 [](const MenuItems& items, bool light, int) { return buildPopupMenuLayout(items, light, 2.f, 0); });
             return 0;

@@ -70,7 +70,6 @@ void GadgetWindow::prepareTaskbarLayout(const TaskbarBounds& tb) {
     stripView.maxWidth = std::max(140.0f, (bounds.right - bounds.left) * 96.f / tb.dpi - 2 * taskbarLeftMargin);
     stripView.light = model.config.lightTheme(lightTray);
     stripView.now = model.view.now;
-    stripView.barFlyout = flyoutOpen();
     stripView.refreshing = model.view.refreshing;
     stripView.spin = model.view.spin;
     stripView.resetting = model.view.resetting;
@@ -270,7 +269,7 @@ void GadgetWindow::visibility(bool show) {
     if (!show) {
         stopReorder();
         model.view.hovered = false;
-        clearTip();
+        clearFeedback();
     }
     model.config.hidden = !show;
     if (model.config.taskbar) {
@@ -285,7 +284,7 @@ void GadgetWindow::visibility(bool show) {
 void GadgetWindow::trayMenu() {
     if (closing) return;
     model.selectResetRow({});
-    clearTip();
+    clearFeedback();
     POINT point{};
     if (GetCursorPos(&point))
         menu.show(hwnd, point, true, model.config.theme == "auto" ? lightTray : model.view.light,
@@ -294,7 +293,7 @@ void GadgetWindow::trayMenu() {
 
 void GadgetWindow::widgetMenu(HWND target, POINT point) {
     if (closing) return;
-    clearTip();
+    clearFeedback();
     POINT client = point;
     ScreenToClient(target, &client);
     const auto* row = model.selectResetRow(hit(MAKELPARAM(client.x, client.y), target));
@@ -319,77 +318,22 @@ void GadgetWindow::releasePointer() {
         trackMouse(target, TME_LEAVE);
     }
 }
-void GadgetWindow::clearTip(bool forceArrange) {
-    resetStatusAnchor.reset();
-    tooltip.hide();
+void GadgetWindow::clearFeedback(bool forceArrange) {
+    statusWindow.hide();
     updatePointer({}, forceArrange);
 }
 
-void GadgetWindow::showResetStatus() {
+void GadgetWindow::showStatus(std::wstring_view text) {
     const HWND target = model.config.taskbar && !flyoutOpen() ? taskbarHwnd : hwnd;
-    if (model.view.status.empty() || !target || !IsWindowVisible(target)) return;
-    POINT anchor{};
-    if (!GetCursorPos(&anchor)) return;
-    const auto placement =
-        (model.config.compact || target == taskbarHwnd) ? TooltipPlacement::HorizontalBar : TooltipPlacement::SideWing;
-    tooltip.show(hwnd, anchor, target == taskbarHwnd ? taskbarDpi : dpi, model.view.light, model.view.status, placement, target);
-    resetStatusAnchor = anchor;
+    if (text.empty() || !target || !IsWindowVisible(target)) return;
+    if (!GetCursorPos(&statusAnchor)) return;
+    const bool strip = target == taskbarHwnd;
+    statusWindow.show(hwnd, target, strip ? taskbarDpi : dpi, model.view.light, model.config.compact || strip, text);
 }
 
 void GadgetWindow::updatePointer(Hit target, bool forceArrange, HWND window) {
     auto& state = window && window == taskbarHwnd ? stripView : model.view;
     if (state.setPointer(target, captured ? pressed : Hit{}) || forceArrange) arrange();
-}
-
-void GadgetWindow::refreshQuotaTip() {
-    if (!tooltip.visible() || captured || resetStatusAnchor) return;
-    for (HWND window : {taskbarHwnd, hwnd}) {
-        if (!window || !IsWindowVisible(window)) continue;
-        const auto& state = window == taskbarHwnd ? stripView : model.view;
-        const auto target = state.focus.action != Action::Surface ? state.focus :
-            Hit{state.hoveredAction, state.hoveredIndex, {}};
-        if (target.action == Action::Freshness || (target.action == Action::Detail && target.index >= 0 &&
-            static_cast<size_t>(target.index) < model.config.rows.size())) {
-            hover(window, 0, target);
-            return;
-        }
-    }
-}
-
-void GadgetWindow::hover(HWND ownerTarget, LPARAM point, const Hit& target) {
-    if (captured) return;
-    const bool strip = ownerTarget == taskbarHwnd;
-    POINT anchor{GET_X_LPARAM(point) + pixels(12, ownerTarget), GET_Y_LPARAM(point) + pixels(18, ownerTarget)};
-    ClientToScreen(ownerTarget, &anchor);
-    if (target.action == Action::Freshness) {
-        tooltip.show(hwnd, anchor, dpi, model.view.light, freshnessDetail(model.config.rows, model.view),
-                     TooltipPlacement::SideWing, ownerTarget);
-        return;
-    }
-    if ((strip || model.view.face == Face::Gadget) && target.action == Action::Detail && target.index >= 0) {
-        if (!strip && !model.config.compact) {
-            tooltip.hide();
-            return;
-        }
-        const auto& row = model.config.rows.at(static_cast<size_t>(target.index));
-        View hoverView = strip ? stripView : model.view;
-        hoverView.now = model.view.now;
-        std::optional<RECT> anchorRect;
-        if (const auto slot = detailRegionRect(strip ? taskbarLayout : layout, target.index)) {
-            RECT bounds;
-            if (GetWindowRect(ownerTarget, &bounds)) {
-                const LONG left = bounds.left;
-                bounds.left = left + pixels(slot->x, ownerTarget);
-                bounds.right = left + pixels(slot->x + slot->w, ownerTarget);
-                anchorRect = bounds;
-            }
-        }
-        tooltip.showLayout(hwnd, anchor, strip ? taskbarDpi : dpi, hoverView.light, makeAccountHoverLayout(row, hoverView, strip),
-                           TooltipPlacement::HorizontalBar, ownerTarget, anchorRect);
-    } else {
-        tooltip.show(hwnd, anchor, strip ? taskbarDpi : dpi, strip ? stripView.light : model.view.light, model.view.tooltip(target),
-                     TooltipPlacement::Pointer, ownerTarget);
-    }
 }
 
 void GadgetWindow::keyboard(HWND window, WPARAM key, bool shift, bool alt) {
@@ -405,7 +349,7 @@ void GadgetWindow::keyboard(HWND window, WPARAM key, bool shift, bool alt) {
     const bool backward = key == VK_UP || key == VK_LEFT || (key == VK_TAB && shift);
     if (!enter && !horizontal && key != VK_TAB && key != VK_UP && key != VK_DOWN &&
         key != VK_HOME && key != VK_END && key != VK_DELETE) return;
-    tooltip.hide();
+    statusWindow.hide();
     if (alt && row && (key == VK_UP || key == VK_DOWN)) {
         stopReorder();
         const int next = current.index + (backward ? -1 : 1);
@@ -488,15 +432,10 @@ void GadgetWindow::keyboard(HWND window, WPARAM key, bool shift, bool alt) {
         else r.y -= delta;
     }
     arrange();
-    const auto point = MAKELPARAM(pixels(r.x + r.w / 2, window), pixels(r.y + r.h / 2, window));
     if (enter && action == Action::Detail && !model.config.compact) {
-        POINT anchor{GET_X_LPARAM(point), GET_Y_LPARAM(point)};
+        POINT anchor{pixels(r.x + r.w / 2, window), pixels(r.y + r.h / 2, window)};
         ClientToScreen(window, &anchor);
         widgetMenu(window, anchor);
-    } else if (state.focus.action == Action::Detail || state.focus.action == Action::Freshness ||
-               state.focus.action == Action::Account || state.focus.action == Action::Status ||
-               state.focus.action == Action::UpdateApp) {
-        hover(window, point, state.focus);
     }
 }
 
@@ -508,18 +447,17 @@ void GadgetWindow::mouseMove(HWND targetWindow, LPARAM lp) {
     auto& state = strip ? stripView : model.view;
     if (!captured) {
         if (menu.visible()) return;
-        if (resetStatusAnchor) {
+        if (statusWindow.visible()) {
             POINT p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
-            if (ClientToScreen(targetWindow, &p) && std::abs(dips(p.x - resetStatusAnchor->x, targetWindow)) <= 4 &&
-                std::abs(dips(p.y - resetStatusAnchor->y, targetWindow)) <= 4) return;
-            resetStatusAnchor.reset();
+            if (ClientToScreen(targetWindow, &p) && std::abs(dips(p.x - statusAnchor.x, targetWindow)) <= 4 &&
+                std::abs(dips(p.y - statusAnchor.y, targetWindow)) <= 4) return;
+            statusWindow.hide();
         }
         const bool wasHovered = state.hovered;
         state.hovered = true;
         const auto target = hit(lp, targetWindow);
         updatePointer(target, strip && !wasHovered, targetWindow);
-        if (tooltip.visible()) hover(targetWindow, lp, target);
-        trackMouse(targetWindow, tooltip.visible() ? TME_LEAVE : TME_LEAVE | TME_HOVER);
+        trackMouse(targetWindow, TME_LEAVE);
         return;
     }
     if (pressed.action == Action::SetOpacity) {
@@ -622,7 +560,7 @@ void GadgetWindow::mouseUp(HWND targetWindow, LPARAM lp) {
 void GadgetWindow::activate(const Hit& button) {
     auto& config = model.config;
     auto& view = model.view;
-    clearTip();
+    clearFeedback();
     const auto previousFace = view.face;
     const auto previousStyle = config.displayStyle();
     ActionEffects effects;
@@ -633,7 +571,7 @@ void GadgetWindow::activate(const Hit& button) {
             menu.replace(buildResetConfirmation(*target));
         else {
             menu.hide();
-            showResetStatus();
+            showStatus(view.status);
         }
         return;
     }
@@ -648,11 +586,14 @@ void GadgetWindow::activate(const Hit& button) {
             }
             SetTimer(hwnd, spinTimer, 33, nullptr);
             arrange();
-        } else showResetStatus();
+        } else showStatus(view.status);
         return;
     }
     case Action::Freshness:
-        hover(hwnd, MAKELPARAM(pixels(30), pixels(16)), button);
+        showStatus(freshnessDetail(config.rows, view));
+        return;
+    case Action::Status:
+        showStatus(view.status);
         return;
     case Action::Refresh:
         refresh(true);

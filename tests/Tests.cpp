@@ -52,7 +52,7 @@ void installPathTests();
 void coreContracts();
 void appModelTests();
 void typedWorker();
-void accountTooltipTests();
+void overlayTests();
 void popupMenuLayout();
 void popupMenuNavigation();
 #ifdef _WIN32
@@ -82,13 +82,12 @@ static int bench() {
     taskbar.rows = config.rows;
     taskbar.taskbar = true;
     layoutTime("Taskbar", [&] { return makeLayout(taskbar, view); });
-    layoutTime("AccountHover", [&] { return makeAccountHoverLayout(config.rows.front(), view); });
 
     struct Window {
         HWND hwnd{};
         ~Window() { if (hwnd) DestroyWindow(hwnd); }
-    } windows[5];
-    Surface surfaces[5]{Surface{}, Surface{true}, Surface{}, Surface{}, Surface{}};
+    } windows[4];
+    Surface surfaces[4]{Surface{}, Surface{true}, Surface{}, Surface{}};
     auto card = makeLayout(config, view);
     double cold = 0;
     const auto open = [&](int i, const Layout& layout) {
@@ -100,13 +99,12 @@ static int bench() {
     };
     open(0, card);
     open(1, makeLayout(taskbar, view));
-    open(2, makeAccountHoverLayout(config.rows.front(), view));
-    open(3, makeSettingsLayout(config, view));
-    open(4, buildPopupMenuLayout(buildWidgetContextMenu(false), false, 1.f));
+    open(2, makeSettingsLayout(config, view));
+    open(3, buildPopupMenuLayout(buildWidgetContextMenu(false), false, 1.f));
     PROCESS_MEMORY_COUNTERS_EX mem{};
     check(K32GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&mem),
                                   sizeof(mem)) ? S_OK : E_FAIL);
-    std::printf("Cold (5 paints) %.3f ms; PrivateUsage %zu KiB\n", cold / 1000, mem.PrivateUsage / 1024);
+    std::printf("Cold (4 paints) %.3f ms; PrivateUsage %zu KiB\n", cold / 1000, mem.PrivateUsage / 1024);
     for (bool changed : {false, true}) {
         const double us = timed(500, [&](int i) {
             if (changed) card.light = i % 2 == 0;
@@ -174,7 +172,7 @@ int runAll() {
                           {"verified app replacement", appUpdateTests},
                           {"portable core contracts", coreContracts},
                           {"shared application model", appModelTests},
-                          {"account tooltips", accountTooltipTests},
+                          {"status, strip hover and tray summaries", overlayTests},
 #ifdef _WIN32
                           {"typed worker execution and cancellation", typedWorker},
                           {"popup menu model and layout", popupMenuLayout},

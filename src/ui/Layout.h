@@ -170,7 +170,6 @@ Layout makeLayout(const AppConfig&, const View&);
 
 inline constexpr float normalCardWidth = 204;
 inline constexpr float compactPitch = 52; // Wheel distance per account, independent of digit count.
-Layout makeAccountHoverLayout(const AccountRow& row, const View& view, bool taskbar = false);
 Layout makeMenuBarLayout(const AppConfig&, const View&);
 // Each hit target includes half the 8 DIP inter-account gap at both ends.
 inline constexpr float stripInset = 4;
@@ -220,48 +219,28 @@ struct Builder {
     void vertical(float clipTop, float contentHeight, const View& view);
 };
 
-enum class TooltipPlacement { SideWing, HorizontalBar, Pointer };
-
 // Screen coordinates increase downwards. Keep native integer pixels or fractional points.
 template<class T> struct ScreenEdges { T left, top, right, bottom; };
 template<class T> struct ScreenPoint { T x, y; };
 
 template<class T>
-ScreenPoint<T> placeTooltipOrigin(ScreenEdges<T> owner, ScreenEdges<T> work, ScreenPoint<T> anchor,
-                                  T width, T height, T gap, TooltipPlacement placement) {
+ScreenPoint<T> placeStatusOrigin(ScreenEdges<T> owner, ScreenEdges<T> work, T width, T height, T gap, bool compact) {
     auto x = (owner.left + owner.right - width) / 2;
     const auto maxX = work.right - width, maxY = work.bottom - height;
     const auto below = owner.bottom + gap;
     auto y = below <= maxY ? below : owner.top - gap - height;
-    if (placement != TooltipPlacement::HorizontalBar) {
-        const bool pointer = placement == TooltipPlacement::Pointer;
-        const bool inwardLeft = !pointer && owner.left - work.left > work.right - owner.right;
-        x = pointer ? anchor.x : inwardLeft ? owner.right - width : owner.left;
+    if (!compact) {
+        const bool inwardLeft = owner.left - work.left > work.right - owner.right;
+        x = inwardLeft ? owner.right - width : owner.left;
         const auto left = owner.left - gap - width, right = owner.right + gap;
         const bool useLeft = left >= work.left && (inwardLeft || right > maxX);
         if (useLeft || right <= maxX) {
             x = useLeft ? left : right;
-            y = pointer ? anchor.y : owner.top;
+            y = owner.top;
         }
     }
     return {std::clamp(x, work.left, std::max(work.left, maxX)),
             std::clamp(y, work.top, std::max(work.top, maxY))};
-}
-
-inline std::optional<Rect> detailRegionRect(const Layout& layout, int index) {
-    for (const auto& region : layout.regions) {
-        if (region.hit.action != Action::Detail || region.hit.index != index) continue;
-        auto rect = region.rect;
-        if (region.clipped) {
-            const float left = std::max(rect.x, layout.viewport.x);
-            const float right = std::min(rect.x + rect.w, layout.viewport.x + layout.viewport.w);
-            if (right <= left) return std::nullopt;
-            rect.x = left;
-            rect.w = right - left;
-        }
-        return rect;
-    }
-    return std::nullopt;
 }
 
 struct TextExtent { float width, height; };
@@ -269,7 +248,7 @@ TextExtent measureGadgetText(const Item&, float width = 65536);
 using TextMeasureFn = TextExtent (*)(const Item&, float width);
 Layout buildPopupMenuLayout(std::span<const MenuItem> items, bool light, float scale, int active = -1,
                             TextMeasureFn measure = measureGadgetText);
-Layout buildTooltipLayout(std::wstring_view text, bool light, float maxWidth, float maxHeight,
-                          TextMeasureFn measure = measureGadgetText);
+Layout buildStatusLayout(std::wstring_view text, bool light, float maxWidth, float maxHeight,
+                         TextMeasureFn measure = measureGadgetText);
 
 } // namespace qg

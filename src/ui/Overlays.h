@@ -5,7 +5,7 @@ namespace qg {
 
 bool trackMouse(HWND window, DWORD flags);
 
-// Native lifetime and paint dispatch shared by tooltips and popup menus.
+// Native lifetime and paint dispatch shared by status messages and popup menus.
 class PopupHost {
 public:
     bool ownsPointWindow(HWND target) const { return window && target == window; }
@@ -20,24 +20,14 @@ protected:
     bool showing = false;
 };
 
-class TooltipWindow : public PopupHost {
+class StatusWindow : public PopupHost {
 public:
-    void show(HWND owner, POINT anchor, UINT dpi, bool light, std::wstring_view text,
-              TooltipPlacement placement = TooltipPlacement::Pointer, HWND anchorWindow = nullptr);
-    void showLayout(HWND owner, POINT anchor, UINT dpi, bool light, const Layout& layout,
-                    TooltipPlacement placement, HWND anchorWindow = nullptr, std::optional<RECT> anchorRect = {});
+    void show(HWND owner, HWND target, UINT dpi, bool light, bool compact, std::wstring_view text);
     void hide();
 
 private:
-    void showImpl(HWND, POINT, UINT, bool, const Layout*, std::wstring_view, TooltipPlacement, HWND,
-                  std::optional<RECT> anchorRect = {});
     friend class PopupHost;
     LRESULT message(UINT, WPARAM, LPARAM);
-    std::wstring shownText;
-    bool lightTheme = false;
-    UINT shownDpi = 0;
-    TooltipPlacement shownPlacement = TooltipPlacement::Pointer;
-    RECT shownOwner{}, shownWork{};
 };
 
 namespace test { void windowChrome(); void popupMouseActions(); void resetMenuFixture(const std::wstring&, const AccountSpec&); }

@@ -221,8 +221,8 @@ Layout buildPopupMenuLayout(std::span<const MenuItem> items, bool light, float s
     return std::move(menu.out);
 }
 
-Layout buildTooltipLayout(std::wstring_view text, bool light, float maxWidth, float maxHeight,
-                          TextMeasureFn measure) {
+Layout buildStatusLayout(std::wstring_view text, bool light, float maxWidth, float maxHeight,
+                         TextMeasureFn measure) {
     Layout result;
     result.light = light;
     result.cornerRadius = 9;

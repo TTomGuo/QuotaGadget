@@ -405,10 +405,9 @@ void layoutTests() {
     layout = makeLayout(cfg, view);
     const auto account = layout.hit(25, 46);
     require(account.index == 0 && account.action == Action::Detail, "hover targets the first account");
-    const auto hover = makeAccountHoverLayout(cfg.rows[account.index], view);
-    require(std::ranges::count(hover.items, utf8ToWide(cfg.rows[0].quota.email), &Item::text) == 1 &&
-                std::ranges::count(hover.items, L"Pro", &Item::text) == 1,
-            "rich hover retains full Unicode identity and tier");
+    require(std::ranges::count(layout.items, utf8ToWide(cfg.rows[0].quota.email), &Item::text) == 1 &&
+                std::ranges::count(layout.items, L"Pro", &Item::text) == 1,
+            "account row retains full Unicode identity and tier");
     savedResetBadgeTests();
     contextMenuTests();
     pinnedHeaderTests();

@@ -7,72 +7,28 @@
 namespace qg::test {
 namespace {
 
-void tooltipPlacement() {
+void statusPlacement() {
     constexpr ScreenEdges<int> work{-1000, -50, 0, 750};
-    constexpr auto side = TooltipPlacement::SideWing;
-    constexpr auto bar = TooltipPlacement::HorizontalBar;
-    const auto check = [&](ScreenEdges<int> owner, TooltipPlacement mode, ScreenPoint<int> expected,
+    const auto check = [&](ScreenEdges<int> owner, bool compact, ScreenPoint<int> expected,
                            int width = 220, int height = 80) {
-        for (const auto anchor : {ScreenPoint<int>{-950, 0}, ScreenPoint<int>{-50, 700}}) {
-            const auto origin = placeTooltipOrigin(owner, work, anchor, width, height, 8, mode);
-            require(origin.x == expected.x && origin.y == expected.y &&
-                        origin.x >= work.left && origin.x + width <= work.right &&
-                        origin.y >= work.top && origin.y + height <= work.bottom,
-                    "fixed tooltip origin ignores the anchor and stays inside the work area");
-        }
+        const auto origin = placeStatusOrigin(owner, work, width, height, 8, compact);
+        require(origin.x == expected.x && origin.y == expected.y &&
+                    origin.x >= work.left && origin.x + width <= work.right &&
+                    origin.y >= work.top && origin.y + height <= work.bottom,
+                "status stays inside the work area");
     };
-    check({-210, 90, -54, 280}, side, {-438, 90});
-    check({-944, 90, -788, 280}, side, {-780, 90});
-    check({-760, 690, -230, 730}, side, {-998, 670}, 230);
-    check({-900, 90, -110, 280}, side, {-900, 288});
-    check({-890, 660, -90, 730}, side, {-310, 572});
-    check({-900, 90, -720, 130}, bar, {-920, 138});
-    check({-238, 90, -58, 130}, bar, {-258, 138});
-    check({-238, 700, -58, 740}, bar, {-258, 612});
-    check({-1040, -55, -860, -15}, bar, {-1000, -7});
-    check({-218, 0, 32, 740}, bar, {-220, -50});
-    for (int x = work.left; x < work.right; ++x) {
-        const auto pos = placeTooltipOrigin({x - 20, 90, x + 20, 130}, work, {}, 220, 80, 8, bar);
-        require(pos.x == std::clamp(x - 110, -1000, -220), "bar stays centered as its slot crosses the screen");
-    }
-    const auto tooWide = placeTooltipOrigin({-800, 90, -760, 130}, work, {}, 1200, 80, 8, bar);
-    require(tooWide.x == work.left, "bar wider than work area pins to the left edge");
-    const auto origin = placeTooltipOrigin({860.5, 90.0, 1000.0, 180.0}, {0, 0, 1000, 800}, {980, 115.5},
-                                           220.0, 80.0, 6.0, TooltipPlacement::Pointer);
-    require(origin.x == 634.5 && origin.y == 115.5, "pointer tooltip fits left of its owner at fractional coordinates");
-}
-
-void detailSlots() {
-    AppConfig config;
-    config.taskbar = true;
-    config.rows.resize(3);
-    for (const bool narrow : {false, true}) {
-        View view;
-        view.maxWidth = narrow ? 160.f : 400.f;
-        view.scroll = narrow ? 52.f : 0.f;
-        const auto idle = makeTaskbarLayout(config, view);
-        require(!detailRegionRect(idle, -1) && !detailRegionRect(idle, 3), "missing account slots have no anchor");
-        const Rect full[]{{0, 0, 46, 30}, {46, 0, 46, 30}, {92, 0, 46, 30}};
-        view.hovered = true;
-        for (int row = 0; row < 3; ++row) {
-            const auto slot = detailRegionRect(idle, row);
-            require(narrow && row == 0 ? !slot : slot == full[row - (narrow ? 1 : 0)], "slot anchor uses visible horizontal bounds");
-            view.setPointer({Action::Detail, row, {}});
-            const auto hovered = makeTaskbarLayout(config, view);
-            require(hovered.width - idle.width == compactControlsWidth - taskbarRestPadding &&
-                        detailRegionRect(hovered, row) == slot,
-                    "showing Taskbar controls widens the strip without moving any hover anchor");
-        }
-    }
-    Layout layout;
-    layout.viewport = {10, 12, 20, 16};
-    layout.regions = {{{2, 3, 12, 20}, {Action::Detail, 0, {}}, false},
-                      {{2, 3, 12, 20}, {Action::Detail, 1, {}}, true},
-                      {{2, 3, 8, 20}, {Action::Detail, 2, {}}, true},
-                      {{12, 0, 8, 8}, {Action::Refresh, 3, {}}, false}};
-    require(detailRegionRect(layout, 0) == Rect{2, 3, 12, 20}, "unclipped regions retain their bounds");
-    require(detailRegionRect(layout, 1) == Rect{10, 3, 4, 20}, "only horizontal edges are clipped");
-    require(!detailRegionRect(layout, 2) && !detailRegionRect(layout, 3), "empty and non-detail regions have no anchor");
+    check({-210, 90, -54, 280}, false, {-438, 90});
+    check({-944, 90, -788, 280}, false, {-780, 90});
+    check({-760, 690, -230, 730}, false, {-998, 670}, 230);
+    check({-900, 90, -110, 280}, false, {-900, 288});
+    check({-890, 660, -90, 730}, false, {-310, 572});
+    check({-900, 90, -720, 130}, true, {-920, 138});
+    check({-238, 90, -58, 130}, true, {-258, 138});
+    check({-238, 700, -58, 740}, true, {-258, 612});
+    check({-1040, -55, -860, -15}, true, {-1000, -7});
+    check({-218, 0, 32, 740}, true, {-220, -50});
+    const auto tooWide = placeStatusOrigin({-800, 90, -760, 130}, work, 1200, 80, 8, true);
+    require(tooWide.x == work.left, "status wider than work area pins to the left edge");
 }
 
 void hoveredAccountRows() {
@@ -114,49 +70,42 @@ void hoveredAccountRows() {
 
 } // namespace
 
-void accountTooltipTests() {
-    tooltipPlacement();
-    detailSlots();
+void overlayTests() {
+    statusPlacement();
     hoveredAccountRows();
-    const auto makeTooltip = [](std::wstring_view text, float height) {
-        return buildTooltipLayout(text, false, 1000, height);
+    const auto makeStatus = [](std::wstring_view text, float height) {
+        return buildStatusLayout(text, false, 1000, height);
     };
     const auto measure = [](const Item&, float) { return TextExtent{250.25f, 24.0f}; };
-    const auto roomy = buildTooltipLayout(L"Quota tooltip", false, 1000, 200, measure);
-    const auto multi = buildTooltipLayout(L"Account\nDetail", false, 1000, 200, measure);
+    const auto roomy = buildStatusLayout(L"Sync status", false, 1000, 200, measure);
+    const auto multi = buildStatusLayout(L"Account\nDetail", false, 1000, 200, measure);
     require(!roomy.items.at(0).bold && roomy.items[0].size == 11.5f && multi.items.at(0).bold && !multi.items.at(1).bold,
-            "only multiline tooltips have a bold heading");
-    const auto narrow = buildTooltipLayout(L"Quota tooltip", false, 250, 200, measure);
+            "only multiline messages have a bold heading");
+    const auto narrow = buildStatusLayout(L"Sync status", false, 250, 200, measure);
     require(roomy.width == 273 && roomy.items.size() == 1 && !roomy.items.front().wrap &&
                 narrow.width == 250 && narrow.items.size() == 1 && narrow.items.front().wrap,
-            "Tooltip adds rounding headroom and still wraps at the work area width");
+            "Status adds rounding headroom and still wraps at the work area width");
     const std::wstring cjk = L"日本語の長い表示名日本語の長い表示名日本語の長い表示名@example.test";
-    const auto measured = makeTooltip(cjk, 200);
+    const auto measured = makeStatus(cjk, 200);
     require(measured.items.size() == 1 && measured.items.front().text == cjk && measured.items.front().wrap &&
                 measured.items.front().rect.h > 18 && measured.width <= 320,
-            "CJK tooltip uses measured glyph width");
+            "CJK status uses measured glyph width");
 
-    require(makeTooltip(L"Refresh", 200).width < 100,
-            "single-word tooltip hugs its measured text");
+    require(makeStatus(L"Refresh", 200).width < 100,
+            "single-word status hugs its measured text");
     constexpr int64_t now = 1800000000;
     AccountRow codex{{ProviderKind::Codex, {}}, {}};
     codex.quota.email = "sample@example.test";
-    codex.quota.tier = "Pro";
     codex.quota.savedResets = 1;
-    codex.quota.fetchedEpoch = now - 901;
     codex.quota.windows = {{"5h", 14, now + 17280}, {"Week", 34, now + 597600}};
     View view;
     view.now = now;
-    const auto tip = makeAccountHoverLayout(codex, view);
-    for (auto text : {L"Codex", L"Pro", L"sample@example.test", L"86%", L"4h48m", L"66%", L"6d22h", L"1"})
-        require(std::ranges::count(tip.items, text, &Item::text) == 1, "account hover shows identity, quotas, countdowns and badge");
-
     const auto freshness = [&](int64_t fetched, std::wstring_view expected) {
         codex.quota.fetchedEpoch = fetched;
-        const auto hover = makeAccountHoverLayout(codex, view);
-        const auto cached = std::ranges::find_if(hover.items, [](const Item& i) { return i.text.starts_with(L"Stale"); });
-        require(expected.empty() ? cached == hover.items.end() : cached != hover.items.end() && cached->text == expected,
-                "account hover marks only stale quotas and reports the cache age");
+        const auto detail = freshnessDetail({&codex, 1}, view);
+        const auto label = detail.substr(0, detail.find(L'\n'));
+        require(expected.empty() ? !label.starts_with(L"Stale") : label == expected,
+                "freshness diagnostics mark only stale quotas and report cache age");
     };
     freshness(now + 1, {});
     freshness(now - 900, {});
@@ -181,7 +130,6 @@ void accountTooltipTests() {
             "confirmation shows the earliest local expiry without padding the day");
 
     AccountRow ag{{ProviderKind::Antigravity, {}}, {}};
-    ag.quota.tier = "Ultra";
     ag.quota.fetchedEpoch = now;
     ag.quota.windows = {{"Claude/GPT Week", 9, now}, {"Claude/GPT 5h", 25, now + 1800}};
     AppConfig config;
@@ -190,18 +138,14 @@ void accountTooltipTests() {
     const auto layout = makeLayout(config, view);
     require(layout.hit(20, 20).index == 0 && layout.hit(86, 20).index == 1,
             "Adjacent micro-rings expose their own accounts");
-    const auto secondary = makeAccountHoverLayout(config.rows[layout.hit(86, 20).index], view);
-    for (auto text : {L"Antigravity", L"Ultra", L"Gemini unavailable", L"75%", L"30m", L"91%", L"due"})
-        require(std::ranges::count(secondary.items, text, &Item::text) == 1, "legacy secondary pool keeps both windows");
     require(formatTraySummary({}) == L"QuotaGadget" &&
                 formatTraySummary({ag}) == L"Antigravity · Claude 5h 75% Claude Wk 91%",
             "tray names the provider and keeps complete windows in canonical order");
     AccountRow offline{{ProviderKind::Codex, L"synthetic-profile-directory"}, {}};
     offline.quota.error = "Quota unavailable";
-    const auto missing = makeAccountHoverLayout(offline, view);
-    require(std::ranges::count(missing.items, L"Quota unavailable", &Item::text) >= 1 &&
-                std::ranges::none_of(missing.items, [](const Item& i) { return i.text.find(L"synthetic-profile") != i.text.npos; }),
-            "unavailable account hover omits the profile directory");
+    const auto missing = freshnessDetail({&offline, 1}, view);
+    require(missing.find(L"Quota unavailable") != missing.npos && missing.find(L"synthetic-profile") == missing.npos,
+            "unavailable account diagnostics omit the profile directory");
     const std::vector<AccountRow> many{codex, ag, offline, codex, ag, offline};
     const auto full = formatTraySummary(many, 1024);
     require(full.size() > 127 && full.starts_with(L"Sync failed · Codex (sample) · 5h 86% Wk 66%\nAntigravity · ") &&

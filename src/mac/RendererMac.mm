@@ -267,13 +267,12 @@ float macTextWidth(const Item& item) {
     return static_cast<float>(CTLineGetTypographicBounds(line.get(), nullptr, nullptr, nullptr));
 }
 
-CGPoint macTooltipOrigin(CGRect owner, CGRect visibleFrame, CGSize tooltip, bool compact) {
+CGPoint macStatusOrigin(CGRect owner, CGRect visibleFrame, CGSize size, bool compact) {
     const auto edges = [](CGRect rect) -> ScreenEdges<CGFloat> {
         return {CGRectGetMinX(rect), -CGRectGetMaxY(rect), CGRectGetMaxX(rect), -CGRectGetMinY(rect)};
     };
-    const auto origin = placeTooltipOrigin(edges(owner), edges(visibleFrame), {}, tooltip.width, tooltip.height, 8.0,
-                                           compact ? TooltipPlacement::HorizontalBar : TooltipPlacement::SideWing);
-    return {origin.x, -origin.y - tooltip.height};
+    const auto origin = placeStatusOrigin(edges(owner), edges(visibleFrame), size.width, size.height, 8.0, compact);
+    return {origin.x, -origin.y - size.height};
 }
 
 NSImage* renderMenuBarImage(const Layout& strip) {

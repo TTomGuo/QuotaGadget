@@ -24,7 +24,7 @@ void GadgetWindow::close() {
     for (UINT_PTR id : {pollTimer, clockTimer, spinTimer, appUpdateTimer}) KillTimer(hwnd, id);
     jobs.cancelAll();
     menu.hide();
-    clearTip();
+    clearFeedback();
     ShowWindow(hwnd, SW_HIDE);
     if (jobs.empty()) DestroyWindow(hwnd);
 }
@@ -81,7 +81,6 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
         } else if (wp == clockTimer) {
             if (widgetVisible()) {
                 arrange();
-                refreshQuotaTip();
                 ensureTopmost();
             } else model.view.now = nowEpochSeconds();
             updateTray();
@@ -131,7 +130,7 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_ACTIVATEAPP:
         if (!wp) {
             if (captured && pressed.action == Action::SetOpacity) cancelDrag();
-            clearTip();
+            clearFeedback();
         }
         break;
     case trayEvent:
@@ -226,13 +225,13 @@ LRESULT GadgetWindow::inputMessage(HWND window, UINT msg, WPARAM wp, LPARAM lp) 
         else if (captured)
             updatePointer(hit(point, window), false, window);
         else
-            clearTip();
+            clearFeedback();
         return 0;
     }
     case WM_LBUTTONDOWN:
         if (strip && !flyoutOpen()) SetFocus(window);
         state.focus = {};
-        clearTip();
+        clearFeedback();
         start = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
         ClientToScreen(window, &start);
         pressed = hit(lp, window);
@@ -258,19 +257,15 @@ LRESULT GadgetWindow::inputMessage(HWND window, UINT msg, WPARAM wp, LPARAM lp) 
         }
         return 0;
     case WM_RBUTTONDOWN:
-        clearTip();
+        clearFeedback();
         break;
     case WM_MOUSEMOVE:
         mouseMove(window, lp);
         return 0;
-    case WM_MOUSEHOVER:
-        if (!menu.visible() && !resetStatusAnchor) hover(window, lp, hit(lp, window));
-        return 0;
     case WM_MOUSELEAVE: {
         const bool wasHovered = state.hovered;
         state.hovered = false;
-        tooltip.hide();
-        resetStatusAnchor.reset();
+        statusWindow.hide();
         updatePointer({}, strip && wasHovered, window);
         return 0;
     }
@@ -286,7 +281,7 @@ LRESULT GadgetWindow::inputMessage(HWND window, UINT msg, WPARAM wp, LPARAM lp) 
     case WM_KILLFOCUS:
         if (state.focus.action != Action::Surface) {
             state.focus = {};
-            tooltip.hide();
+            statusWindow.hide();
             arrange();
         }
         break;
@@ -299,7 +294,7 @@ LRESULT GadgetWindow::inputMessage(HWND window, UINT msg, WPARAM wp, LPARAM lp) 
             return 0;
         }
         state.focus = {};
-        clearTip(true);
+        clearFeedback(true);
         if (flyoutOpen()) dismissFlyout();
         else if (!captured && model.view.face == Face::Settings) activate({Action::Done, -1, {}});
         [[fallthrough]];
@@ -392,7 +387,6 @@ void GadgetWindow::fetch(const AccountSpec& a, bool manual) {
 void GadgetWindow::refresh(bool manual) {
     for (auto& row : model.config.rows) fetch(row.account, manual);
     arrange();
-    refreshQuotaTip();
 }
 void GadgetWindow::scheduleAppUpdate() {
     KillTimer(hwnd, appUpdateTimer);
@@ -440,8 +434,7 @@ void GadgetWindow::done(LPARAM message) {
         model.view.spin = 0;
     }
     arrange();
-    if (std::holds_alternative<ConsumeResetTask>(*result)) showResetStatus();
-    else if (std::holds_alternative<FetchResult>(*result)) refreshQuotaTip();
+    if (std::holds_alternative<ConsumeResetTask>(*result)) showStatus(model.view.status);
     updateTray();
 }
 

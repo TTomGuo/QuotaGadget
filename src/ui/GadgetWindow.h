@@ -50,14 +50,14 @@ private:
     Surface surface;
     Surface taskbarSurface{true};
     std::wstring taskbarClassName;
-    TooltipWindow tooltip;
+    StatusWindow statusWindow;
     PopupMenuWindow menu;
     Hit pressed;
     POINT start{};
     RECT atPress{};
     std::optional<POINT> anchorOrigin;
     std::optional<POINT> placedOrigin;
-    std::optional<POINT> resetStatusAnchor;
+    POINT statusAnchor{};
 
     std::optional<POINT> savedFloatingOrigin;
     bool captured = false;
@@ -90,11 +90,9 @@ private:
     void trayMenu();
     void widgetMenu(HWND target, POINT screenPoint);
     void close();
-    void clearTip(bool forceArrange = false);
-    void refreshQuotaTip();
-    void showResetStatus();
+    void clearFeedback(bool forceArrange = false);
+    void showStatus(std::wstring_view text);
     void updatePointer(Hit target, bool forceArrange = false, HWND window = nullptr);
-    void hover(HWND target, LPARAM, const Hit&);
     void activate(const Hit&);
     void add(ProviderKind);
     void stopReorder();

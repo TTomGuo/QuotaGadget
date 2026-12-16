@@ -121,7 +121,7 @@ void checkToolbarPointer(WidgetTestMacApp* app) {
     auto bar = card;
     const auto detail = actionPoint(app->layout, Action::Detail);
     hover(card, detail);
-    if (app->tooltip.visible || NSCursor.currentCursor != NSCursor.arrowCursor)
+    if (app->statusPanel.visible || NSCursor.currentCursor != NSCursor.arrowCursor)
         throw std::runtime_error("account hover must keep the pinned header with an arrow cursor");
     const auto compact = actionPoint(app->layout, Action::ModeCompact);
     const auto gear = actionPoint(app->layout, Action::Settings);
@@ -160,13 +160,12 @@ void checkToolbarPointer(WidgetTestMacApp* app) {
     const auto refresh = actionPoint(app->layout, Action::Refresh);
     const auto menuBar = actionPoint(app->layout, Action::ModeTaskbar);
     hover(card, actionPoint(app->layout, Action::Detail));
-    if (!app->tooltip.visible || card.toolTip || app->detail.width != normalCardWidth ||
-        std::ranges::none_of(app->detail.items, [](const Item& item) { return item.mark == Mark::Arc; }))
-        throw std::runtime_error("Compact account detail must show only the custom tooltip");
+    if (app->statusPanel.visible || card.toolTip || app->model->view.hoveredRow != 0)
+        throw std::runtime_error("Compact account hover must highlight the row without opening a panel");
     hover(card, refresh);
-    if (![card.toolTip isEqualToString:@"Refresh"] || app->tooltip.visible ||
+    if (![card.toolTip isEqualToString:@"Refresh"] || app->statusPanel.visible ||
         NSCursor.currentCursor != NSCursor.arrowCursor)
-        throw std::runtime_error("Compact Refresh must replace the account tooltip and use the arrow");
+        throw std::runtime_error("Compact Refresh must show its own hint and use the arrow");
     for (NSInteger count : {1, 2}) {
         const auto calls = app.manualRefreshes;
         click(card, refresh, count);
@@ -174,7 +173,7 @@ void checkToolbarPointer(WidgetTestMacApp* app) {
             throw std::runtime_error("Compact Refresh must dispatch a manual refresh without expanding or bypassing isolation");
     }
     hover(card, menuBar);
-    if (![card.toolTip isEqualToString:@"Menu Bar"] || app->tooltip.visible ||
+    if (![card.toolTip isEqualToString:@"Menu Bar"] || app->statusPanel.visible ||
         NSCursor.currentCursor != NSCursor.arrowCursor)
         throw std::runtime_error("Compact Menu Bar must show only its own tooltip and use the arrow");
     click(card, menuBar);
@@ -183,7 +182,7 @@ void checkToolbarPointer(WidgetTestMacApp* app) {
     clickStatus(app->statusItem.button, NSEventTypeLeftMouseUp);
     hover(card, actionPoint(app->layout, Action::Detail));
     const auto floatControl = actionPoint(app->layout, Action::ModeNormal);
-    if (app->tooltip.visible || !app->model->view.barFlyout || floatControl.x != compact.x ||
+    if (app->statusPanel.visible || !app->model->view.barFlyout || floatControl.x != compact.x ||
         app->layout.hit(floatControl.x, floatControl.y).tip != L"Float")
         throw std::runtime_error("menu bar flyout must offer Float in the same toolbar slot as Compact");
     click(bar, floatControl);
@@ -194,7 +193,7 @@ void checkSettingsPointer(MacApp* app) {
     auto card = (NSView*)app->card;
     const auto row = actionPoint(app->layout, Action::ReorderAccount);
     hover(card, row);
-    if (![card.toolTip isEqualToString:@"Drag to reorder"] || app->tooltip.visible || NSCursor.currentCursor != NSCursor.openHandCursor)
+    if (![card.toolTip isEqualToString:@"Drag to reorder"] || app->statusPanel.visible || NSCursor.currentCursor != NSCursor.openHandCursor)
         throw std::runtime_error("Settings row hover must show only the grab cursor");
     [card mouseDown:mouse(card, row, NSEventTypeLeftMouseDown)];
     if (NSCursor.currentCursor != NSCursor.closedHandCursor || !app->model->view.reorder.dragging())
@@ -301,7 +300,7 @@ void checkWidgetControls() {
     [surface mouseDragged:mouse(surface, NSMakePoint(slot.x - 4, slot.y), NSEventTypeLeftMouseDragged)];
     if (!NSEqualRects(beforeDrag, panel.frame)) throw std::runtime_error("four-point jitter moved the widget");
     [surface mouseDragged:mouse(surface, NSMakePoint(slot.x - 45, slot.y + 18), NSEventTypeLeftMouseDragged)];
-    if (!NSEqualRects(NSOffsetRect(beforeDrag, -45, -18), panel.frame) || app->tooltip.visible)
+    if (!NSEqualRects(NSOffsetRect(beforeDrag, -45, -18), panel.frame) || app->statusPanel.visible)
         throw std::runtime_error("drag must move the panel in screen coordinates and hide overlays");
     [surface mouseUp:mouse(surface, slot, NSEventTypeLeftMouseUp)];
     const auto saved = loadConfigFile(fixture.path);
@@ -631,13 +630,13 @@ void checkResetMenu() {
         const auto checkClosed = [&](std::wstring_view expected) {
             require(!app->menuPanel.visible && app->jobs.empty() && !app->model->view.resetting &&
                         target.quota.savedResets == 2 && app->model->view.status == expected &&
-                        app->tooltip.visible == !expected.empty(),
+                        app->statusPanel.visible == !expected.empty(),
                     "dismissal or rejection closes the menu without spending a credit and only rejection shows status");
             if (!expected.empty()) {
-                auto tip = (DrawingView*)app->tooltip.contentView;
-                require(std::ranges::any_of(tip->drawing->items, [&](const Item& item) {
+                auto status = (DrawingView*)app->statusPanel.contentView;
+                require(std::ranges::any_of(status->drawing->items, [&](const Item& item) {
                             return item.mark == Mark::Text && item.text == expected;
-                        }), "visible reset tooltip shows the exact status message");
+                        }), "visible reset panel shows the exact status message");
             }
             app->model->view.status.clear();
         };
@@ -746,25 +745,13 @@ void macPresentationTests() {
         if (hover.mark != Mark::Box || hover.radius <= 0 || !hover.rect.contains(40, 20) ||
             std::ranges::any_of(popup.items, [](const Item& i) { return i.text == L"✓"; }))
             throw std::runtime_error("quick menu hover or trailing checkmark");
-        const auto tip = buildTooltipLayout(L"Codex · Pro\nfixture@example.test\n5h · 90%", false, 800, 600);
+        const auto status = buildStatusLayout(L"Sync failed\nNetwork offline", false, 800, 600);
         const CGRect owner = CGRectMake(compact ? -380.5 : -180, 540, 156, 40), screen = CGRectMake(-800, 0, 800, 600);
-        const CGRect placed{macTooltipOrigin(owner, screen, {tip.width, tip.height}, compact), {tip.width, tip.height}};
+        const CGRect placed{macStatusOrigin(owner, screen, {status.width, status.height}, compact), {status.width, status.height}};
         if (!CGRectContainsRect(screen, placed) || CGRectIntersectsRect(placed, owner) ||
             (compact && std::abs(CGRectGetMidX(placed) - CGRectGetMidX(owner)) > 0.001))
-            throw std::runtime_error("tooltip screen placement");
+            throw std::runtime_error("status screen placement");
     }
-    constexpr int64_t now = 1796167260;
-    AccountRow antigravity{{ProviderKind::Antigravity, {}}, {}};
-    antigravity.quota.tier = "Ultra Lite";
-    antigravity.quota.email = "demo@example.test";
-    antigravity.quota.fetchedEpoch = now;
-    antigravity.quota.windows = {{"Gemini 5h", 8, now + 7260}, {"Gemini Wk", 2, now + 568800},
-                                 {"Claude 5h", 25, now + 3600}, {"Claude Wk", 39, now + 565200}};
-    View hoverView;
-    hoverView.now = now;
-    const auto quotaTip = makeAccountHoverLayout(antigravity, hoverView);
-    for (auto value : {L"92%", L"98%", L"75%", L"61%"})
-        require(std::ranges::count(quotaTip.items, value, &Item::text) == 1, "Antigravity hover shows all four windows");
     checkWidgetControls();
     for (bool alwaysOnTop : {false, true}) checkMenuBarFlyout(alwaysOnTop);
     checkWidgetStartup();

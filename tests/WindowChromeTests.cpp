@@ -1,7 +1,6 @@
 #include "ui/GadgetWindow.h"
 #include "ProviderFixtures.h"
 #include <algorithm>
-#include <cmath>
 #include <dwmapi.h>
 #include <objbase.h>
 #include <stdexcept>
@@ -71,38 +70,7 @@ void windowChrome() {
         require(!layered.lastLayout && layered.paint(peer.hwnd, frame, 144), "detach invalidates the previous frame");
     }
 
-    TooltipWindow tooltip;
-    {
-        Popup transientOwner;
-        require(transientOwner.hwnd != nullptr, "create temporary tooltip owner");
-        tooltip.show(transientOwner.hwnd, {0, 0}, 96, false, L"Fixture");
-        require(tooltip.visible(), "tooltip shown before its owner closes");
-    }
-    require(!tooltip.visible(), "owner destruction clears native popup state");
     const UINT dpi = GetDpiForWindow(popup.hwnd);
-    const auto popupFor = [&](const PopupHost& host) {
-        HWND candidate = GetWindow(popup.hwnd, GW_HWNDPREV);
-        while (candidate && !host.ownsPointWindow(candidate)) candidate = GetWindow(candidate, GW_HWNDPREV);
-        return candidate;
-    };
-    {
-        Layout frame;
-        frame.height = 40;
-        for (auto width : {140, 180, 140}) {
-            frame.width = static_cast<float>(width);
-            tooltip.showLayout(popup.hwnd, {}, 96, false, frame, TooltipPlacement::Pointer);
-            RECT rect{};
-            require(GetWindowRect(popupFor(tooltip), &rect) && rect.right - rect.left == width,
-                    "rich tooltip tracks layout changes at a fixed anchor");
-        }
-        tooltip.show(popup.hwnd, {}, 96, false, L"Tip");
-        RECT rect{};
-        require(GetWindowRect(popupFor(tooltip), &rect) && rect.right - rect.left < 140, "text replaces rich content");
-        tooltip.showLayout(popup.hwnd, {}, 96, false, frame, TooltipPlacement::Pointer);
-        require(GetWindowRect(popupFor(tooltip), &rect) && rect.right - rect.left == 140, "rich content replaces text");
-        tooltip.hide();
-    }
-
     struct SettingsFixture {
         std::wstring home = joinPath(temporaryDirectory(), randomPathId());
         ~SettingsFixture() { removeTemporaryTree(home); }
@@ -111,70 +79,6 @@ void windowChrome() {
     GadgetWindow card({config, true, true});
     card.hwnd = popup.hwnd;
     card.model.config.rows.push_back({{ProviderKind::Codex, {}}, {}});
-    const auto hoverAction = [&](Action action) {
-        card.layout = makeLayout(card.model.config, card.model.view);
-        for (const auto& region : card.layout.regions) {
-            if (region.hit.action != action) continue;
-            const auto& r = region.rect;
-            const auto point = MAKELPARAM(card.pixels(r.x + r.w / 2), card.pixels(r.y + r.h / 2));
-            require(card.hit(point).action == action, "hover point hits the test action");
-            card.message(WM_MOUSEHOVER, 0, point);
-            return;
-        }
-        throw std::runtime_error("missing test account region");
-    };
-    hoverAction(Action::Detail);
-    require(!card.tooltip.visible(), "Normal account hover leaves the card unobstructed");
-    const auto checkRichHover = [&](UINT scale) {
-        const auto layout = makeAccountHoverLayout(card.model.config.rows.front(), card.model.view);
-        RECT rect{};
-        require(card.tooltip.visible() && GetWindowRect(popupFor(card.tooltip), &rect) &&
-                    rect.right - rect.left == std::ceil(layout.width * scale / 96.f) &&
-                    rect.bottom - rect.top == std::ceil(layout.height * scale / 96.f),
-                "account hover opens the single-account card at the anchor DPI");
-    };
-    card.model.config.compact = true;
-    hoverAction(Action::Detail);
-    checkRichHover(card.dpi);
-    {
-        card.model.config.rows.push_back({{ProviderKind::Claude, {}}, {}});
-        card.model.config.rows.push_back({{ProviderKind::Antigravity, {}}, {}});
-        card.layout = makeLayout(card.model.config, card.model.view);
-        RECT original{};
-        require(GetWindowRect(popup.hwnd, &original) != FALSE, "read original account-strip fixture frame");
-        MONITORINFO display{sizeof(display), {}, {}, 0};
-        require(GetMonitorInfoW(MonitorFromWindow(popup.hwnd, MONITOR_DEFAULTTONEAREST), &display) != FALSE,
-                "read account-strip fixture work area");
-        const auto& work = display.rcWork;
-        const LONG width = card.pixels(card.layout.width), height = card.pixels(card.layout.height);
-        const LONG y = work.top + (work.bottom - work.top - height) / 2;
-        for (const LONG x : {work.left, (work.left + work.right - width) / 2, work.right - width}) {
-            require(SetWindowPos(popup.hwnd, nullptr, x, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE) != FALSE,
-                    "position Compact fixture at the edge or center of its monitor");
-            for (const auto& region : card.layout.regions) {
-                if (region.hit.action != Action::Detail) continue;
-                const auto& r = region.rect;
-                const auto slot = MAKELPARAM(card.pixels(r.x + r.w / 2), card.pixels(r.y + r.h / 2));
-                require(card.hit(slot) == region.hit, "native hover point hits the selected account slot");
-                card.message(WM_MOUSEHOVER, 0, slot);
-                RECT placed{};
-                require(card.tooltip.visible() && GetWindowRect(popupFor(card.tooltip), &placed), "read the native account tooltip frame");
-                const LONG tipWidth = placed.right - placed.left;
-                const LONG slotLeft = x + card.pixels(r.x), slotRight = x + card.pixels(r.x + r.w);
-                const LONG expectedX = std::clamp((slotLeft + slotRight - tipWidth) / 2,
-                                                  work.left, std::max(work.left, work.right - tipWidth));
-                require(placed.left == expectedX, "native Compact tooltip centers on each account slot and clamps at the edges");
-            }
-        }
-        SetWindowPos(popup.hwnd, nullptr, original.left, original.top, original.right - original.left,
-                     original.bottom - original.top, SWP_NOZORDER | SWP_NOACTIVATE);
-        card.model.config.rows.resize(1);
-    }
-    card.model.config.compact = false;
-    card.model.view.setFace(Face::Settings);
-    hoverAction(Action::ReorderAccount);
-    require(card.tooltip.visible(), "Settings grip describes reordering");
-
     MONITORINFO monitor{sizeof(monitor), {}, {}, 0};
     require(GetMonitorInfoW(MonitorFromWindow(popup.hwnd, MONITOR_DEFAULTTONEAREST), &monitor) != FALSE,
             "query monitor work area for Settings anchor test");
@@ -313,13 +217,31 @@ void windowChrome() {
     const auto inlineRefresh = at(card.layout.width - 36), inlineTaskbar = at(card.layout.width - 14);
     require(card.hit(inlineRefresh) == Hit{Action::Refresh, -1, L"Refresh"} &&
                 card.hit(inlineTaskbar) == Hit{Action::ModeTaskbar, -1, L"Taskbar"},
-            "Compact has native Refresh and Taskbar hits and tips");
-    SendMessageW(popup.hwnd, WM_MOUSEHOVER, 0, at(25));
+            "Compact has native Refresh and Taskbar targets");
+
+    const auto hoverWithoutPopup = [&](HWND window, LPARAM point) {
+        const auto ownedWindows = [] {
+            std::vector<std::pair<HWND, BOOL>> windows;
+            EnumThreadWindows(GetCurrentThreadId(), [](HWND candidate, LPARAM data) -> BOOL {
+                if (GetWindow(candidate, GW_OWNER))
+                    reinterpret_cast<decltype(windows)*>(data)->emplace_back(candidate, IsWindowVisible(candidate));
+                return TRUE;
+            }, reinterpret_cast<LPARAM>(&windows));
+            return windows;
+        };
+        const auto beforeHover = ownedWindows();
+        SendMessageW(window, WM_MOUSEMOVE, 0, point);
+        TRACKMOUSEEVENT tracking{sizeof(tracking), TME_QUERY, window, 0};
+        require(TrackMouseEvent(&tracking) && !(tracking.dwFlags & TME_HOVER), "strip tracks leave without a hover timer");
+        SendMessageW(window, WM_MOUSEHOVER, 0, point); // Simulate a queued notification.
+        require(ownedWindows() == beforeHover && !card.flyoutOpen(), "strip hover neither creates nor shows a popup");
+    };
+    hoverWithoutPopup(popup.hwnd, at(25));
+    require(card.model.view.hoveredRow == 0, "Compact hover highlights the account");
     for (auto target : {inlineRefresh, inlineTaskbar, inlineRefresh}) {
-        SendMessageW(popup.hwnd, WM_MOUSEMOVE, 0, target);
-        require(card.tooltip.visible() && card.model.view.hoveredRow == -1 &&
-                    card.model.view.hoveredAction == card.hit(target).action,
-                "Compact control hover replaces the account tip without opening a second popup");
+        hoverWithoutPopup(popup.hwnd, target);
+        require(card.model.view.hoveredRow == -1 && card.model.view.hoveredAction == card.hit(target).action,
+                "Compact control hover clears the account highlight");
     }
     card.model.options.isolated = false;
     SendMessageW(popup.hwnd, WM_LBUTTONDOWN, MK_LBUTTON, inlineRefresh);
@@ -328,8 +250,8 @@ void windowChrome() {
             "refresh repaints the released control as hovered, not pressed");
     card.model.options.isolated = true;
     SendMessageW(popup.hwnd, WM_LBUTTONDBLCLK, MK_LBUTTON, inlineRefresh);
-    require(card.jobs.fetching(row.account) && card.model.config.compact && !card.tooltip.visible(),
-            "Compact Refresh starts a quota fetch, clears the tooltip and does not expand on double-click");
+    require(card.jobs.fetching(row.account) && card.model.config.compact,
+            "Compact Refresh starts a quota fetch and does not expand on double-click");
     const auto checkSpin = [&](float angle) {
         const auto glyph = std::ranges::find_if(card.layout.items, [](const Item& item) {
             return item.mark == Mark::Refresh && item.ink == Ink::Secondary;
@@ -536,15 +458,34 @@ void windowChrome() {
         };
         card.model.config.rows.push_back({{ProviderKind::Antigravity, {}}, {}});
         card.model.config.rows.front().quota.windows = {{"Gemini 5h", 14, 0}};
-        require(key(VK_HOME) == Action::Freshness && card.tooltip.visible() && key(VK_TAB) == Action::Refresh &&
+        require(key(VK_HOME) == Action::Freshness && !card.statusWindow.visible(),
+                "focusing freshness leaves the card unobstructed");
+        key(VK_RETURN);
+        require(card.statusWindow.visible(), "activating freshness shows sync diagnostics");
+        require(key(VK_TAB) == Action::Refresh && !card.statusWindow.visible() &&
                 key(VK_TAB) == Action::ModeCompact && key(VK_TAB) == Action::Settings && key(VK_END) == Action::Detail,
                 "Normal keyboard route includes freshness, three controls and the card");
         for (int x : {30, 146, 171, 196}) noDrag(popup.hwnd, at(static_cast<float>(x)));
         clickMode(Action::ModeCompact);
         require(card.model.config.displayStyle() == DisplayStyle::Compact,
                 "Normal toolbar click switches to the Compact pill");
-        require(key(VK_HOME) == Action::Detail && card.tooltip.visible() &&
+        require(key(VK_HOME) == Action::Detail && !card.statusWindow.visible() &&
                 key(VK_RIGHT) == Action::Refresh && key(VK_END) == Action::ModeTaskbar, "Compact keyboard route");
+        hoverWithoutPopup(popup.hwnd, at(25));
+        SendMessageW(popup.hwnd, WM_LBUTTONDOWN, MK_LBUTTON, at(25));
+        SendMessageW(popup.hwnd, WM_LBUTTONUP, 0, at(25));
+        require(card.model.config.compact && !card.flyoutOpen() && !card.statusWindow.visible(),
+                "single-clicking the floating strip leaves it compact");
+        RECT original{}, dragged{};
+        require(GetWindowRect(popup.hwnd, &original) != FALSE, "read the Compact strip frame");
+        SendMessageW(popup.hwnd, WM_LBUTTONDOWN, MK_LBUTTON, at(25));
+        SendMessageW(popup.hwnd, WM_MOUSEMOVE, MK_LBUTTON, at(10));
+        require(card.moved && GetWindowRect(popup.hwnd, &dragged) &&
+                    dragged.left == original.left + card.pixels(10) - card.pixels(25),
+                "dragging a Compact account moves the floating strip");
+        SendMessageW(popup.hwnd, WM_MOUSEMOVE, MK_LBUTTON,
+                     MAKELPARAM(2 * card.pixels(25) - card.pixels(10), card.pixels(21)));
+        SendMessageW(popup.hwnd, WM_CANCELMODE, 0, 0);
         noDrag(popup.hwnd, at(card.layout.width - 36));
         noDrag(popup.hwnd, at(card.layout.width - 14));
         const auto dockPoint = at(card.layout.width - 14);
@@ -563,12 +504,15 @@ void windowChrome() {
             return rect.right;
         };
         const auto stripAt = [&](float x) { return MAKELPARAM(card.pixels(x, card.taskbarHwnd), card.pixels(21, card.taskbarHwnd)); };
-        SendMessageW(card.taskbarHwnd, WM_MOUSEHOVER, 0, stripAt(25));
-        checkRichHover(card.taskbarDpi);
         const LONG restWidth = stripWidth();
+        hoverWithoutPopup(card.taskbarHwnd, stripAt(25));
+        require(card.stripView.hoveredRow == 0 && stripWidth() > restWidth, "Taskbar hover highlights and reveals controls");
+        hoverWithoutPopup(card.taskbarHwnd, stripAt(card.taskbarLayout.width - 36));
+        hoverWithoutPopup(card.taskbarHwnd, stripAt(card.taskbarLayout.width - 14));
+        SendMessageW(card.taskbarHwnd, WM_MOUSELEAVE, 0, 0);
         SendMessageW(card.taskbarHwnd, WM_KEYDOWN, VK_TAB, 0);
-        require(card.stripView.focus.action == Action::Detail && card.tooltip.visible() && stripWidth() > restWidth,
-                "Tab expands the resting strip and shows account detail");
+        require(card.stripView.focus.action == Action::Detail && !card.statusWindow.visible() && stripWidth() > restWidth,
+                "Tab expands the resting strip and focuses the first account");
         SendMessageW(card.taskbarHwnd, WM_KEYDOWN, VK_END, 0);
         require(card.stripView.focus.action == Action::ModeNormal, "End reaches strip Float");
         SendMessageW(card.taskbarHwnd, WM_KEYDOWN, VK_ESCAPE, 0);
@@ -653,7 +597,7 @@ void windowChrome() {
         require(card.model.view.barFlyout && card.layout.width == normalCardWidth && IsWindowVisible(popup.hwnd) &&
                     card.taskbarHwnd == strip, "strip body opens a Normal flyout without replacing the strip");
         SendMessageW(popup.hwnd, WM_MOUSEHOVER, 0, MAKELPARAM(card.pixels(25), card.pixels(60)));
-        require(!card.tooltip.visible(), "anchored Normal flyout does not duplicate the hovered card");
+        require(!card.statusWindow.visible(), "anchored Normal flyout does not duplicate the hovered card");
         verifyPinnedFlyout();
         require(GetActiveWindow() == popup.hwnd && GetFocus() == popup.hwnd, "flyout opens active with keyboard focus");
         SendMessageW(GetFocus(), WM_KEYDOWN, VK_ESCAPE, 0);
@@ -906,7 +850,7 @@ void resetMenuFixture(const std::wstring& home, const AccountSpec& account) {
         const auto checkDismissal = [&](auto dismiss) {
             confirmMenu();
             dismiss();
-            require(!menu.visible() && didNotConsume() && card.model.view.status.empty() && !card.tooltip.visible(),
+            require(!menu.visible() && didNotConsume() && card.model.view.status.empty() && !card.statusWindow.visible(),
                     "dismissal closes the menu without spending a credit or showing status");
         };
         checkDismissal([&] { menuClick(Action::CancelReset); });
@@ -932,36 +876,34 @@ void resetMenuFixture(const std::wstring& home, const AccountSpec& account) {
                 require(GetCursorPos(&cursor) && SetWindowPos(popup.hwnd, nullptr,
                             std::min(cursor.x, monitor.rcWork.left) - card.pixels(card.layout.width) - 64, cursor.y,
                             0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE),
-                        "put the visible tooltip owner off-screen without moving the user's cursor");
+                        "put the visible status owner off-screen without moving the user's cursor");
                 menuClick(action);
                 require(!menu.visible() && didNotConsume() && card.model.view.resetting.has_value() == busy &&
-                            card.model.view.status == expected && card.tooltip.visible() && card.resetStatusAnchor,
+                            card.model.view.status == expected && card.statusWindow.visible(),
                         "racing reset action closes the menu and shows its reason without spending a credit");
 
-                POINT anchor = *card.resetStatusAnchor;
+                POINT anchor = card.statusAnchor;
                 require(ScreenToClient(popup.hwnd, &anchor), "read the reset status anchor in client coordinates");
                 const auto statusPoint = [&](int dx, int dy) { return MAKELPARAM(anchor.x + dx, anchor.y + dy); };
                 const int slop = card.dpi * 4 / 96;
                 for (int dx : {-slop, 0, slop}) {
                     for (int dy : {-slop, 0, slop}) {
                         SendMessageW(popup.hwnd, WM_MOUSEMOVE, 0, statusPoint(dx, dy));
-                        require(card.tooltip.visible() && card.resetStatusAnchor,
+                        require(card.statusWindow.visible(),
                                 "synthetic mouse moves within the four-DIP box keep reset feedback visible");
                     }
                 }
                 SendMessageW(popup.hwnd, WM_MOUSEHOVER, 0, statusPoint(0, 0));
-                require(card.tooltip.visible(), "a queued hover does not replace reset feedback");
+                require(card.statusWindow.visible(), "a queued hover does not replace reset feedback");
                 SendMessageW(popup.hwnd, WM_MOUSEMOVE, 0, action == Action::UseReset
                                  ? statusPoint(slop + 1, 0) : statusPoint(0, -slop - 1));
-                require(!card.tooltip.visible() && !card.resetStatusAnchor && card.model.view.status == expected,
+                require(!card.statusWindow.visible() && card.model.view.status == expected,
                         "moving past four DIP in either axis restores normal hover");
-                SendMessageW(popup.hwnd, WM_MOUSEHOVER, 0, rowPoint);
-                require(card.tooltip.visible() == compact, "after reset feedback, account hover follows the display mode");
                 target.quota.windows.back().usedPercent = 12;
                 card.model.view.resetting.reset();
                 card.model.options.isolated = false;
                 card.model.view.status.clear();
-                card.clearTip();
+                card.clearFeedback();
             }
         }
         ShowWindow(popup.hwnd, SW_HIDE);

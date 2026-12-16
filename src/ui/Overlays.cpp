@@ -6,11 +6,14 @@
 namespace qg {
 
 bool trackMouse(HWND window, DWORD flags) {
-    TRACKMOUSEEVENT track{sizeof(track), flags, window, HOVER_DEFAULT};
+    TRACKMOUSEEVENT track{sizeof(track), flags, window, 0};
     return TrackMouseEvent(&track) != FALSE;
 }
 
 namespace {
+LONG pixels(float dip, UINT dpi) {
+    return static_cast<LONG>(std::ceil(dip * dpi / 96.0f));
+}
 bool workArea(HMONITOR display, RECT& work) {
     MONITORINFO info{sizeof(info), {}, {}, 0};
     if (!GetMonitorInfoW(display, &info)) return false;
@@ -70,87 +73,40 @@ template<class Popup> LRESULT CALLBACK PopupHost::proc(HWND hwnd, UINT msg, WPAR
     }
 }
 
-LRESULT TooltipWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
+LRESULT StatusWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_NCHITTEST) return HTTRANSPARENT;
     if (msg == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
     return DefWindowProcW(window, msg, wp, lp);
 }
 
-void TooltipWindow::show(HWND owner, POINT anchor, UINT dpi, bool light, std::wstring_view text,
-                         TooltipPlacement placement, HWND anchorWindow) {
-    showImpl(owner, anchor, dpi, light, nullptr, text, placement, anchorWindow);
-}
-
-void TooltipWindow::showLayout(HWND owner, POINT anchor, UINT dpi, bool light, const Layout& layout,
-                               TooltipPlacement placement, HWND anchorWindow,
-                               std::optional<RECT> anchorRect) {
-    showImpl(owner, anchor, dpi, light, &layout, {}, placement, anchorWindow, anchorRect);
-}
-
-void TooltipWindow::showImpl(HWND owner, POINT anchor, UINT dpi, bool light, const Layout* content,
-                             std::wstring_view text, TooltipPlacement placement, HWND anchorWindow,
-                             std::optional<RECT> anchorRect) {
-    if (!content && text.empty()) {
-        hide();
-        return;
-    }
+void StatusWindow::show(HWND owner, HWND target, UINT dpi, bool light, bool compact, std::wstring_view text) {
+    RECT bounds, work;
+    if (!windowArea(target, bounds, work)) return;
     if (!window) {
-        window = createFramelessPopup(owner, L"QuotaGadget.Tooltip", proc<TooltipWindow>,
+        window = createFramelessPopup(owner, L"QuotaGadget.Status", proc<StatusWindow>,
                                       WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT, {0, 0, 1, 1}, this);
         if (!window) return;
     }
-
-    RECT work;
-    const HWND targetWindow = anchorWindow ? anchorWindow : owner;
-    const bool pointer = placement == TooltipPlacement::Pointer;
-    const auto display = pointer ? MonitorFromPoint(anchor, MONITOR_DEFAULTTONEAREST)
-                       : anchorRect ? MonitorFromRect(&*anchorRect, MONITOR_DEFAULTTONEAREST)
-                                    : MonitorFromWindow(targetWindow, MONITOR_DEFAULTTONEAREST);
-    RECT bounds;
-    if (anchorRect) bounds = *anchorRect;
-    else if (!GetWindowRect(targetWindow, &bounds)) return;
-    if (!workArea(display, work)) return;
-    if (showing && light == lightTheme && dpi == shownDpi && placement == shownPlacement &&
-        (content ? shownText.empty() && surface.retains(*content) : text == shownText) &&
-        EqualRect(&bounds, &shownOwner) && EqualRect(&work, &shownWork))
-        return;
-
     const auto scale = static_cast<float>(dpi) / 96.0f;
-    Layout measured;
-    if (!content)
-        measured = buildTooltipLayout(text, light, (work.right - work.left) / scale, (work.bottom - work.top) / scale);
-    const auto& layout = content ? *content : measured;
-    const SIZE size{static_cast<LONG>(std::ceil(layout.width * scale)), static_cast<LONG>(std::ceil(layout.height * scale))};
-    const auto gap = static_cast<LONG>((dpi * (pointer ? 6 : 8) + 95) / 96);
-    const auto origin = placeTooltipOrigin(edges(bounds), edges(work), {anchor.x, anchor.y}, size.cx, size.cy, gap, placement);
-    if (!showing || light != lightTheme) applyFramelessChrome(window, light);
-    if (!SetWindowPos(window, HWND_TOPMOST, origin.x, origin.y, size.cx, size.cy, SWP_NOACTIVATE | SWP_NOREDRAW))
-        return;
-    if (!surface.paint(window, layout, dpi, true)) {
+    const auto layout = buildStatusLayout(text, light, (work.right - work.left) / scale, (work.bottom - work.top) / scale);
+    const SIZE size{pixels(layout.width, dpi), pixels(layout.height, dpi)};
+    const auto origin = placeStatusOrigin(edges(bounds), edges(work), size.cx, size.cy, pixels(8, dpi), compact);
+    applyFramelessChrome(window, light);
+    if (!SetWindowPos(window, HWND_TOPMOST, origin.x, origin.y, size.cx, size.cy, SWP_NOACTIVATE | SWP_NOREDRAW) ||
+        !surface.paint(window, layout, dpi, true)) {
         hide();
         return;
     }
-    if (!showing) ShowWindow(window, SW_SHOWNOACTIVATE);
+    ShowWindow(window, SW_SHOWNOACTIVATE);
     showing = true;
-    shownText = text;
-    shownDpi = dpi;
-    lightTheme = light;
-    shownPlacement = placement;
-    shownOwner = bounds;
-    shownWork = work;
 }
 
-void TooltipWindow::hide() {
+void StatusWindow::hide() {
     if (showing) ShowWindow(window, SW_HIDE);
     showing = false;
-    shownText.clear();
 }
 
 namespace {
-
-LONG pixels(float dip, UINT dpi) {
-    return static_cast<LONG>(std::ceil(dip * dpi / 96.0f));
-}
 
 RECT clampMenuRect(RECT work, POINT origin, SIZE size) {
     size.cx = std::min(size.cx, work.right - work.left);
