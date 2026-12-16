@@ -329,8 +329,10 @@ int renderAllPreviews(const std::wstring& directory) {
             capture(L"taskbar-claude-21", sample, state);
             windows = {{"Claude Week", 94, 0}};
             capture(L"taskbar-missing-gemini", sample, state);
-            sample.rows = config.rows;
             state.barFlyout = true;
+            windows = {{"Claude 5h", 83, state.now + 3120}, {"Claude Week", 94, state.now + 342000}};
+            capture(L"flyout-missing-gemini", sample, state);
+            sample.rows = config.rows;
             capture(L"flyout", sample, state);
             state.setFace(Face::Settings);
             sample.theme = light ? "light" : "dark";

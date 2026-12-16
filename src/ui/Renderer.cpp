@@ -159,7 +159,7 @@ void drawArc(ID2D1RenderTarget* target, ID2D1Factory* factory, Paths& paths, ID2
     const auto degrees = std::abs(e.sweep);
     const auto active = e.fraction > 0 ? std::copysign(std::min(degrees, std::max(.5f, degrees * e.fraction)), e.sweep) : 0;
     if (active != e.sweep)
-        stroke(e.angle + active, e.sweep - active, light ? D2D1::ColorF(0x0f172a, .12f) : D2D1::ColorF(0x545463));
+        stroke(e.angle + active, e.sweep - active, light ? D2D1::ColorF(0x0f172a, .12f) : D2D1::ColorF(e.rgb.value_or(0x545463)));
     if (active != 0) stroke(e.angle, active, D2D1::ColorF(quotaGradient(light, e.fraction, true)));
 }
 
@@ -272,7 +272,7 @@ struct GraphicsContext::Resources {
         ComPtr<IDWriteTextLayout> layout;
         check(write->CreateTextLayout(e.text.data(), length, textFormat(key), width, height, &layout));
         if (e.wrap) {
-            check(layout->SetWordWrapping(DWRITE_WORD_WRAPPING_CHARACTER));
+            check(layout->SetWordWrapping(DWRITE_WORD_WRAPPING_EMERGENCY_BREAK));
             const DWRITE_TRIMMING trim{};
             check(layout->SetTrimming(&trim, nullptr));
         }
@@ -439,6 +439,14 @@ struct Renderer::State {
                 case Mark::Outline:
                     target->DrawRoundedRectangle(rounded(e.rect, e.radius), brush.Get(), e.size);
                     break;
+                case Mark::Hairline: {
+                    float dpiX, dpiY;
+                    target->GetDpi(&dpiX, &dpiY);
+                    const float pixel = 96.f / dpiY;
+                    const float y = std::round(e.rect.y / pixel) * pixel;
+                    target->FillRectangle({e.rect.x, y, e.rect.x + e.rect.w, y + pixel}, brush.Get());
+                    break;
+                }
                 case Mark::Box:
                     target->FillRoundedRectangle(rounded(e.rect, e.radius), brush.Get());
                     break;

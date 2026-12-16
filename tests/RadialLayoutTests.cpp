@@ -46,7 +46,7 @@ Rgba opaque(uint32_t rgb) {
 
 template<class Sample>
 void checkArcPixels(const Layout& scene, Sample sample) {
-    const Rgba track = scene.light ? Rgba{2, 3, 5, 31} : Rgba{84, 84, 99, 255}; // Premultiplied.
+    const Rgba track = scene.light ? Rgba{2, 3, 5, 31} : Rgba{46, 48, 54, 255}; // Premultiplied.
     const auto check = [&](const Item& arc, double degrees, Rgba expected, const char* reason) {
         const double radians = degrees * std::numbers::pi / 180;
         const auto x = arc.rect.x + arc.rect.w / 2 + arc.radius * std::cos(radians);
@@ -319,7 +319,6 @@ void renderedInkContrast(bool light) {
     view.face = Face::Gadget;
     config.rows.front().quota.windows = {{"5h", 14, 3600}, {"Week", 34, 86400}};
     constexpr int width = static_cast<int>(normalCardWidth * 1.25f), height = 200, stride = width * 4;
-    target->SetDpi(120, 120);
     const auto drawCard = [&](const Layout& current) {
         target->BeginDraw();
         target->Clear(D2D1::ColorF(0, 0.f));
@@ -333,7 +332,16 @@ void renderedInkContrast(bool light) {
                 "read exact radial card pixels");
         return data;
     };
-    drawCard(makeLayout(config, view));
+    const auto idle = makeLayout(config, view);
+    for (float dpi : {96.f, 120.f, 144.f, 192.f}) {
+        target->SetDpi(dpi, dpi);
+        drawCard(idle);
+        const int y = static_cast<int>(28 * dpi / 96);
+        require(sample(20, y - 1) == sample(20, y + 1) && sample(20, y) != sample(20, y - 1),
+                "toolbar divider occupies exactly one device pixel");
+    }
+    target->SetDpi(120, 120);
+    drawCard(idle);
     const auto idlePixels = pixels();
     view.setPointer({Action::Detail, 0});
     auto hovered = makeLayout(config, view);
@@ -426,8 +434,8 @@ void requireLayoutTextFit(Measure measure) {
     auto normal = checkedLayout();
     const auto& normalValue = textItem(normal, L"100%");
     const auto& timer = textItem(normal, L"6d23h");
-    require(normalValue.rect.x == 84 && normalValue.rect.w == 34 && normalValue.align == Align::Right &&
-                timer.mono && timer.align == Align::Right && timer.rect.x == 136 && timer.rect.w == 64 &&
+    require(normalValue.rect.x == 74 && normalValue.rect.w == 34 && normalValue.align == Align::Right &&
+                timer.mono && timer.align == Align::Right && timer.rect.x == 128 && timer.rect.w == 64 &&
                 textItem(normal, L"9+").mono, "normal percentage, countdown and badge fit their columns");
 
     cfg.compact = true;
@@ -505,33 +513,37 @@ void freshnessTests() {
         populatePreviewSample(cfg, view);
         view.light = light;
         const auto normal = makeLayout(cfg, view);
-        const auto& live = textItem(normal, L"Live · now");
-        const auto pill = normal.regions.front().rect;
-        require(pill.x + pill.w == live.rect.x + live.rect.w + 9 && live.rect.w == std::ceil(measureGadgetText(live).width) &&
-                    pill.w < 80,
-                "freshness pill hugs its label");
+        const auto& live = textItem(normal, L"Updated now");
+        require(live.rect.x == 12 && live.ink == Ink::SecondaryText && !live.rgb &&
+                normal.regions[1].rect == Rect{130, 4, 20, 20} && normal.regions[2].rect == Rect{152, 4, 20, 20} &&
+                normal.regions[3].rect == Rect{174, 4, 20, 20}, "plain freshness label and right-aligned toolbar");
+        const auto warning = [&](const Layout& layout, std::wstring_view value) {
+            const auto& label = textItem(layout, value);
+            require(label.rgb && label.rect.x == 22 && std::ranges::any_of(layout.items, [&](const Item& i) {
+                return i.mark == Mark::Box && i.rect == Rect{12, 11.5f, 5, 5} && i.rgb == label.rgb;
+            }), "warning has a matching dot and tinted text");
+            if (light) require(contrast(0xdcdddf, *label.rgb) >= 4.5, "Light warning reads on default glass over black");
+        };
         const auto stableControls = [&](const Layout& other) {
             const auto r = other.regions.front().rect;
-            return r.x + r.w + 8 <= other.regions.at(1).rect.x &&
-                   std::ranges::equal(normal.regions.begin() + 1, normal.regions.end(),
-                                      other.regions.begin() + 1, other.regions.end());
+            return r.x + r.w + 8 <= other.regions.at(1).rect.x && normal.regions == other.regions;
         };
         view.refreshing = true;
         view.spin = 72;
         const auto busy = makeLayout(cfg, view);
         textItem(busy, L"Refreshing…");
-        require(stableControls(busy) && busy.regions.front().rect.w > pill.w, "busy label grows inside toolbar");
+        require(stableControls(busy), "busy label stays inside the toolbar");
         require(std::ranges::any_of(busy.items, [](const Item& i) {
-            return i.mark == Mark::Refresh && i.angle == 72 && i.ink == Ink::Accent;
-        }), "refreshing status spins independently of stale age");
+            return i.mark == Mark::Refresh && i.angle == 72 && i.rect.x == 130;
+        }), "the Refresh button spins during sync");
         view.refreshing = false;
         auto& q = cfg.rows.back().quota;
         const auto fetched = view.now;
-        for (const int age : {0, 30, 899, 900, 901}) {
+        for (const int age : {0, 30, 240, 899, 900, 901}) {
             q.fetchedEpoch = fetched - age;
             q.error = "Network offline";
             const auto failed = makeLayout(cfg, view);
-            textItem(failed, L"Sync failed");
+            warning(failed, L"Sync failed");
             require(stableControls(failed) && failed.height == normal.height &&
                     formatTraySummary(cfg.rows, 127, view.now).starts_with(L"Sync failed"), "failure is immediate and stable");
             const auto detail = freshnessDetail(cfg.rows, view);
@@ -569,8 +581,12 @@ void freshnessTests() {
             const auto recovered = makeLayout(cfg, view);
             require(recovered.height == normal.height && stableControls(recovered),
                     "stale age and recovery cannot move accounts");
+            if (age == 240) textItem(recovered, L"Updated 4m");
             if (age > 900) {
-                textItem(recovered, L"Stale · 15m");
+                warning(recovered, L"Stale · 15m");
+                view.refreshing = true;
+                warning(makeLayout(cfg, view), L"Stale · 15m");
+                view.refreshing = false;
                 require(formatTraySummary(cfg.rows, 127, fetched).starts_with(L"Stale"), "tray marks age-only staleness");
             }
         }
@@ -596,23 +612,50 @@ void compactLimitTests() {
     require(touchpad.scroll == 0, "scroll clamps at the first account");
     const auto detail = makeAccountHoverLayout(cfg.rows.back(), view, true);
     textItem(detail, L"Click to open flyout");
-    require(detail.width == 216 && std::ranges::all_of(detail.items, [&](const Item& item) {
+    require(detail.width == 204 && detail.cornerRadius == 14 && std::ranges::all_of(detail.items, [&](const Item& item) {
         return item.rect.x >= 0 && item.rect.x + item.rect.w <= detail.width;
     }), "rich detail, including taskbar guidance, fits the popover width");
     const auto normal = makeLayout(cfg, view);
-    require(normal.width == 216 && normal.height == 338 && normal.cornerRadius == 16 &&
-            std::ranges::count(normal.items, Mark::Outline, &Item::mark) == 3, "one tonal border per account");
-    for (const auto& item : normal.items) {
-        if (item.mark == Mark::Arc)
-            require(item.rect.x == 16 && item.rect.w == 34 && item.rect.h == 34 && item.size == 3 && item.sweep == 360,
-                    "normal rings use one continuous limiting arc");
-        if (item.text == L"5h" || item.text == L"Wk")
-            require(item.mono && item.rect.x == 60 && item.rect.w == 18, "quota labels align across all pools");
+    require(normal.width == 204 && normal.height == 291 && normal.cornerRadius == 14 &&
+            std::ranges::count(normal.items, Mark::Hairline, &Item::mark) == 4 &&
+            std::ranges::count(detail.items, Mark::Hairline, &Item::mark) == 2, "flat glass sections and footer");
+    for (const auto* layout : {&normal, &detail}) {
+        for (const auto& item : layout->items) {
+            require(item.mark != Mark::Outline && (item.mark != Mark::Box || item.rect.w <= 15) &&
+                    !item.text.starts_with(L"Low · "), "no inner card, pill or tier background");
+            if (item.mark == Mark::Arc)
+                require(item.sweep == 360 && item.rect.h == item.rect.w &&
+                        ((item.rect.x == 12 && item.rect.w == 32 && item.size == 3) ||
+                         (item.rect.x == 17 && item.rect.w == 22 && item.size == 2.4f)),
+                        "primary and secondary rings share a center line");
+            if (item.text == L"5h" || item.text == L"Wk")
+                require(item.mono && item.rect.x == 55 && item.rect.w == 18, "quota labels align across all pools");
+            if (item.align == Align::Right && !item.text.ends_with(L'%'))
+                require(item.rect.x + item.rect.w == 192, "tier and countdown share the right rail");
+        }
     }
-    require(textItem(normal, L"Gemini").rect.y < textItem(normal, L"Low · 6%").rect.y &&
-            textItem(normal, L"74%").rect.y < textItem(normal, L"6%").rect.y &&
+    require(std::ranges::count_if(normal.items, [](const Item& i) {
+                return i.mark == Mark::Arc && i.rect.w == 32;
+            }) == 3 && std::ranges::count_if(detail.items, [](const Item& i) {
+                return i.mark == Mark::Claude && i.rect.w == 9 && i.rect.x == 23.5f;
+            }) == 1 && textItem(normal, L"74%").rect.y < textItem(normal, L"6%").rect.y &&
             textItem(normal, L"6%").rect.x == textItem(normal, L"74%").rect.x &&
-            textItem(normal, L"orbit@example.com").size == 9.5f, "Antigravity pools share one aligned card");
+            textItem(normal, L"orbit@example.com").size == 9.5f, "Antigravity has one nested Claude mini-row");
+    auto focusView = view;
+    focusView.focus = {Action::Detail, 2};
+    const auto keyboard = makeLayout(cfg, focusView);
+    const auto outline = std::ranges::find(keyboard.items, Mark::Outline, &Item::mark);
+    require(outline != keyboard.items.end() &&
+            outline->rect.y + outline->rect.h + outline->size / 2 <= keyboard.viewport.y + keyboard.viewport.h,
+            "the last account's keyboard outline clears the bottom clip");
+    auto lightView = view;
+    lightView.light = true;
+    const auto lightLayout = makeLayout(cfg, lightView);
+    for (auto tier : {L"Pro", L"Max 5×", L"Ultra"}) {
+        const auto& label = textItem(lightLayout, tier);
+        require(label.align == Align::Right && label.rgb && contrast(0xdcdddf, *label.rgb) >= 4.5,
+                "plain Light tier reads on default glass over black");
+    }
     cfg.compact = true;
     const auto compact = makeLayout(cfg, view);
     require(compact.width == 210 && compact.height == 30 && compact.cornerRadius == 15 &&
@@ -732,12 +775,15 @@ void geminiCompactTests() {
         for (bool taskbar : {false, true}) {
             const auto tip = makeAccountHoverLayout(ag, view, taskbar);
             textItem(tip, L"Gemini · Wk · 74%");
-            textItem(tip, L"Claude · Wk · 6%");
-            textItem(tip, L"Low · 6%");
+            const auto& note = textItem(tip, L"Claude · Wk · 6%");
+            require(std::ranges::any_of(tip.items, [&](const Item& item) {
+                return item.mark == Mark::Box && item.rect == Rect{12, note.rect.y + 5.5f, 5, 5} &&
+                       item.rgb == quotaGradient(light, .06f);
+            }), "a colored dot precedes the low Claude note");
         }
         view.barFlyout = true;
         const auto flyout = makeLayout(cfg, view);
-        for (auto label : {L"Gemini", L"92%", L"74%", L"Claude", L"17%", L"6%", L"Low · 6%"})
+        for (auto label : {L"92%", L"74%", L"17%", L"6%"})
             textItem(flyout, label);
         view.barFlyout = false;
     }
@@ -746,7 +792,6 @@ void geminiCompactTests() {
     ag.quota.windows.back().usedPercent = 100. - 20.4;
     checkStrips(L"74%", .74f, 20);
     const auto roundedLow = makeAccountHoverLayout(ag, view);
-    textItem(roundedLow, L"Low · 20%");
     textItem(roundedLow, L"Claude · Wk · 20%");
     ag.quota.windows.back().usedPercent = 100. - 20.5;
     checkStrips(L"74%", .74f, 21);
@@ -758,10 +803,9 @@ void geminiCompactTests() {
         checkStrips(L"100%", 1.f, left);
         const auto tip = makeAccountHoverLayout(ag, view);
         textItem(tip, L"Gemini · 5h · 100%");
-        require(std::ranges::any_of(tip.items, [](const Item& i) { return i.text.starts_with(L"Low · "); }) ==
-                    (left <= 20) &&
+        require(std::ranges::none_of(tip.items, [](const Item& i) { return i.text.starts_with(L"Low · "); }) &&
                 std::ranges::any_of(tip.items, [](const Item& i) { return i.text.starts_with(L"Claude · 5h · "); }) ==
-                    (left <= 20), "only low secondary pools get a badge and hover note");
+                    (left <= 20), "only low secondary pools get a hover note, without a badge");
     }
     for (int p = 0; p <= 100; ++p) {
         ag.quota.windows = {{"Claude Week", 100, 0}, {"Gemini 5h", 100. - p, 0}, {"Gemini Week", 0, 0}};

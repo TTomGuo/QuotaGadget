@@ -236,7 +236,7 @@ void drawArc(CGContextRef context, const Item& item, bool light) {
     CGContextSetLineWidth(context, item.size);
     CGContextSetLineCap(context, kCGLineCapRound);
     if (light) CGContextSetRGBStrokeColor(context, 15.0 / 255, 23.0 / 255, 42.0 / 255, .12);
-    else rgb(context, 0x545463);
+    else rgb(context, item.rgb.value_or(0x545463));
     auto stroke = [&](double a, double b) {
         if (std::abs(item.sweep * (b - a)) >= 359.99f)
             CGContextAddEllipseInRect(context, CGRectMake(-item.radius, -item.radius, 2 * item.radius, 2 * item.radius));
@@ -309,6 +309,13 @@ void drawLayout(CGContextRef context, const Layout& layout) {
             CGContextSetLineWidth(context, item.size);
             CGContextAddPath(context, path.get());
             CGContextStrokePath(context);
+            break;
+        }
+        case Mark::Hairline: {
+            const auto origin = CGContextConvertPointToDeviceSpace(context, CGPointMake(item.rect.x, item.rect.y));
+            const auto point = CGContextConvertPointToUserSpace(context, CGPointMake(origin.x, std::round(origin.y)));
+            const auto pixel = CGContextConvertSizeToUserSpace(context, CGSizeMake(0, 1));
+            CGContextFillRect(context, CGRectMake(item.rect.x, point.y, item.rect.w, std::abs(pixel.height)));
             break;
         }
         case Mark::Box:

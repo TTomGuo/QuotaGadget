@@ -147,8 +147,8 @@ void savedResetBadgeTests() {
                     const auto& label = layout.items.at(i + 1);
                     const float h = compact ? 9.0f : 13.0f;
                     const float w = count > 9 ? h + (compact ? 3 : 5) : h;
-                    const float right = icon.rect.x + (compact ? 17.5f : 26.0f);
-                    const float bottom = icon.rect.y + (compact ? 18.0f : 27.0f);
+                    const float right = icon.rect.x + (compact ? 17.5f : 24.0f);
+                    const float bottom = icon.rect.y + (compact ? 18.0f : 25.0f);
                     require(fill.mark == Mark::Box && fill.radius == h / 2 &&
                                 fill.rect == Rect{right - w, bottom - h, w, h} &&
                                 fill.rgb == (light ? std::optional<uint32_t>{0x2563eb} : std::nullopt) &&
@@ -200,10 +200,10 @@ void pinnedHeaderTests() {
         v.scroll = idle.maxScroll;
         v.setPointer({Action::Refresh, -1, {}}, {Action::Refresh, -1, {}});
         const auto end = makeLayout(cfg, v);
-        require(end.width == 216 && end.viewport.y == 30 && end.maxScroll > 0 &&
+        require(end.width == 204 && end.viewport.y == 29 && end.maxScroll > 0 &&
                 end.hit(22, 16).action == Action::Freshness && end.hit(146, 15).action == Action::Refresh &&
                 end.hit(171, 15).action == (flyout ? Action::ModeNormal : Action::ModeCompact) &&
-                end.hit(196, 15).action == Action::Settings, "header controls remain pinned through overflow");
+                end.hit(184, 15).action == Action::Settings, "header controls remain pinned through overflow");
         require(std::ranges::equal(idle.regions.begin(), idle.regions.begin() + 4,
                                    end.regions.begin(), end.regions.begin() + 4) &&
                 std::ranges::any_of(end.items, [](const Item& i) { return i.rect.w == 3 && !i.clipped; }),
@@ -280,7 +280,11 @@ void layoutTests() {
                               (enabled ? Action::AddCodex : Action::Disabled),
                 "only the enabled add pill has strong ink and an action");
     }
-    require(!hasAction(layout, Action::UndoRemove), "idle Settings has no Undo button");
+    const auto idleAdd = std::ranges::find(withClaude.items, L"+ Codex", &Item::text);
+    const auto idleTheme = std::ranges::find(withClaude.items, L"Theme", &Item::text);
+    require(!hasAction(withClaude, Action::UndoRemove) && !hasAction(withClaude, Action::Status) &&
+            idleTheme != withClaude.items.end() && idleTheme->rect.y == idleAdd->rect.y + idleAdd->rect.h + 6,
+            "idle Settings goes directly from Add to preferences");
     view.undoCount = 1;
     view.status = L"Removed example.";
     const auto undoLayout = makeLayout(cfg, view);
@@ -294,10 +298,15 @@ void layoutTests() {
     const auto theme = std::ranges::find(undoLayout.items, L"Theme", &Item::text);
     require(add != undoLayout.items.end() && theme != undoLayout.items.end() &&
             status->rect.y == add->rect.y + add->rect.h + 6 &&
-            theme->rect.y == status->rect.y + status->rect.h + 6 && undoLayout.height == withClaude.height,
-            "the status slot leaves six DIP above and below, without resizing Settings");
+            theme->rect.y == status->rect.y + status->rect.h + 6 && undoLayout.height == withClaude.height + 34,
+            "an active status adds only its row and one six DIP gap");
     view.undoCount = 0;
+    view.status = L"Sign-in failed.";
+    require(makeLayout(cfg, view).height == undoLayout.height, "error uses the same compact status row");
     view.status.clear();
+    view.signingIn = true;
+    require(makeLayout(cfg, view).height == undoLayout.height, "sign-in uses the same compact status row");
+    view.signingIn = false;
     cfg.rows.pop_back();
     {
         auto removed = cfg.rows.back();
@@ -311,15 +320,18 @@ void layoutTests() {
         const auto& last = after.cards.back();
         for (const auto& r : idle.regions) {
             if (r.hit.action == Action::Quit || r.hit.action == Action::UpdateApp ||
-                r.hit.action == Action::ThemeAuto || r.hit.action == Action::AddCodex)
-                require(std::ranges::find(after.regions, r) != after.regions.end(), "Undo alone cannot shift controls");
+                r.hit.action == Action::ThemeAuto || r.hit.action == Action::AddCodex) {
+                auto expected = r;
+                if (r.hit.action != Action::AddCodex) expected.rect.y += 34;
+                require(std::ranges::find(after.regions, expected) != after.regions.end(), "Undo shifts only controls below Add");
+            }
             if (r.hit.action == Action::AddCodex)
                 require(r.rect.y == last.y + last.h + 6, "Add follows the last remaining account");
         }
-        require(after.height == layout.height - ReorderState::pitch && after.height == idle.height &&
+        require(after.height == layout.height - ReorderState::pitch + 34 && after.height == idle.height + 34 &&
                 std::ranges::any_of(after.items, [](const Item& i) {
             return i.mark == Mark::Outline && i.ink == Ink::Accent && i.size >= 1.5f && i.size <= 2 && i.clipped;
-        }), "keyboard focus is visible inside the stable Settings viewport");
+        }), "keyboard focus is visible in the resized Settings viewport");
         view.focus = {};
         view.undoCount = 0;
         cfg.rows.push_back(std::move(removed));

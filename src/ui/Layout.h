@@ -108,6 +108,7 @@ struct Rect {
 };
 enum class Mark {
     Box,
+    Hairline,
     Outline,
     Shadow,
     Text,
@@ -167,7 +168,7 @@ struct Layout {
 };
 Layout makeLayout(const AppConfig&, const View&);
 
-inline constexpr float normalCardWidth = 216;
+inline constexpr float normalCardWidth = 204;
 inline constexpr float compactPitch = 52; // Wheel distance per account, independent of digit count.
 Layout makeAccountHoverLayout(const AccountRow& row, const View& view, bool taskbar = false);
 Layout makeMenuBarLayout(const AppConfig&, const View&);

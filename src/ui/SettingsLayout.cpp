@@ -184,17 +184,11 @@ struct SettingsBuilder : Builder {
             button({x, y, 82, 27}, present ? c.present : c.add, c.action, !v.signingIn && !present);
             x += 88;
         }
-        y += 27;
-        if (v.signingIn || v.undoCount || !v.status.empty()) statusRow(y + 6);
-        else if (count > 1) {
-#ifdef _WIN32
-            constexpr auto hint = L"Drag the grips or use Alt+↑ / ↓ to reorder";
-#else
-            constexpr auto hint = L"Drag the grips to reorder accounts";
-#endif
-            text({16, y + 6, 254, statusHeight}, hint, 11, Ink::SecondaryText, false, Align::Center);
+        y += 27 + 6;
+        if (v.signingIn || v.undoCount || !v.status.empty()) {
+            statusRow(y);
+            y += statusHeight + 6;
         }
-        y += 6 + statusHeight + 6;
         box({14, y, 258, 108}, Ink::Tonal, 10);
         themeRow(y);
         opacityRow(y += 34);
