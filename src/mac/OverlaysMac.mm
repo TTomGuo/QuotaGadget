@@ -35,6 +35,25 @@ NSPoint menuOrigin(NSPoint anchor, NSRect work, const Layout& menu, NSWindow* co
 
 @implementation MacApp (Overlays)
 
+- (void)refreshOverlayTheme {
+    const bool light = model->view.light;
+    if (statusPanel.visible) {
+        if (statusPanel.appearance != cardPanel.appearance) statusPanel.appearance = cardPanel.appearance;
+        if (statusLayout.light != light) {
+            statusLayout.light = light;
+            statusPanel.contentView.needsDisplay = YES;
+        }
+    }
+    if (!menuPanel.visible) return;
+    if (menuPanel.appearance != cardPanel.appearance) menuPanel.appearance = cardPanel.appearance;
+    if (menuLayout.light == light) return;
+    const auto selection = menuLayout.items.front().rect;
+    menuLayout = buildPopupMenuLayout(menuItems, light, 2.f);
+    menuLayout.glass = false;
+    menuLayout.items.front().rect = selection;
+    menuPanel.contentView.subviews.lastObject.needsDisplay = YES;
+}
+
 - (void)hideStatus {
     if (statusPanel.visible) hideChild(statusPanel);
 }
@@ -83,6 +102,7 @@ NSPoint menuOrigin(NSPoint anchor, NSRect work, const Layout& menu, NSWindow* co
         statusPanel = panel(content, NO);
     }
     statusLayout = buildStatusLayout(message, model->view.light, NSWidth(work), NSHeight(work));
+    statusPanel.appearance = cardPanel.appearance;
     const auto size = CGSizeMake(statusLayout.width, statusLayout.height);
     const auto origin = macStatusOrigin(cardPanel.frame, work, size, model->config.compact);
     showChild(statusPanel, cardPanel, {origin, size});
@@ -97,7 +117,8 @@ NSPoint menuOrigin(NSPoint anchor, NSRect work, const Layout& menu, NSWindow* co
         [self showStatus:model->view.status];
         return;
     }
-    menuLayout = buildPopupMenuLayout(buildResetConfirmation(*target, model->view.now), model->view.light, 2.f);
+    menuItems = buildResetConfirmation(*target, model->view.now);
+    menuLayout = buildPopupMenuLayout(menuItems, model->view.light, 2.f);
     menuLayout.glass = false;
     const NSRect old = menuPanel.frame, work = menuPanel.screen.visibleFrame;
     const auto origin = menuOrigin(NSMakePoint(NSMinX(old), NSMaxY(old)), work, menuLayout,
@@ -121,11 +142,11 @@ NSPoint menuOrigin(NSPoint anchor, NSRect work, const Layout& menu, NSWindow* co
     model->view.now = nowEpochSeconds();
     const auto* row = model->selectResetRow(source == card ? layout.hit(point.x, point.y) : Hit{});
     const bool busy = model->view.resetting || [self fetchingRow:row];
-    const auto items =
+    menuItems =
         fromStatusItem
             ? buildTrayContextMenu(cardPanel.visible, model->config.compact, model->config.taskbar)
             : buildWidgetContextMenu(model->config.compact, row, busy, model->config.taskbar, model->view.now);
-    menuLayout = buildPopupMenuLayout(items, model->view.light, 2.f);
+    menuLayout = buildPopupMenuLayout(menuItems, model->view.light, 2.f);
     menuLayout.glass = false;
     auto view = [[QuickMenuView alloc] initWithFrame:NSMakeRect(0, 0, menuLayout.width, menuLayout.height)];
     view->app = self;
@@ -136,8 +157,7 @@ NSPoint menuOrigin(NSPoint anchor, NSRect work, const Layout& menu, NSWindow* co
     effect.layer.masksToBounds = YES;
     [effect addSubview:view];
     menuPanel = panel(effect, YES);
-    menuPanel.appearance =
-        [NSAppearance appearanceNamed:menuLayout.light ? NSAppearanceNameAqua : NSAppearanceNameDarkAqua];
+    menuPanel.appearance = cardPanel.appearance;
     menuPanel.level = NSPopUpMenuWindowLevel;
     menuPanel.acceptsMouseMovedEvents = YES;
     [menuPanel setFrameOrigin:menuOrigin(anchor, work, menuLayout,
@@ -178,6 +198,7 @@ NSPoint menuOrigin(NSPoint anchor, NSRect work, const Layout& menu, NSWindow* co
     if (menuPanel.visible) [NSCursor.arrowCursor set];
     hideChild(menuPanel);
     menuPanel = nil;
+    menuItems.clear();
 }
 
 @end

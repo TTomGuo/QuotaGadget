@@ -70,6 +70,7 @@ Layout cardLayout(const AppConfig& config, const View& state);
     NSTimer *timer, *appUpdateTimer, *animation;
 @private
     std::optional<qg::Layout> lastMenuBarLayout;
+    qg::MenuItems menuItems;
     id localClicks, globalClicks;
 }
 // Use a full-color strip only when docked with rows. The fallback symbol is a system template.
@@ -93,6 +94,8 @@ Layout cardLayout(const AppConfig& config, const View& state);
 
 // Transient panels are children of the presenting card where applicable. Both monitors belong to the delegate.
 @interface MacApp (Overlays)
+// Keep live overlays on the card palette without restarting tracking or replacing the current menu stage.
+- (void)refreshOverlayTheme;
 // Pair local and global monitors while either the menu or the docked panel needs outside dismissal.
 - (void)monitorClicks:(BOOL)enabled;
 // Dismiss only for real pointer activity or an explicit dismissal event.

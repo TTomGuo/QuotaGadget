@@ -84,6 +84,11 @@ Layout cardLayout(const AppConfig& config, const View& state) {
     return YES;
 }
 
+- (void)viewDidChangeEffectiveAppearance {
+    [super viewDidChangeEffectiveAppearance];
+    [app setNeedsThemeUpdate];
+}
+
 - (BOOL)acceptsFirstMouse:(NSEvent*)event {
     (void)event;
     return YES;
@@ -305,11 +310,6 @@ Layout cardLayout(const AppConfig& config, const View& state) {
     owner->model->view.scrollBy(-delta * step, across, drawing->maxScroll);
     [owner arrange];
     [owner pointerChangedAt:NSEvent.mouseLocation];
-}
-
-- (void)viewDidChangeEffectiveAppearance {
-    [super viewDidChangeEffectiveAppearance];
-    [app setNeedsThemeUpdate];
 }
 
 @end

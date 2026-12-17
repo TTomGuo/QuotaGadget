@@ -122,7 +122,7 @@ using namespace qg;
             bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]];
         View barView;
         barView.now = nowEpochSeconds();
-        barView.light = config.lightTheme([appearance isEqualToString:NSAppearanceNameAqua]);
+        barView.light = [appearance isEqualToString:NSAppearanceNameAqua];
         if (statusItem.length != NSVariableStatusItemLength) statusItem.length = NSVariableStatusItemLength;
         auto strip = makeMenuBarLayout(config, barView);
         if (!lastMenuBarLayout || *lastMenuBarLayout != strip || button.image.isTemplate || !button.image) {
@@ -184,9 +184,13 @@ using namespace qg;
     auto appearance = [NSApp.effectiveAppearance
         bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]];
     state.light = config.lightTheme([appearance isEqualToString:NSAppearanceNameAqua]);
+    // Inherit Auto so AppKit delivers effective-appearance changes to the tracked views.
     NSAppearance* appearanceForTheme =
-        [NSAppearance appearanceNamed:state.light ? NSAppearanceNameAqua : NSAppearanceNameDarkAqua];
+        config.theme == "auto"
+            ? nil
+            : [NSAppearance appearanceNamed:state.light ? NSAppearanceNameAqua : NSAppearanceNameDarkAqua];
     if (cardPanel.appearance != appearanceForTheme) cardPanel.appearance = appearanceForTheme;
+    [self refreshOverlayTheme];
     auto next = cardLayout(config, state);
     const bool changed = firstLayout || layout != next;
     if (changed) layout = std::move(next);

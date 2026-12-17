@@ -374,6 +374,19 @@ void checkWidgetControls() {
     if (!app->menuLayout.items.front().rect.contains(settingsRow.x, settingsRow.y) ||
         NSCursor.currentCursor != NSCursor.arrowCursor)
         throw std::runtime_error("menu hover missed Settings");
+    [app showStatus:L"Sync status\nDetails"];
+    for (const auto* theme : {"dark", "light", "auto"}) {
+        app->model->config.theme = theme;
+        [app arrange];
+        const auto light = app->layout.light;
+        require(app->menuPanel.visible && app->menuPanel.contentView.subviews.lastObject == menuView &&
+                    app->menuLayout.light == light && !app->menuLayout.glass &&
+                    app->menuLayout.items.front().rect.contains(settingsRow.x, settingsRow.y) &&
+                    app->menuPanel.appearance == panel.appearance && app->statusPanel.visible &&
+                    app->statusLayout.light == light && app->statusLayout.items.back().text == L"Details",
+                "a live theme change preserves menu hover, native material and status text");
+    }
+    [app hideStatus];
     const auto hideRow = actionPoint(app->menuLayout, Action::Hide);
     const auto divider = NSMakePoint(settingsRow.x, (settingsRow.y + hideRow.y) / 2);
     for (auto empty : {divider, NSMakePoint(1, 1)}) {
@@ -478,6 +491,11 @@ void checkMenuBarFlyout(bool alwaysOnTop) {
         NSImage* strip = button.image;
         [app updateStatusItem];
         require(button.image == strip, "unchanged quota reuses the Retina strip");
+        for (const auto* theme : {"light", "dark", "auto"}) {
+            app->model->config.theme = theme;
+            [app updateStatusItem];
+            require(button.image == strip, "forcing an app theme cannot recolor the system status item");
+        }
         quota.fetchedEpoch = nowEpochSeconds() - 901;
         [app updateStatusItem];
         require(NSEqualSizes(button.image.size, NSMakeSize(58, 22)),
