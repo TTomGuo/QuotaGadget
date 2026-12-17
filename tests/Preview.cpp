@@ -19,6 +19,7 @@ ComPtr<IWICImagingFactory> imaging() {
     check(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic)));
     return wic;
 }
+
 void writePng(IWICImagingFactory* wic, IWICBitmap* bitmap, const std::wstring& path, float dpi) {
     ComPtr<IWICStream> stream;
     check(wic->CreateStream(&stream));
@@ -44,8 +45,9 @@ void writePng(IWICImagingFactory* wic, IWICBitmap* bitmap, const std::wstring& p
 PreviewBitmap::PreviewBitmap(float width, float height, float dpi) try : wic(imaging()) {
     check(graphics->initFactory());
     const auto scale = dpi / 96;
-    check(wic->CreateBitmap(static_cast<UINT>(std::ceil(width * scale)), static_cast<UINT>(std::ceil(height * scale)),
-                            GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad, &bitmap));
+    check(wic->CreateBitmap(static_cast<UINT>(std::ceil(width * scale)),
+                            static_cast<UINT>(std::ceil(height * scale)), GUID_WICPixelFormat32bppPBGRA,
+                            WICBitmapCacheOnLoad, &bitmap));
     check(bitmap->SetResolution(dpi, dpi));
     check(graphics->factory->CreateWicBitmapRenderTarget(
         bitmap.Get(),
@@ -54,8 +56,10 @@ PreviewBitmap::PreviewBitmap(float width, float height, float dpi) try : wic(ima
                                      dpi, dpi),
         &target));
 } catch (Failure) {
+
     throw std::runtime_error("Could not create offscreen Direct2D bitmap");
 }
+
 void PreviewBitmap::save(const std::wstring& path, float dpi) {
     target.Reset();
     writePng(wic.Get(), bitmap.Get(), path, dpi);
@@ -71,7 +75,8 @@ void savePreviewPng(Renderer& renderer, const Layout& layout, const std::wstring
     ComPtr<ID2D1SolidColorBrush> backdrop;
     check(target->CreateSolidColorBrush(
         d2dColor(layout.light ? Ink::LightTaskbar : Ink::DarkTaskbar, layout.light), &backdrop));
-    target->FillRoundedRectangle(rounded({0, 0, layout.width, layout.height}, layout.cornerRadius), backdrop.Get());
+    target->FillRoundedRectangle(rounded({0, 0, layout.width, layout.height}, layout.cornerRadius),
+                                 backdrop.Get());
     const auto hr = renderer.draw(target.Get(), layout);
     check(target->EndDraw());
     check(hr);
@@ -97,13 +102,13 @@ void saveOpacityShowcase(Renderer& renderer, const std::wstring& path) {
     auto& target = image.target;
     target->BeginDraw();
     // A continuous desktop gradient makes the boundary of each translucent card visible.
-    const D2D1_GRADIENT_STOP stops[]{{0, D2D1::ColorF(0x254862)}, {.5f, D2D1::ColorF(0x356a78)},
-                                     {1, D2D1::ColorF(0x493c65)}};
+    const D2D1_GRADIENT_STOP stops[]{
+        {0, D2D1::ColorF(0x254862)}, {.5f, D2D1::ColorF(0x356a78)}, {1, D2D1::ColorF(0x493c65)}};
     ComPtr<ID2D1GradientStopCollection> colors;
     check(target->CreateGradientStopCollection(stops, ARRAYSIZE(stops), &colors));
     ComPtr<ID2D1LinearGradientBrush> sky;
     check(target->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties({0, 0}, {width, height}),
-                                             colors.Get(), &sky));
+                                            colors.Get(), &sky));
     target->FillRectangle({0, 0, width, height}, sky.Get());
     ComPtr<ID2D1SolidColorBrush> ridge;
     check(target->CreateSolidColorBrush(D2D1::ColorF(0x91b5ad, .22f), &ridge));
@@ -162,14 +167,15 @@ int checkExplorerIcon(const wchar_t* executable, const wchar_t* output) {
         std::vector<BYTE> pixels(side * side * 4);
         check(bitmap->CopyPixels(nullptr, side * 4, static_cast<UINT>(pixels.size()), pixels.data()));
         const auto pixel = [&](UINT x, UINT y) { return &pixels[(y * side + x) * 4]; };
-        const auto blueArc = [](const BYTE* p) { return p[3] >= 240 && p[0] > p[2] + 80; };
+        const auto blueArc = [](const BYTE* pixelBytes) {
+            return pixelBytes[3] >= 240 && pixelBytes[0] > pixelBytes[2] + 80;
+        };
         const auto* jewel = pixel(128, 128);
         // The Shell's gray fallback frame can span 256 px around a tiny centered icon.
         // Check the opaque tile on each axis and the blue arc well outside that center.
-        if (pixel(32, 128)[3] < 240 || pixel(224, 128)[3] < 240 ||
-            pixel(128, 32)[3] < 240 || pixel(128, 224)[3] < 240 ||
-            !blueArc(pixel(40, 128)) || !blueArc(pixel(128, 40)) ||
-            jewel[0] < 220 || jewel[1] < 220 || jewel[2] < 220 || jewel[3] < 240) {
+        if (pixel(32, 128)[3] < 240 || pixel(224, 128)[3] < 240 || pixel(128, 32)[3] < 240 ||
+            pixel(128, 224)[3] < 240 || !blueArc(pixel(40, 128)) || !blueArc(pixel(128, 40)) || jewel[0] < 220 ||
+            jewel[1] < 220 || jewel[2] < 220 || jewel[3] < 240) {
             std::fputs("FAIL Explorer 256 px icon lacks the full-size tile, blue gauge or white jewel\n", stderr);
             return 1;
         }
@@ -245,9 +251,11 @@ int renderAllPreviews(const std::wstring& directory) {
                 savePreviewPng(renderer, card, joinPath(directory, name));
                 if (!compact) {
                     if (!CopyFileW(joinPath(directory, name).c_str(),
-                                   joinPath(directory, prefix + L"card.png").c_str(), FALSE)) return 1;
+                                   joinPath(directory, prefix + L"card.png").c_str(), FALSE))
+                        return 1;
                     view.setPointer({Action::Settings, -1, {}});
-                    savePreviewPng(renderer, makeLayout(config, view), joinPath(directory, prefix + L"radial-hover.png"));
+                    savePreviewPng(renderer, makeLayout(config, view),
+                                   joinPath(directory, prefix + L"radial-hover.png"));
                     view.setPointer({});
                 }
             }
@@ -329,12 +337,14 @@ int renderAllPreviews(const std::wstring& directory) {
             auto codex = config.rows.front();
             const auto resetMenu = [&](const wchar_t* name) {
                 const auto items = buildWidgetContextMenu(config.compact, &codex, false, false, view.now);
-                savePreviewPng(renderer, buildPopupMenuLayout(items, light, 2.f), joinPath(directory, prefix + name));
+                savePreviewPng(renderer, buildPopupMenuLayout(items, light, 2.f),
+                               joinPath(directory, prefix + name));
             };
             resetMenu(L"reset-menu.png");
             savePreviewPng(renderer, buildPopupMenuLayout(buildResetConfirmation(codex, view.now), light, 2.f),
                            joinPath(directory, prefix + L"reset-confirm.png"));
-            for (auto& window : codex.quota.windows) window.usedPercent = 0;
+            for (auto& window : codex.quota.windows)
+                window.usedPercent = 0;
             resetMenu(L"reset-menu-full.png");
             codex.quota.resetExpiries = {view.now + 14 * 3600 + 5 * 60};
             resetMenu(L"reset-menu-full-expiring.png");

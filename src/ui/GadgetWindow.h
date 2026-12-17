@@ -33,7 +33,7 @@ private:
     HWND releaseWindow{};
     LPARAM releasePoint{};
     HWND failedAttachTray{};
-    UINT taskbar = RegisterWindowMessageW(L"TaskbarCreated");
+    UINT taskbarCreatedMessage = RegisterWindowMessageW(L"TaskbarCreated");
     TrayIcon tray;
     bool lightTray = false;
     bool closing = false;
@@ -75,8 +75,8 @@ private:
     Hit hit(LPARAM, HWND target = nullptr) const;
     void arrange(bool transition = false);
     void rebuildLayout();
-    void prepareTaskbarLayout(const TaskbarBounds& tb);
-    void presentTaskbar(const TaskbarBounds& tb, bool refreshLayout, bool commit);
+    void prepareTaskbarLayout(const TaskbarBounds& taskbar);
+    void presentTaskbar(const TaskbarBounds& taskbar, bool refreshLayout, bool commit);
     void destroyTaskbarWindow();
     void stopTaskbarMode();
     void restoreSavedFloatingOrigin();

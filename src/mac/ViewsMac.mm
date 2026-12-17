@@ -8,14 +8,19 @@ using namespace qg;
 @interface InteractivePanel : NSPanel
 @end
 @implementation InteractivePanel
-- (BOOL)canBecomeKeyWindow { return YES; }
+
+- (BOOL)canBecomeKeyWindow {
+    return YES;
+}
+
 @end
 
 namespace qg {
-NSString* stringValue(std::wstring_view s) {
-    const auto bytes = wideToUtf8(s);
+NSString* stringValue(std::wstring_view text) {
+    const auto bytes = wideToUtf8(text);
     return [[NSString alloc] initWithBytes:bytes.data() length:bytes.size() encoding:NSUTF8StringEncoding];
 }
+
 NSVisualEffectView* visualEffect(NSRect frame, NSVisualEffectMaterial material) {
     auto effect = [[NSVisualEffectView alloc] initWithFrame:frame];
     effect.material = material;
@@ -23,78 +28,119 @@ NSVisualEffectView* visualEffect(NSRect frame, NSVisualEffectMaterial material) 
     effect.state = NSVisualEffectStateActive;
     return effect;
 }
+
 NSPanel* panel(NSView* content, BOOL interactive) {
     Class panelClass = interactive ? [InteractivePanel class] : [NSPanel class];
-    NSPanel* p = [[panelClass alloc] initWithContentRect:content.bounds
-        styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
-        backing:NSBackingStoreBuffered defer:NO];
-    p.opaque = NO;
-    p.backgroundColor = NSColor.clearColor;
-    p.releasedWhenClosed = NO;
-    p.hasShadow = YES;
-    p.hidesOnDeactivate = NO;
-    p.ignoresMouseEvents = !interactive;
-    p.contentView = content;
-    return p;
+    NSPanel* window =
+        [[panelClass alloc] initWithContentRect:content.bounds
+                                      styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
+                                        backing:NSBackingStoreBuffered
+                                          defer:NO];
+    window.opaque = NO;
+    window.backgroundColor = NSColor.clearColor;
+    window.releasedWhenClosed = NO;
+    window.hasShadow = YES;
+    window.hidesOnDeactivate = NO;
+    window.ignoresMouseEvents = !interactive;
+    window.contentView = content;
+    return window;
 }
+
 Layout cardLayout(const AppConfig& config, const View& state) {
     auto layout = makeLayout(config, state);
     // Native glass supplies the background through 88%. Tint above it up to solid,
     // or retain a single alpha step at zero so the window still receives input.
-    layout.glass = state.face == Face::Gadget && (config.opacity == 0 || config.opacity > 88);
-    if (layout.glass) layout.glassOpacity = config.opacity == 0 ? 1.f / 255.f : (config.opacity - 88) / 12.f;
+    layout.glass =
+        state.face == Face::Gadget && (config.opacity == 0 || config.opacity > AppConfig::defaultOpacity);
+    if (layout.glass)
+        layout.glassOpacity = config.opacity == 0 ? colors::hitTestAlpha
+                                                  : (config.opacity - AppConfig::defaultOpacity) /
+                                                        (100.f - AppConfig::defaultOpacity);
     return layout;
 }
 } // namespace qg
 
 @implementation DrawingView
-- (BOOL)isFlipped { return YES; }
+
+- (BOOL)isFlipped {
+    return YES;
+}
+
 - (void)drawRect:(NSRect)dirty {
     (void)dirty;
     if (drawing) drawLayout(NSGraphicsContext.currentContext.CGContext, *drawing);
 }
+
 @end
 
 @implementation TrackedView {
     NSTrackingArea* tracking;
 }
-- (BOOL)acceptsFirstResponder { return YES; }
-- (BOOL)acceptsFirstMouse:(NSEvent*)event { (void)event; return YES; }
-- (void)mouseEntered:(NSEvent*)event { [self mouseMoved:event]; }
-- (void)keyDown:(NSEvent*)event {
-    if (event.keyCode == 53) [self cancelOperation:self];
-    else [super keyDown:event];
+
+- (BOOL)acceptsFirstResponder {
+    return YES;
 }
+
+- (BOOL)acceptsFirstMouse:(NSEvent*)event {
+    (void)event;
+    return YES;
+}
+
+- (void)mouseEntered:(NSEvent*)event {
+    [self mouseMoved:event];
+}
+
+- (void)keyDown:(NSEvent*)event {
+    if (event.keyCode == 53)
+        [self cancelOperation:self];
+    else
+        [super keyDown:event];
+}
+
 - (void)updateTrackingAreas {
     [super updateTrackingAreas];
     if (tracking) [self removeTrackingArea:tracking];
-    tracking = [[NSTrackingArea alloc] initWithRect:NSZeroRect options:NSTrackingInVisibleRect |
-        NSTrackingMouseEnteredAndExited | NSTrackingMouseMoved | NSTrackingActiveAlways owner:self userInfo:nil];
+    tracking = [[NSTrackingArea alloc] initWithRect:NSZeroRect
+                                            options:NSTrackingInVisibleRect | NSTrackingMouseEnteredAndExited |
+                                                    NSTrackingMouseMoved | NSTrackingActiveAlways
+                                              owner:self
+                                           userInfo:nil];
     [self addTrackingArea:tracking];
 }
+
 @end
 
 @implementation QuickMenuView {
     Hit pressed;
 }
+
 - (Hit)hitForEvent:(NSEvent*)event {
-    NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
-    return drawing->hit(p.x, p.y);
+    NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
+    return drawing->hit(point.x, point.y);
 }
+
 - (void)mouseMoved:(NSEvent*)event {
     const int row = [self hitForEvent:event].index;
     drawing->items.front().rect = row < 0 ? qg::Rect{} : drawing->regions[row].rect;
     [NSCursor.arrowCursor set];
     self.needsDisplay = YES;
 }
-- (void)mouseDragged:(NSEvent*)event { [self mouseMoved:event]; }
+
+- (void)mouseDragged:(NSEvent*)event {
+    [self mouseMoved:event];
+}
+
 - (void)mouseExited:(NSEvent*)event {
     (void)event;
     drawing->items.front().rect = {};
     [NSCursor.arrowCursor set];
     self.needsDisplay = YES;
 }
-- (void)mouseDown:(NSEvent*)event { pressed = [self hitForEvent:event]; }
+
+- (void)mouseDown:(NSEvent*)event {
+    pressed = [self hitForEvent:event];
+}
+
 - (void)mouseUp:(NSEvent*)event {
     const auto hit = [self hitForEvent:event];
     const bool activate = self.window.visible && hit.index >= 0 && hit.index == pressed.index;
@@ -105,20 +151,34 @@ Layout cardLayout(const AppConfig& config, const View& state) {
         [owner activate:hit];
     }
 }
-- (void)cancelOperation:(id)sender { (void)sender; pressed = {}; [app hideQuickMenu]; }
+
+- (void)cancelOperation:(id)sender {
+    (void)sender;
+    pressed = {};
+    [app hideQuickMenu];
+}
+
 @end
 
 @implementation GadgetView {
     NSPoint start;
     float grab;
 }
-- (void)mouseMoved:(NSEvent*)event { [app pointerChangedAt:[self.window convertPointToScreen:event.locationInWindow]]; }
+
+- (void)mouseMoved:(NSEvent*)event {
+    [app pointerChangedAt:[self.window convertPointToScreen:event.locationInWindow]];
+}
+
 - (void)mouseExited:(NSEvent*)event {
     (void)event;
     [NSCursor.arrowCursor set];
     [app pointerChangedAt:NSEvent.mouseLocation];
 }
-- (void)rightMouseDown:(NSEvent*)event { [app quickMenu:event inView:self]; }
+
+- (void)rightMouseDown:(NSEvent*)event {
+    [app quickMenu:event inView:self];
+}
+
 - (void)mouseDown:(NSEvent*)event {
     auto owner = app;
     if (event.modifierFlags & NSEventModifierFlagControl) {
@@ -130,27 +190,28 @@ Layout cardLayout(const AppConfig& config, const View& state) {
     moved = false;
     start = [self.window convertPointToScreen:event.locationInWindow];
     originAtPress = self.window.frame.origin;
-    NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
-    pressed = drawing->hit(p.x, p.y);
+    NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
+    pressed = drawing->hit(point.x, point.y);
     if (pressed.action == Action::SetOpacity) {
-        owner->model->beginOpacity(p.x);
+        owner->model->beginOpacity(point.x);
         [owner arrange];
     } else if (pressed.action == Action::ReorderAccount) {
         const auto i = pressed.index;
-        grab = p.y - drawing->cards.at(i).y - owner->model->view.reorder.offset(i);
+        grab = point.y - drawing->cards.at(i).y - owner->model->view.reorder.offset(i);
         owner->model->view.reorder.begin(owner->model->config.rows.size(), i);
         [owner animate];
     }
     [self mouseMoved:event];
 }
+
 - (void)mouseDragged:(NSEvent*)event {
     if (!trackingPress) return;
     auto owner = app;
-    const NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
+    const NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
     if (pressed.action == Action::SetOpacity) {
-        if (owner->model->dragOpacity(p.x)) [owner arrange];
+        if (owner->model->dragOpacity(point.x)) [owner arrange];
     } else if (owner->model->view.reorder.dragging() && !drawing->cards.empty()) {
-        owner->model->view.reorder.move(p.y - drawing->cards.front().y, grab, steadyMillis());
+        owner->model->view.reorder.move(point.y - drawing->cards.front().y, grab, steadyMillis());
         [owner arrange];
     } else if (pressed.movable()) {
         const NSPoint now = [self.window convertPointToScreen:event.locationInWindow];
@@ -159,8 +220,10 @@ Layout cardLayout(const AppConfig& config, const View& state) {
         moved = true;
         [self.window setFrameOrigin:NSMakePoint(originAtPress.x + dx, originAtPress.y + dy)];
         [owner pointerChangedAt:NSEvent.mouseLocation];
-    } else [self mouseMoved:event];
+    } else
+        [self mouseMoved:event];
 }
+
 - (void)mouseUp:(NSEvent*)event {
     if (!trackingPress) return;
     trackingPress = false;
@@ -168,8 +231,8 @@ Layout cardLayout(const AppConfig& config, const View& state) {
     const Hit down = pressed;
     pressed = {};
     if (down.action == Action::SetOpacity) {
-        NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
-        owner->model->dragOpacity(p.x);
+        NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
+        owner->model->dragOpacity(point.x);
         owner->model->finishOpacity(true);
         [owner arrange];
         [self mouseMoved:event];
@@ -193,16 +256,18 @@ Layout cardLayout(const AppConfig& config, const View& state) {
         owner->model->commitAccountReorder(steadyMillis());
         [owner arrange];
     } else {
-        const NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
-        const Hit hit = drawing->hit(p.x, p.y);
+        const NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
+        const Hit hit = drawing->hit(point.x, point.y);
         if (hit.sameTarget(down)) {
             if (!owner->model->view.barFlyout && event.clickCount == 2 &&
-                drawing->togglesOnDoubleClick(p.x, p.y, owner->model->view.face))
+                drawing->togglesOnDoubleClick(point.x, point.y, owner->model->view.face))
                 [owner activate:{Action::ToggleCompact, -1, {}}];
-            else [owner activate:hit];
+            else
+                [owner activate:hit];
         }
     }
 }
+
 - (void)cancelOperation:(id)sender {
     (void)sender;
     auto owner = app;
@@ -212,15 +277,19 @@ Layout cardLayout(const AppConfig& config, const View& state) {
         owner->model->view.reorder.finish(false, steadyMillis());
         [owner animate];
     } else if (!trackingPress) {
-        if (owner->model->config.taskbar) [owner dismissFlyout];
-        else if (owner->model->view.face == Face::Settings) [owner activate:{Action::Done, -1, {}}];
-        else [owner setCardVisible:NO];
+        if (owner->model->config.taskbar)
+            [owner dismissFlyout];
+        else if (owner->model->view.face == Face::Settings)
+            [owner activate:{Action::Done, -1, {}}];
+        else
+            [owner setCardVisible:NO];
         return;
     }
     trackingPress = moved = false;
     pressed = {};
     [owner arrange];
 }
+
 - (void)scrollWheel:(NSEvent*)event {
     auto owner = app;
     auto delta = event.scrollingDeltaY;
@@ -231,8 +300,10 @@ Layout cardLayout(const AppConfig& config, const View& state) {
     [owner arrange];
     [owner pointerChangedAt:NSEvent.mouseLocation];
 }
+
 - (void)viewDidChangeEffectiveAppearance {
     [super viewDidChangeEffectiveAppearance];
     [app setNeedsThemeUpdate];
 }
+
 @end

@@ -18,6 +18,7 @@ struct PreviewBitmap {
     PreviewBitmap(float width, float height, float dpi);
     void save(const std::wstring& path, float dpi);
 };
+
 int checkExplorerIcon(const wchar_t* executable, const wchar_t* output);
 int renderAllPreviews(const std::wstring& directory);
 #else

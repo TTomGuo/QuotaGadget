@@ -40,7 +40,7 @@ bool missing(DWORD error) {
     return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND;
 }
 
-template<class Query> std::wstring queryPath(Query query) {
+template <class Query> std::wstring queryPath(Query query) {
     const DWORD size = query(nullptr, 0);
     if (!size) return {};
     std::wstring path(size, L'\0');
@@ -148,7 +148,8 @@ void createDirectories(const std::wstring& path) {
 
 std::wstring normalizeFullPath(const std::wstring& path) {
     if (path.empty() || path.find(L'\0') != path.npos) invalidPath();
-    auto result = queryPath([&](wchar_t* buf, DWORD size) { return GetFullPathNameW(path.c_str(), size, buf, nullptr); });
+    auto result =
+        queryPath([&](wchar_t* buf, DWORD size) { return GetFullPathNameW(path.c_str(), size, buf, nullptr); });
     if (result.empty()) invalidPath();
     return result;
 }
@@ -320,8 +321,7 @@ AppOptions parseAppOptions(int argc, wchar_t* argv[]) {
         else
             fail("Invalid arguments");
     }
-    if (options.isolated == options.config.empty())
-        fail("Isolated mode requires a config path");
+    if (options.isolated == options.config.empty()) fail("Isolated mode requires a config path");
 #ifndef _WIN32
     if (options.noTray && !options.isolated) fail("No-tray mode requires isolated mode");
 #endif

@@ -2,12 +2,30 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 previews=""
-if [[ $# == 2 && $1 == --render-previews && -n $2 ]]; then
+lint_only=false
+if [[ $# == 1 && $1 == --lint-only ]]; then
+    lint_only=true
+elif [[ $# == 2 && $1 == --render-previews && -n $2 ]]; then
     previews=$2
 elif [[ $# != 0 ]]; then
-    echo "Usage: $0 [--render-previews <directory>]" >&2
+    echo "Usage: $0 [--lint-only | --render-previews <directory>]" >&2
     exit 2
 fi
+
+# Git Bash translates CRLF before awk sees it unless binary input is requested.
+LC_ALL=C find src tests -type f -exec awk -v BINMODE=3 '
+    function fail(reason) {
+        print FILENAME ":" FNR ": " reason
+        failed = 1
+    }
+    /\r/ { fail("expected LF line endings") }
+    /[ \t]+$/ { fail("trailing whitespace") }
+    FILENAME ~ /^src\// && /(^|[^[:alnum:]_])(TODO|FIXME|HACK|XXX)([^[:alnum:]_]|$)/ {
+        fail("unfinished marker")
+    }
+    END { if (failed) exit 1 }
+' {} + >&2
+echo 'Source hygiene lint passed'
 
 # Keep these source checks in sync with Assert-SourceArchitecture in build-cpp.ps1.
 LC_ALL=C find src -type f \( -name '*.[hH]' -o -name '*.[cC][pP][pP]' -o -name '*.[mM][mM]' \) -exec awk '
@@ -53,6 +71,7 @@ LC_ALL=C find src -type f \( -name '*.[hH]' -o -name '*.[cC][pP][pP]' -o -name '
     END { if (failed) exit 1 }
 ' {} + >&2
 echo 'Source architecture lint passed'
+if $lint_only; then exit 0; fi
 
 export MACOSX_DEPLOYMENT_TARGET=13.0
 obj=obj/mac

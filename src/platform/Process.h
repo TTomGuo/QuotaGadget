@@ -18,7 +18,7 @@ struct RpcHandshake {
 
     // Drain complete lines in one pass. A matching initialization reply advances the
     // handshake exactly once; unrelated notifications and fragmented lines do not.
-    template<class Send>
+    template <class Send>
     bool consume(std::string& bytes, int& expected, const std::wstring& cwd, Send send,
                  std::optional<std::string>& result) const {
         size_t begin = 0;
@@ -26,8 +26,11 @@ struct RpcHandshake {
             const auto line = std::string_view(bytes).substr(begin, end - begin);
             begin = end + 1;
             Json reply;
-            try { reply = Json::parse(line); }
-            catch (const std::exception&) { continue; }
+            try {
+                reply = Json::parse(line);
+            } catch (const std::exception&) {
+                continue;
+            }
             if (reply["method"].kind != Json::Null || reply["id"].number(-1) != expected) continue;
             const auto& answer = reply["result"];
             if (reply["error"].kind != Json::Null || answer.kind != Json::Object) return false;

@@ -66,7 +66,8 @@ static int bench() {
     populatePreviewSample(config, view);
     const auto timed = [](int count, auto run) {
         const auto start = Clock::now();
-        for (int i = 0; i < count; ++i) run(i);
+        for (int i = 0; i < count; ++i)
+            run(i);
         return std::chrono::duration<double, std::micro>(Clock::now() - start).count() / count;
     };
     const auto layoutTime = [&](const char* name, auto make) {
@@ -85,25 +86,33 @@ static int bench() {
 
     struct Window {
         HWND hwnd{};
-        ~Window() { if (hwnd) DestroyWindow(hwnd); }
+
+        ~Window() {
+            if (hwnd) DestroyWindow(hwnd);
+        }
     } windows[4];
+
     Surface surfaces[4]{Surface{}, Surface{true}, Surface{}, Surface{}};
     auto card = makeLayout(config, view);
     double cold = 0;
     const auto open = [&](int i, const Layout& layout) {
-        const RECT rect{0, 0, static_cast<LONG>(std::ceil(layout.width)), static_cast<LONG>(std::ceil(layout.height))};
+        const RECT rect{0, 0, static_cast<LONG>(std::ceil(layout.width)),
+                        static_cast<LONG>(std::ceil(layout.height))};
         windows[i].hwnd = createFramelessPopup(nullptr, L"QuotaGadgetBench", DefWindowProcW,
-                                                i == 1 ? WS_EX_LAYERED : 0, rect, nullptr);
+                                               i == 1 ? WS_EX_LAYERED : 0, rect, nullptr);
         if (!windows[i].hwnd) throw Failure{E_FAIL};
-        cold += timed(1, [&](int) { check(surfaces[i].paint(windows[i].hwnd, layout, 96, true) ? S_OK : E_FAIL); });
+        cold +=
+            timed(1, [&](int) { check(surfaces[i].paint(windows[i].hwnd, layout, 96, true) ? S_OK : E_FAIL); });
     };
     open(0, card);
     open(1, makeLayout(taskbar, view));
     open(2, makeSettingsLayout(config, view));
     open(3, buildPopupMenuLayout(buildWidgetContextMenu(false), false, 1.f));
     PROCESS_MEMORY_COUNTERS_EX mem{};
-    check(K32GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&mem),
-                                  sizeof(mem)) ? S_OK : E_FAIL);
+    check(
+        K32GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&mem), sizeof(mem))
+            ? S_OK
+            : E_FAIL);
     std::printf("Cold (4 paints) %.3f ms; PrivateUsage %zu KiB\n", cold / 1000, mem.PrivateUsage / 1024);
     for (bool changed : {false, true}) {
         const double us = timed(500, [&](int i) {
@@ -123,7 +132,8 @@ static int bench() {
             if (!entry.is_regular_file()) continue;
             std::ifstream in(entry.path());
             if (!in) throw Failure{E_FAIL};
-            for (std::string line; std::getline(in, line);) ++loc;
+            for (std::string line; std::getline(in, line);)
+                ++loc;
         }
         std::printf("%s %zu lines\n", dir, loc);
     }
@@ -136,51 +146,53 @@ int runAll() {
         const char* name;
         void (*run)();
     };
-    const Case cases[] = {{"JSON round trip", jsonRoundTrip},
-                          {"malformed JSON", invalidJson},
-                          {"fragmented RPC handshake", rpcFraming},
-                          {"settings compatibility", configRoundTrip},
-                          {"card opacity preference", opacityPreference},
-                          {"legacy Claude desktop account migration", legacyClaudeProfiles},
-                          {"profile validation", invalidProfile},
-                          {"filesystem queries and cleanup", filesystemContracts},
-                          {"isolated CLI options", isolatedOptions},
-                          {"cache compatibility", cacheCompatibility},
-                          {"atomic persistence", atomicWrite},
-                          {"display data", timestampsAndLabels},
-                          {"theme preference", themePreference},
-                          {"compact compatibility", compactCompatibility},
-                          {"layout and hit testing", layoutTests},
+
+    const Case cases[] = {
+        {"JSON round trip", jsonRoundTrip},
+        {"malformed JSON", invalidJson},
+        {"fragmented RPC handshake", rpcFraming},
+        {"settings compatibility", configRoundTrip},
+        {"card opacity preference", opacityPreference},
+        {"legacy Claude desktop account migration", legacyClaudeProfiles},
+        {"profile validation", invalidProfile},
+        {"filesystem queries and cleanup", filesystemContracts},
+        {"isolated CLI options", isolatedOptions},
+        {"cache compatibility", cacheCompatibility},
+        {"atomic persistence", atomicWrite},
+        {"display data", timestampsAndLabels},
+        {"theme preference", themePreference},
+        {"compact compatibility", compactCompatibility},
+        {"layout and hit testing", layoutTests},
 #ifdef _WIN32
-                          {"Windows install paths and file identity", installPathTests},
-                          {"frameless DWM popup", windowChrome},
+        {"Windows install paths and file identity", installPathTests},
+        {"frameless DWM popup", windowChrome},
 #endif
-                          {"provider parsers", providerParserTests},
+        {"provider parsers", providerParserTests},
 #ifdef _WIN32
-                          {"owned-only OAuth refresh", oauthTests},
-                          {"Claude Desktop local history", desktopHistoryTests},
-                          {"Antigravity daemon and CLI fallback", antigravityTests},
-                          {"isolated provider login", providerLoginTests},
+        {"owned-only OAuth refresh", oauthTests},
+        {"Claude Desktop local history", desktopHistoryTests},
+        {"Antigravity daemon and CLI fallback", antigravityTests},
+        {"isolated provider login", providerLoginTests},
 #endif
-                          {"radial layout", radialLayoutTests},
-                          {"limiting pools and strip geometry", compactLimitTests},
-                          {"Gemini compact quota and nested Claude warning", geminiCompactTests},
-                          {"immediate failure, stale and recovery", freshnessTests},
-                          {"animated Settings reorder", reorderTests},
-                          {"app version precedence", appVersionTests},
-                          {"app update settings", appUpdateSettingsTests},
-                          {"verified app replacement", appUpdateTests},
-                          {"portable core contracts", coreContracts},
-                          {"shared application model", appModelTests},
-                          {"status, strip hover and tray summaries", overlayTests},
+        {"radial layout", radialLayoutTests},
+        {"limiting pools and strip geometry", compactLimitTests},
+        {"Gemini compact quota and nested Claude warning", geminiCompactTests},
+        {"immediate failure, stale and recovery", freshnessTests},
+        {"animated Settings reorder", reorderTests},
+        {"app version precedence", appVersionTests},
+        {"app update settings", appUpdateSettingsTests},
+        {"verified app replacement", appUpdateTests},
+        {"portable core contracts", coreContracts},
+        {"shared application model", appModelTests},
+        {"status, strip hover and tray summaries", overlayTests},
 #ifdef _WIN32
-                          {"typed worker execution and cancellation", typedWorker},
-                          {"popup menu model and layout", popupMenuLayout},
-                          {"popup menu placement and keyboard navigation", popupMenuNavigation},
+        {"typed worker execution and cancellation", typedWorker},
+        {"popup menu model and layout", popupMenuLayout},
+        {"popup menu placement and keyboard navigation", popupMenuNavigation},
 #else
-                          {"macOS platform", macPlatformTests},
-                          {"macOS providers", macProviderTests},
-                          {"macOS presentation", macPresentationTests},
+        {"macOS platform", macPlatformTests},
+        {"macOS providers", macProviderTests},
+        {"macOS presentation", macPresentationTests},
 #endif
     };
     int failed = 0;
@@ -188,8 +200,8 @@ int runAll() {
         try {
             test.run();
             std::printf("PASS %s\n", test.name);
-        } catch (const std::exception& e) {
-            std::printf("FAIL %s (%s)\n", test.name, e.what());
+        } catch (const std::exception& error) {
+            std::printf("FAIL %s (%s)\n", test.name, error.what());
             ++failed;
         }
     }
@@ -206,9 +218,13 @@ int wmain(int argc, wchar_t** argv) {
     if (argc == 2 && mode == L"--bench") {
         if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 1;
         int result = 1;
-        try { result = qg::test::bench(); }
-        catch (const qg::Failure& e) { std::printf("Benchmark failed: HRESULT %08lx\n", e.hr); }
-        catch (const std::exception& e) { std::printf("Benchmark failed: %s\n", e.what()); }
+        try {
+            result = qg::test::bench();
+        } catch (const qg::Failure& error) {
+            std::printf("Benchmark failed: HRESULT %08lx\n", error.hr);
+        } catch (const std::exception& error) {
+            std::printf("Benchmark failed: %s\n", error.what());
+        }
         CoUninitialize();
         return result;
     }

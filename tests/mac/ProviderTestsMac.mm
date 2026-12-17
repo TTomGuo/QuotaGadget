@@ -9,13 +9,17 @@ namespace {
 struct Variable {
     const char* name;
     std::optional<std::string> previous;
+
     Variable(const char* name, const std::wstring& value) : name(name) {
         if (const auto* current = getenv(name)) previous = current;
         require(setenv(name, wideToUtf8(value).c_str(), 1) == 0, "set fixture environment");
     }
+
     ~Variable() {
-        if (previous) setenv(name, previous->c_str(), 1);
-        else unsetenv(name);
+        if (previous)
+            setenv(name, previous->c_str(), 1);
+        else
+            unsetenv(name);
     }
 };
 
@@ -23,7 +27,6 @@ void script(const std::wstring& path, std::string_view body) {
     writeFileAtomic(path, std::string("#!/bin/sh\nset -eu\n") + std::string(body));
     require(chmod(wideToUtf8(path).c_str(), 0700) == 0, "make fixture executable");
 }
-
 
 void testClaudeDesktop(const std::wstring& root) {
     const AccountSpec account{ProviderKind::Claude, defaultProfileDir(ProviderKind::Claude)};
@@ -40,28 +43,32 @@ void testClaudeDesktop(const std::wstring& root) {
     require(!unlink(wideToUtf8(config).c_str()), "remove linked marker");
     writeFileAtomic(config, "{}");
     const auto added = addDefault(account, root);
-    require(canImport(account) && added.success && added.account == account, "add Desktop before it records usage");
+    require(canImport(account) && added.success && added.account == account,
+            "add Desktop before it records usage");
     require(fetchQuota(account, root, false, {}).error == "Open Claude Desktop to refresh",
             "guide the user to open Claude Desktop for its first sample");
 
     writeFileAtomic(joinPath(root, L".claude.json"), R"({"oauthAccount":{"emailAddress":"local@example.test"}})");
     const auto sample = [&](int64_t age) {
-        writeFileAtomic(history, "{\"version\":2,\"samples\":[{\"org\":\"fixture\",\"u\":{\"fh\":32,\"sd\":65},\"t\":" +
-                                 std::to_string((nowEpochSeconds() - age) * 1000) + "}]}");
+        writeFileAtomic(history,
+                        "{\"version\":2,\"samples\":[{\"org\":\"fixture\",\"u\":{\"fh\":32,\"sd\":65},\"t\":" +
+                            std::to_string((nowEpochSeconds() - age) * 1000) + "}]}");
         return fetchQuota(account, root, true, {});
     };
     const auto live = sample(60);
     require(live.error.empty() && live.email == "local@example.test" && live.windows.size() == 2 &&
                 live.windows[0].name == "5h" && live.windows[0].usedPercent == 32 &&
-                live.windows[1].name == "Week" && live.windows[1].usedPercent == 65, "read local Desktop windows");
+                live.windows[1].name == "Week" && live.windows[1].usedPercent == 65,
+            "read local Desktop windows");
     const auto stale = sample(7201);
-    require(stale.windows.empty() && stale.error == "Open Claude Desktop to refresh", "suppress stale Desktop usage");
+    require(stale.windows.empty() && stale.error == "Open Claude Desktop to refresh",
+            "suppress stale Desktop usage");
     writeFileAtomic(joinPath(account.profileDir, L"auth.json"),
                     R"({"tokens":{"access_token":"synthetic","account_id":"fixture"}})");
-    const auto forbidden = provider::fetchOAuth(account, root, {},
-        [](const wchar_t*, const std::wstring&, const std::wstring&, const std::string&, CancelToken) -> HttpReply {
-            throw std::runtime_error("unexpected Claude OAuth request");
-        });
+    const auto forbidden = provider::fetchOAuth(
+        account, root, {},
+        [](const wchar_t*, const std::wstring&, const std::wstring&, const std::string&,
+           CancelToken) -> HttpReply { throw std::runtime_error("unexpected Claude OAuth request"); });
     require(forbidden.error == "Invalid profile" && readFileBytes(oldCredentials) == "unused legacy fixture",
             "reject Claude at the OAuth entry point and preserve its legacy file");
 }
@@ -135,7 +142,8 @@ void testAntigravityDesktop(const std::wstring& root) {
     require(!unlink(wideToUtf8(state).c_str()), "remove Desktop state marker");
     const auto hub = joinPath(root, L"Library/Application Support/Antigravity/daemon/hub_fixture.json");
     writeFileAtomic(hub, R"({"pid":0})");
-    require(canImport(account) && fetchQuota(account, root, false, {}).error == "Open Antigravity Desktop to refresh",
+    require(canImport(account) &&
+                fetchQuota(account, root, false, {}).error == "Open Antigravity Desktop to refresh",
             "recognize a stale hub as an installation marker");
     WorkerResult discovery = DiscoverResult{};
     executeWorkerTask(discovery, {});
@@ -152,12 +160,14 @@ void macProviderTests() {
     Variable home("HOME", root), path("PATH", L":relative:" + bin + L"::" + bin + L":"),
         codexHome("CODEX_HOME", joinPath(root, L"unselected")), openAIKey("OPENAI_API_KEY", L"synthetic-key"),
         codexKey("CODEX_API_KEY", L"synthetic-key");
-    require(cliSearchPath().starts_with(bin + L":/opt/homebrew/bin:"), "skip empty, relative and duplicate PATH entries");
+    require(cliSearchPath().starts_with(bin + L":/opt/homebrew/bin:"),
+            "skip empty, relative and duplicate PATH entries");
     testClaudeDesktop(root);
     testAntigravityDesktop(root);
     daemonFetch(root);
     testCodexCli(root, bin);
     require(sameAccountEmail("Fixture@EXAMPLE.org", "fixture@example.org") && !sameAccountEmail("", "") &&
-                !sameAccountEmail("fixture@a", "fixture@ab"), "ASCII account equality");
+                !sameAccountEmail("fixture@a", "fixture@ab"),
+            "ASCII account equality");
 }
 } // namespace qg::test

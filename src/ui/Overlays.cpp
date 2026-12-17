@@ -14,18 +14,23 @@ namespace {
 LONG pixels(float dip, UINT dpi) {
     return static_cast<LONG>(std::ceil(dip * dpi / 96.0f));
 }
+
 bool workArea(HMONITOR display, RECT& work) {
     MONITORINFO info{sizeof(info), {}, {}, 0};
     if (!GetMonitorInfoW(display, &info)) return false;
     work = info.rcWork;
     return true;
 }
+
 bool windowArea(HWND window, RECT& bounds, RECT& work) {
     return GetWindowRect(window, &bounds) && workArea(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), work);
 }
-void position(HWND window, HWND z, RECT r, UINT flags) {
-    SetWindowPos(window, z, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOACTIVATE | flags);
+
+void position(HWND window, HWND insertAfter, RECT rect, UINT flags) {
+    SetWindowPos(window, insertAfter, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top,
+                 SWP_NOACTIVATE | flags);
 }
+
 ScreenEdges<LONG> edges(RECT rect) {
     return {rect.left, rect.top, rect.right, rect.bottom};
 }
@@ -37,10 +42,11 @@ PopupHost::~PopupHost() {
     DestroyWindow(window);
 }
 
-template<class Popup> LRESULT CALLBACK PopupHost::proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) noexcept {
+template <class Popup>
+LRESULT CALLBACK PopupHost::proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) noexcept {
     auto* popup = reinterpret_cast<Popup*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
     if (msg == WM_NCCREATE) {
-        popup = static_cast<Popup*>(reinterpret_cast<CREATESTRUCTW*>(lp)->lpCreateParams);
+        popup = static_cast<Popup*>(reinterpret_cast<CREATESTRUCTW*>(lParam)->lpCreateParams);
         popup->window = hwnd;
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(popup));
     }
@@ -50,7 +56,7 @@ template<class Popup> LRESULT CALLBACK PopupHost::proc(HWND hwnd, UINT msg, WPAR
             popup->window = nullptr;
             popup->showing = false;
         }
-        return DefWindowProcW(hwnd, msg, wp, lp);
+        return DefWindowProcW(hwnd, msg, wParam, lParam);
     }
     try {
         if (msg == WM_ERASEBKGND) return 1;
@@ -62,17 +68,17 @@ template<class Popup> LRESULT CALLBACK PopupHost::proc(HWND hwnd, UINT msg, WPAR
             if (!ok) popup->hide();
             return 0;
         }
-        return popup->message(msg, wp, lp);
+        return popup->message(msg, wParam, lParam);
     } catch (...) {
         popup->hide();
         return 0;
     }
 }
 
-LRESULT StatusWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
+LRESULT StatusWindow::message(UINT msg, WPARAM wParam, LPARAM lParam) {
     if (msg == WM_NCHITTEST) return HTTRANSPARENT;
     if (msg == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
-    return DefWindowProcW(window, msg, wp, lp);
+    return DefWindowProcW(window, msg, wParam, lParam);
 }
 
 void StatusWindow::show(HWND owner, HWND target, UINT dpi, bool light, bool compact, std::wstring_view text) {
@@ -84,7 +90,8 @@ void StatusWindow::show(HWND owner, HWND target, UINT dpi, bool light, bool comp
         if (!window) return;
     }
     const auto scale = static_cast<float>(dpi) / 96.0f;
-    const auto layout = buildStatusLayout(text, light, (work.right - work.left) / scale, (work.bottom - work.top) / scale);
+    const auto layout =
+        buildStatusLayout(text, light, (work.right - work.left) / scale, (work.bottom - work.top) / scale);
     const SIZE size{pixels(layout.width, dpi), pixels(layout.height, dpi)};
     const auto origin = placeStatusOrigin(edges(bounds), edges(work), size.cx, size.cy, pixels(8, dpi), compact);
     applyFramelessChrome(window, light);
@@ -128,8 +135,7 @@ RECT placePopupMenuRect(RECT work, POINT anchor, SIZE size, LONG gap, bool tray,
 int stepMenuIndex(const MenuItems& items, int active, WPARAM key) {
     const auto count = static_cast<int>(items.size());
     const int direction = key == VK_UP || key == VK_END ? -1 : 1;
-    if (key == VK_HOME || key == VK_END || active < 0 || active >= count)
-        active = direction < 0 ? 0 : count - 1;
+    if (key == VK_HOME || key == VK_END || active < 0 || active >= count) active = direction < 0 ? 0 : count - 1;
     for (int remaining = count; remaining > 0; --remaining) {
         active = (active + direction + count) % count;
         if (items[active].action != Action::Surface && !items[active].label.empty()) return active;
@@ -157,10 +163,10 @@ void PopupMenuWindow::show(HWND parent, POINT anchor, bool tray, bool light, con
     active = -1;
     mouseActive = false;
     layout = buildPopupMenuLayout(items, light, dpi / 96.f);
-    const auto r = placePopupMenuRect(work, anchor, {pixels(layout.width, dpi), pixels(layout.height, dpi)},
-                                      pixels(6, dpi), tray, compactCard ? &*compactCard : nullptr);
+    const auto rect = placePopupMenuRect(work, anchor, {pixels(layout.width, dpi), pixels(layout.height, dpi)},
+                                         pixels(6, dpi), tray, compactCard ? &*compactCard : nullptr);
     applyFramelessChrome(window, light);
-    position(window, HWND_TOPMOST, r, SWP_NOREDRAW);
+    position(window, HWND_TOPMOST, rect, SWP_NOREDRAW);
     if (!surface.paint(window, layout, dpi, true)) return;
     showing = true;
     ShowWindow(window, SW_SHOWNOACTIVATE);
@@ -223,10 +229,10 @@ void PopupMenuWindow::choose(int index) {
         PostMessageW(owner, selected, static_cast<WPARAM>(action), 0);
 }
 
-LRESULT PopupMenuWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
+LRESULT PopupMenuWindow::message(UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
     case WM_SETCURSOR:
-        if (showing && LOWORD(lp) == HTCLIENT) {
+        if (showing && LOWORD(lParam) == HTCLIENT) {
             SetCursor(LoadCursorW(nullptr, IDC_ARROW));
             return TRUE;
         }
@@ -235,7 +241,7 @@ LRESULT PopupMenuWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
         if (showing) {
             if (!tracking) tracking = trackMouse(window, TME_LEAVE);
             mouseActive = true;
-            const auto index = hit(lp);
+            const auto index = hit(lParam);
             // Windows suppresses WM_SETCURSOR while the popup holds capture.
             SetCursor(LoadCursorW(nullptr, IDC_ARROW));
             highlight(index);
@@ -249,7 +255,7 @@ LRESULT PopupMenuWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_LBUTTONUP:
         if (showing) {
-            const int index = hit(lp);
+            const int index = hit(lParam);
             if (pressed == index) choose(index);
             pressed = -1;
         }
@@ -259,38 +265,41 @@ LRESULT PopupMenuWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_MBUTTONDOWN:
     case WM_XBUTTONDOWN: {
         if (!showing) return 0;
-        pressed = msg == WM_LBUTTONDOWN ? hit(lp) : -1;
+        pressed = msg == WM_LBUTTONDOWN ? hit(lParam) : -1;
         RECT bounds{};
         GetClientRect(window, &bounds);
-        POINT point{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+        POINT point{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
         if (!PtInRect(&bounds, point)) {
             // Capture routes even a click outside both windows to the menu.
             ClientToScreen(window, &point);
             hide();
-            if (GetWindowRect(owner, &bounds) && !PtInRect(&bounds, point))
-                SendMessageW(owner, outside, 0, 0);
+            if (GetWindowRect(owner, &bounds) && !PtInRect(&bounds, point)) SendMessageW(owner, outside, 0, 0);
         }
         return 0;
     }
     case WM_KEYDOWN:
         if (!showing) return 0;
-        switch (wp) {
-        case VK_ESCAPE: hide(); break;
+        switch (wParam) {
+        case VK_ESCAPE:
+            hide();
+            break;
         case VK_RETURN:
-        case VK_SPACE: choose(active); break;
+        case VK_SPACE:
+            choose(active);
+            break;
         case VK_DOWN:
         case VK_UP:
         case VK_HOME:
         case VK_END:
             mouseActive = false;
-            highlight(stepMenuIndex(items, active, wp));
+            highlight(stepMenuIndex(items, active, wParam));
             break;
         }
         return 0;
     case WM_ACTIVATE:
-        if (showing && LOWORD(wp) == WA_INACTIVE) {
+        if (showing && LOWORD(wParam) == WA_INACTIVE) {
             hide();
-            if (reinterpret_cast<HWND>(lp) != owner) SendMessageW(owner, outside, 0, 0);
+            if (reinterpret_cast<HWND>(lParam) != owner) SendMessageW(owner, outside, 0, 0);
         }
         break;
     case WM_CANCELMODE:
@@ -299,7 +308,7 @@ LRESULT PopupMenuWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
         hide();
         return 0;
     }
-    return DefWindowProcW(window, msg, wp, lp);
+    return DefWindowProcW(window, msg, wParam, lParam);
 }
 
 } // namespace qg

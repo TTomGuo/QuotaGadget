@@ -9,12 +9,11 @@ namespace {
 
 void statusPlacement() {
     constexpr ScreenEdges<int> work{-1000, -50, 0, 750};
-    const auto check = [&](ScreenEdges<int> owner, bool compact, ScreenPoint<int> expected,
-                           int width = 220, int height = 80) {
+    const auto check = [&](ScreenEdges<int> owner, bool compact, ScreenPoint<int> expected, int width = 220,
+                           int height = 80) {
         const auto origin = placeStatusOrigin(owner, work, width, height, 8, compact);
-        require(origin.x == expected.x && origin.y == expected.y &&
-                    origin.x >= work.left && origin.x + width <= work.right &&
-                    origin.y >= work.top && origin.y + height <= work.bottom,
+        require(origin.x == expected.x && origin.y == expected.y && origin.x >= work.left &&
+                    origin.x + width <= work.right && origin.y >= work.top && origin.y + height <= work.bottom,
                 "status stays inside the work area");
     };
     check({-210, 90, -54, 280}, false, {-438, 90});
@@ -33,11 +32,12 @@ void statusPlacement() {
 
 void hoveredAccountRows() {
     AppConfig config;
-    config.rows = {{{ProviderKind::Codex, {}}, {}},
-                   {{ProviderKind::Antigravity, {}}, {}},
-                   {{ProviderKind::Claude, {}}, {}}};
+    config.rows = {
+        {{ProviderKind::Codex, {}}, {}}, {{ProviderKind::Antigravity, {}}, {}}, {{ProviderKind::Claude, {}}, {}}};
     config.rows[1].quota.windows = {{"Gemini Week", 0, 1000}, {"Claude/GPT Week", 0, 1000}};
-    const auto isHighlight = [](const Item& item) { return item.mark == Mark::Box && item.ink == Ink::Tonal && item.clipped; };
+    const auto isHighlight = [](const Item& item) {
+        return item.mark == Mark::Box && item.ink == Ink::Tonal && item.clipped;
+    };
     for (bool compact : {false, true}) {
         config.compact = compact;
         View view;
@@ -55,15 +55,15 @@ void hoveredAccountRows() {
             }
             const auto box = std::ranges::find_if(hovered.items, isHighlight);
             require(box != hovered.items.end() && box->clipped, "hovered row draws a clipped tonal box");
-            const auto& r = box->rect;
+            const auto& rect = box->rect;
             const auto& viewport = hovered.viewport;
             const auto gauge = std::next(box);
-            require(gauge != hovered.items.end() && r.contains(gauge->rect.x, gauge->rect.y) &&
-                        hovered.hit(gauge->rect.x, gauge->rect.y).index == row &&
-                        r.x >= viewport.x && r.y >= viewport.y && r.x + r.w <= viewport.x + viewport.w &&
-                        r.y + r.h <= viewport.y + viewport.h,
+            require(gauge != hovered.items.end() && rect.contains(gauge->rect.x, gauge->rect.y) &&
+                        hovered.hit(gauge->rect.x, gauge->rect.y).index == row && rect.x >= viewport.x &&
+                        rect.y >= viewport.y && rect.x + rect.w <= viewport.x + viewport.w &&
+                        rect.y + rect.h <= viewport.y + viewport.h,
                     "hover highlight is drawn before the selected gauge and fits the viewport");
-            require(r.h == 26 && box->radius == 12, "Compact highlight is a rounded account pill");
+            require(rect.h == 26 && box->radius == 12, "Compact highlight is a rounded account pill");
         }
     }
 }
@@ -79,11 +79,12 @@ void overlayTests() {
     const auto measure = [](const Item&, float) { return TextExtent{250.25f, 24.0f}; };
     const auto roomy = buildStatusLayout(L"Sync status", false, 1000, 200, measure);
     const auto multi = buildStatusLayout(L"Account\nDetail", false, 1000, 200, measure);
-    require(!roomy.items.at(0).bold && roomy.items[0].size == 11.5f && multi.items.at(0).bold && !multi.items.at(1).bold,
+    require(!roomy.items.at(0).bold && roomy.items[0].size == 11.5f && multi.items.at(0).bold &&
+                !multi.items.at(1).bold,
             "only multiline messages have a bold heading");
     const auto narrow = buildStatusLayout(L"Sync status", false, 250, 200, measure);
-    require(roomy.width == 273 && roomy.items.size() == 1 && !roomy.items.front().wrap &&
-                narrow.width == 250 && narrow.items.size() == 1 && narrow.items.front().wrap,
+    require(roomy.width == 273 && roomy.items.size() == 1 && !roomy.items.front().wrap && narrow.width == 250 &&
+                narrow.items.size() == 1 && narrow.items.front().wrap,
             "Status adds rounding headroom and still wraps at the work area width");
     const std::wstring cjk = L"日本語の長い表示名日本語の長い表示名日本語の長い表示名@example.test";
     const auto measured = makeStatus(cjk, 200);
@@ -91,8 +92,7 @@ void overlayTests() {
                 measured.items.front().rect.h > 18 && measured.width <= 320,
             "CJK status uses measured glyph width");
 
-    require(makeStatus(L"Refresh", 200).width < 100,
-            "single-word status hugs its measured text");
+    require(makeStatus(L"Refresh", 200).width < 100, "single-word status hugs its measured text");
     constexpr int64_t now = 1800000000;
     AccountRow codex{{ProviderKind::Codex, {}}, {}};
     codex.quota.email = "sample@example.test";
@@ -144,11 +144,13 @@ void overlayTests() {
     AccountRow offline{{ProviderKind::Codex, L"synthetic-profile-directory"}, {}};
     offline.quota.error = "Quota unavailable";
     const auto missing = freshnessDetail({&offline, 1}, view);
-    require(missing.find(L"Quota unavailable") != missing.npos && missing.find(L"synthetic-profile") == missing.npos,
+    require(missing.find(L"Quota unavailable") != missing.npos &&
+                missing.find(L"synthetic-profile") == missing.npos,
             "unavailable account diagnostics omit the profile directory");
     const std::vector<AccountRow> many{codex, ag, offline, codex, ag, offline};
     const auto full = formatTraySummary(many, 1024);
-    require(full.size() > 127 && full.starts_with(L"Sync failed · Codex (sample) · 5h 86% Wk 66%\nAntigravity · ") &&
+    require(full.size() > 127 &&
+                full.starts_with(L"Sync failed · Codex (sample) · 5h 86% Wk 66%\nAntigravity · ") &&
                 full.ends_with(L"\nCodex · Unavailable"),
             "roomy status menu identifies repeated providers and includes the last offline account");
     require(formatTraySummary(many) == formatTraySummary(many, 127), "Windows tray default limit");
@@ -160,7 +162,8 @@ void overlayTests() {
         } else if (limit && summary != L"…") {
             require(summary.ends_with(L" …"), "truncated tray marks omitted windows");
             const auto prefix = std::wstring_view(summary).substr(0, summary.size() - 2);
-            require(full.starts_with(prefix) && (prefix.ends_with(L'%') || prefix.ends_with(L"Unavailable") || prefix == L"Sync failed · "),
+            require(full.starts_with(prefix) && (prefix.ends_with(L'%') || prefix.ends_with(L"Unavailable") ||
+                                                 prefix == L"Sync failed · "),
                     "tray truncates only after a complete window or offline row");
         }
     }

@@ -34,7 +34,8 @@ TaskbarBounds getTaskbarBounds() {
     HMONITOR primary = MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY);
     MONITORINFO pInfo{sizeof(pInfo), {}, {}, 0};
     const bool hasPrimary = primary && GetMonitorInfoW(primary, &pInfo) != FALSE;
-    const RECT mon = hasPrimary ? pInfo.rcMonitor : RECT{0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
+    const RECT mon =
+        hasPrimary ? pInfo.rcMonitor : RECT{0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
     const RECT work = hasPrimary ? pInfo.rcWork : mon;
 
     RECT fallbackBar{};
@@ -47,26 +48,30 @@ TaskbarBounds getTaskbarBounds() {
     return {fallbackBar, mon, systemDpi, nullptr, true};
 }
 
-POINT resolveTaskbarPosition(const TaskbarBounds& tb, LONG widthPx, LONG heightPx, bool parentRelative,
+POINT resolveTaskbarPosition(const TaskbarBounds& taskbar, LONG widthPx, LONG heightPx, bool parentRelative,
                              std::optional<double> offsetDip) {
-    const RECT bounds = tb.placementBounds();
-    const UINT dpi = tb.dpi;
+    const RECT bounds = taskbar.placementBounds();
+    const UINT dpi = taskbar.dpi;
     const LONG margin = MulDiv(taskbarLeftMargin, dpi, 96);
     const LONG barWidth = bounds.right - bounds.left;
     const LONG barHeight = bounds.bottom - bounds.top;
     const LONG maxOffset = std::max(margin, barWidth - widthPx - margin);
-    const LONG docked = tb.vertical() && tb.bar.left > bounds.left + barWidth / 2 ? maxOffset : margin;
+    const LONG docked = taskbar.vertical() && taskbar.bar.left > bounds.left + barWidth / 2 ? maxOffset : margin;
     const double desired = offsetDip ? *offsetDip * dpi / 96.0 : docked;
     const LONG offsetX = std::lround(std::clamp<double>(desired, margin, maxOffset));
     POINT pos{bounds.left + offsetX, bounds.top + (barHeight - heightPx) / 2};
-    if (parentRelative) { pos.x -= tb.bar.left; pos.y -= tb.bar.top; }
+    if (parentRelative) {
+        pos.x -= taskbar.bar.left;
+        pos.y -= taskbar.bar.top;
+    }
     return pos;
 }
 
 RECT placeTaskbarPopupRect(RECT work, RECT anchor, SIZE size, LONG gap) {
     size.cx = std::min(size.cx, work.right - work.left);
     size.cy = std::min(size.cy, work.bottom - work.top);
-    const LONG x = std::clamp(anchor.left + (anchor.right - anchor.left - size.cx) / 2, work.left, work.right - size.cx);
+    const LONG x =
+        std::clamp(anchor.left + (anchor.right - anchor.left - size.cx) / 2, work.left, work.right - size.cx);
     LONG y = anchor.bottom + gap;
     if (y + size.cy > work.bottom) y = anchor.top - gap - size.cy;
     y = std::clamp(y, work.top, work.bottom - size.cy);
@@ -79,15 +84,21 @@ bool isWindowCloaked(HWND hwnd) {
 }
 
 bool isIgnoredShellClass(std::wstring_view cls) {
-    constexpr std::wstring_view shell[]{L"Progman", L"WorkerW", L"Shell_TrayWnd", L"Shell_SecondaryTrayWnd",
-        L"Windows.UI.Core.CoreWindow", L"XamlExplorerHostIslandWindow", L"TopLevelWindowForOverflowXamlIsland",
-        L"NotifyIconOverflowWindow", L"#32768"};
+    constexpr std::wstring_view shell[]{L"Progman",
+                                        L"WorkerW",
+                                        L"Shell_TrayWnd",
+                                        L"Shell_SecondaryTrayWnd",
+                                        L"Windows.UI.Core.CoreWindow",
+                                        L"XamlExplorerHostIslandWindow",
+                                        L"TopLevelWindowForOverflowXamlIsland",
+                                        L"NotifyIconOverflowWindow",
+                                        L"#32768"};
     return std::ranges::find(shell, cls) != std::end(shell);
 }
 
 bool rectCoversMonitor(RECT window, RECT monitor) {
-    return window.left <= monitor.left && window.top <= monitor.top &&
-           window.right >= monitor.right && window.bottom >= monitor.bottom;
+    return window.left <= monitor.left && window.top <= monitor.top && window.right >= monitor.right &&
+           window.bottom >= monitor.bottom;
 }
 
 bool isFullscreenCoveringMonitor(RECT monitor, HWND ownHwnd, HWND trayHwnd) {
@@ -101,8 +112,7 @@ bool isFullscreenCoveringMonitor(RECT monitor, HWND ownHwnd, HWND trayHwnd) {
 
     wchar_t buf[64]{};
     const int len = GetClassNameW(fg, buf, static_cast<int>(std::size(buf)));
-    if (len > 0 && isIgnoredShellClass(std::wstring_view(buf, static_cast<size_t>(len))))
-        return false;
+    if (len > 0 && isIgnoredShellClass(std::wstring_view(buf, static_cast<size_t>(len)))) return false;
     return true;
 }
 

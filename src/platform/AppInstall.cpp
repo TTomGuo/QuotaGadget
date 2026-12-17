@@ -12,7 +12,8 @@ KernelHandle launchReplacement(const std::wstring& path, bool atStartup, bool no
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION child{};
     auto command = joinText({L"\"", path, L"\"", atStartup ? L" --startup" : L"", noTray ? L" --no-tray" : L""});
-    if (!CreateProcessW(path.c_str(), command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, &child))
+    if (!CreateProcessW(path.c_str(), command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup,
+                        &child))
         return {};
     CloseHandle(child.hThread);
     return KernelHandle(child.hProcess);
@@ -32,8 +33,9 @@ std::wstring installedAppPath() {
 }
 
 bool sha256(std::string_view bytes, unsigned char (&digest)[32]) {
-    return BCryptHash(BCRYPT_SHA256_ALG_HANDLE, nullptr, 0, reinterpret_cast<PUCHAR>(const_cast<char*>(bytes.data())),
-                      static_cast<ULONG>(bytes.size()), digest, sizeof(digest)) == 0;
+    return BCryptHash(BCRYPT_SHA256_ALG_HANDLE, nullptr, 0,
+                      reinterpret_cast<PUCHAR>(const_cast<char*>(bytes.data())), static_cast<ULONG>(bytes.size()),
+                      digest, sizeof(digest)) == 0;
 }
 
 std::wstring canonicalAppPath() {
@@ -67,13 +69,15 @@ std::wstring installScopeSuffix() {
 bool sameAppFile(const std::wstring& left, const std::wstring& right) {
     auto info = [](const std::wstring& path, BY_HANDLE_FILE_INFORMATION& id) {
         KernelHandle file(CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES,
-            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr));
+                                      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                                      OPEN_EXISTING, 0, nullptr));
         return file && GetFileInformationByHandle(file.value, &id);
     };
-    BY_HANDLE_FILE_INFORMATION a{}, b{};
-    if (info(left, a) && info(right, b))
-        return a.dwVolumeSerialNumber == b.dwVolumeSerialNumber && a.nFileIndexHigh == b.nFileIndexHigh &&
-               a.nFileIndexLow == b.nFileIndexLow;
+    BY_HANDLE_FILE_INFORMATION leftInfo{}, rightInfo{};
+    if (info(left, leftInfo) && info(right, rightInfo))
+        return leftInfo.dwVolumeSerialNumber == rightInfo.dwVolumeSerialNumber &&
+               leftInfo.nFileIndexHigh == rightInfo.nFileIndexHigh &&
+               leftInfo.nFileIndexLow == rightInfo.nFileIndexLow;
     return equalPath(normalizeFullPath(left), normalizeFullPath(right));
 }
 
@@ -100,25 +104,30 @@ bool AppInstall::installCopy(const std::wstring& source) {
 bool AppInstall::prepare() {
     if (target.empty()) return false;
     staged = target + L".new";
-    file.value = CreateFileW(staged.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    file.value =
+        CreateFileW(staged.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (!file) staged.clear();
     return !!file;
 }
+
 AppInstall::~AppInstall() {
     file.close();
     if (!staged.empty()) DeleteFileW(staged.c_str());
 }
+
 bool AppInstall::writeStage(std::string_view bytes) {
     DWORD written{};
     if (!WriteFile(file.value, bytes.data(), static_cast<DWORD>(bytes.size()), &written, nullptr) ||
-        written != bytes.size() || !FlushFileBuffers(file.value)) return false;
+        written != bytes.size() || !FlushFileBuffers(file.value))
+        return false;
     file.close();
     return true;
 }
+
 bool AppInstall::replace(std::string_view bytes, CancelToken stop) {
     if (!writeStage(bytes)) return false;
     const auto old = target + L".old";
-    for (int i = 0; ; ++i) {
+    for (int i = 0;; ++i) {
         if (stop.stop_requested()) return false;
         if (MoveFileExW(target.c_str(), old.c_str(), MOVEFILE_REPLACE_EXISTING)) break;
         if (GetLastError() != ERROR_ACCESS_DENIED || i == 4) return false;
@@ -131,4 +140,4 @@ bool AppInstall::replace(std::string_view bytes, CancelToken stop) {
     staged.clear();
     return true;
 }
-}
+} // namespace qg

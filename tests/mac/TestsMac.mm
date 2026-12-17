@@ -13,39 +13,49 @@
 @property(strong) NSEvent* statusEvent;
 @end
 @implementation WidgetTestApplication
-- (NSEvent*)currentEvent { return self.statusEvent ?: [super currentEvent]; }
+
+- (NSEvent*)currentEvent {
+    return self.statusEvent ?: [super currentEvent];
+}
+
 @end
 
 @interface WidgetTestMacApp : MacApp
 @property(nonatomic) NSUInteger manualRefreshes;
 @end
 @implementation WidgetTestMacApp
+
 - (void)refresh:(BOOL)manual {
     if (manual) ++_manualRefreshes;
     [super refresh:manual];
 }
+
 @end
 
 namespace qg::test {
 int runAll();
+
 namespace {
 struct WidgetFixture {
     WidgetTestMacApp* app = [WidgetTestMacApp new];
     std::wstring path = joinPath(joinPath(temporaryDirectory(), L"quota-ui-" + randomPathId()), L"accounts.json");
+
     WidgetFixture(bool noTray = false, bool startup = false) {
         app->model.emplace(AppOptions{path, true, noTray, startup});
         app->model->config.rows.push_back({{ProviderKind::Antigravity, {}}, {}});
     }
+
     void launch() {
-        [app applicationDidFinishLaunching:[NSNotification notificationWithName:NSApplicationDidFinishLaunchingNotification
-                                                                        object:NSApp]];
+        [app applicationDidFinishLaunching:[NSNotification
+                                               notificationWithName:NSApplicationDidFinishLaunchingNotification
+                                                             object:NSApp]];
         if (!app->model->options.noTray) {
             NSStatusBarButton* button = app->statusItem.button;
             auto attached = [&] {
                 NSWindow* window = button.window;
                 return window.screen &&
-                    NSIntersectsRect([window convertRectToScreen:[button convertRect:button.bounds toView:nil]],
-                                     window.screen.frame);
+                       NSIntersectsRect([window convertRectToScreen:[button convertRect:button.bounds toView:nil]],
+                                        window.screen.frame);
             };
             NSDate* deadline = [NSDate dateWithTimeIntervalSinceNow:5];
             while (!attached() && deadline.timeIntervalSinceNow > 0)
@@ -53,40 +63,60 @@ struct WidgetFixture {
             if (!attached()) throw std::runtime_error("menu-bar button did not attach to a screen");
         }
     }
+
     ~WidgetFixture() {
         app->closing = true;
-        [app applicationWillTerminate:[NSNotification notificationWithName:NSApplicationWillTerminateNotification object:NSApp]];
+        [app applicationWillTerminate:[NSNotification notificationWithName:NSApplicationWillTerminateNotification
+                                                                    object:NSApp]];
         [app->timer invalidate];
         [app->animation invalidate];
         [app hideQuickMenu];
         [app->cardPanel close];
         [NSObject cancelPreviousPerformRequestsWithTarget:app];
-        if (app->statusItem)
-            [NSStatusBar.systemStatusBar removeStatusItem:app->statusItem];
+        if (app->statusItem) [NSStatusBar.systemStatusBar removeStatusItem:app->statusItem];
         removeTemporaryTree(app->model->home);
     }
 };
-NSEvent* mouse(NSView* view, NSPoint point, NSEventType type, NSInteger count = 1, NSEventModifierFlags modifiers = 0) {
-    return [NSEvent mouseEventWithType:type location:[view convertPoint:point toView:nil] modifierFlags:modifiers
-              timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:view.window.windowNumber
-              context:nil eventNumber:1 clickCount:count pressure:1];
+
+NSEvent* mouse(NSView* view, NSPoint point, NSEventType type, NSInteger count = 1,
+               NSEventModifierFlags modifiers = 0) {
+    return [NSEvent mouseEventWithType:type
+                              location:[view convertPoint:point toView:nil]
+                         modifierFlags:modifiers
+                             timestamp:NSProcessInfo.processInfo.systemUptime
+                          windowNumber:view.window.windowNumber
+                               context:nil
+                           eventNumber:1
+                            clickCount:count
+                              pressure:1];
 }
+
 void click(NSView* view, NSPoint point, NSInteger count = 1) {
     [view mouseDown:mouse(view, point, NSEventTypeLeftMouseDown, count)];
     [view mouseUp:mouse(view, point, NSEventTypeLeftMouseUp, count)];
 }
+
 void escape(NSView* view) {
-    [view keyDown:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0 timestamp:0
-        windowNumber:view.window.windowNumber context:nil characters:@"\033" charactersIgnoringModifiers:@"\033"
-        isARepeat:NO keyCode:53]];
+    [view keyDown:[NSEvent keyEventWithType:NSEventTypeKeyDown
+                                         location:NSZeroPoint
+                                    modifierFlags:0
+                                        timestamp:0
+                                     windowNumber:view.window.windowNumber
+                                          context:nil
+                                       characters:@"\033"
+                      charactersIgnoringModifiers:@"\033"
+                                        isARepeat:NO
+                                          keyCode:53]];
 }
+
 NSPoint actionPoint(const Layout& layout, Action action) {
     for (const auto& region : layout.regions) {
-        const auto r = region.rect;
-        if (region.hit.action == action) return NSMakePoint(r.x + r.w / 2, r.y + r.h / 2);
+        const auto rect = region.rect;
+        if (region.hit.action == action) return NSMakePoint(rect.x + rect.w / 2, rect.y + rect.h / 2);
     }
     throw std::runtime_error("expected control missing from layout");
 }
+
 void clickStatus(NSStatusBarButton* button, NSEventType type) {
     auto testApp = (WidgetTestApplication*)NSApp;
     testApp.statusEvent = mouse(button, NSZeroPoint, type);
@@ -94,28 +124,31 @@ void clickStatus(NSStatusBarButton* button, NSEventType type) {
     testApp.statusEvent = nil;
     if (!sent) throw std::runtime_error("status button has no action target");
 }
+
 void hover(NSView* view, NSPoint point) {
     [view mouseMoved:mouse(view, point, NSEventTypeMouseMoved, 0)];
 }
+
 void checkMenuRows(const Layout& popup, const MenuItems& items) {
     for (size_t i = 0; i < items.size(); ++i) {
         const auto& entry = items[i];
         if (entry.label.empty()) continue;
         const bool header = entry.icon == Mark::Box;
-        const auto& r = popup.regions.at(i).rect;
+        const auto& rect = popup.regions.at(i).rect;
         const auto label = std::ranges::find_if(popup.items, [&](const Item& item) {
-            return item.mark == Mark::Text && item.text == entry.label && item.rect.y == r.y;
+            return item.mark == Mark::Text && item.text == entry.label && item.rect.y == rect.y;
         });
         if (label == popup.items.end() || label->rect.x != (header ? 13 : 30) ||
-            label->size != (header ? 12 : 13.5f) || r.h != (header ? 21 : 28))
+            label->size != (header ? 12 : 13.5f) || rect.h != (header ? 21 : 28))
             throw std::runtime_error("menu label typography or row geometry");
         const auto icon = std::ranges::find_if(popup.items, [&](const Item& item) {
-            return item.rect.y == r.y && item.mark != Mark::Text && item.mark != Mark::Box;
+            return item.rect.y == rect.y && item.mark != Mark::Text && item.mark != Mark::Box;
         });
         if (header ? icon != popup.items.end() : icon == popup.items.end() || icon->mark != entry.icon)
             throw std::runtime_error("menu vector icon missing, incorrect or drawn on a header");
     }
 }
+
 void checkToolbarPointer(WidgetTestMacApp* app) {
     auto card = (NSView*)app->card;
     auto bar = card;
@@ -173,7 +206,8 @@ void checkToolbarPointer(WidgetTestMacApp* app) {
         const auto calls = app.manualRefreshes;
         click(card, refresh, count);
         if (!app->model->config.compact || app.manualRefreshes != calls + 1 || !app->jobs.empty())
-            throw std::runtime_error("Compact Refresh must dispatch a manual refresh without expanding or bypassing isolation");
+            throw std::runtime_error(
+                "Compact Refresh must dispatch a manual refresh without expanding or bypassing isolation");
     }
     hover(card, menuBar);
     if (![card.toolTip isEqualToString:@"Menu Bar"] || app->statusPanel.visible ||
@@ -189,14 +223,17 @@ void checkToolbarPointer(WidgetTestMacApp* app) {
         app->layout.hit(floatControl.x, floatControl.y).tip != L"Float")
         throw std::runtime_error("menu bar flyout must offer Float in the same toolbar slot as Compact");
     click(bar, floatControl);
-    if (app->model->config.displayStyle() != DisplayStyle::Normal || app->model->view.barFlyout || !app->cardPanel.visible)
+    if (app->model->config.displayStyle() != DisplayStyle::Normal || app->model->view.barFlyout ||
+        !app->cardPanel.visible)
         throw std::runtime_error("Float single click must restore the Normal card");
 }
+
 void checkSettingsPointer(MacApp* app) {
     auto card = (NSView*)app->card;
     const auto row = actionPoint(app->layout, Action::ReorderAccount);
     hover(card, row);
-    if (![card.toolTip isEqualToString:@"Drag to reorder"] || app->statusPanel.visible || NSCursor.currentCursor != NSCursor.openHandCursor)
+    if (![card.toolTip isEqualToString:@"Drag to reorder"] || app->statusPanel.visible ||
+        NSCursor.currentCursor != NSCursor.openHandCursor)
         throw std::runtime_error("Settings row hover must show only the grab cursor");
     [card mouseDown:mouse(card, row, NSEventTypeLeftMouseDown)];
     if (NSCursor.currentCursor != NSCursor.closedHandCursor || !app->model->view.reorder.dragging())
@@ -208,7 +245,8 @@ void checkSettingsPointer(MacApp* app) {
         throw std::runtime_error("remove button lost its tooltip or arrow");
     auto& state = app->model->view;
     state.appUpdateAvailable = state.manualUpdateFeedback = true;
-    for (auto feedback : {L"Up to date", L"App check failed", L"Move to Applications to update", L"Updated · Reopen app"}) {
+    for (auto feedback :
+         {L"Up to date", L"App check failed", L"Move to Applications to update", L"Updated · Reopen app"}) {
         state.appUpdateStatus = feedback;
         [app arrange];
         hover(card, actionPoint(app->layout, Action::UpdateApp));
@@ -219,14 +257,14 @@ void checkSettingsPointer(MacApp* app) {
         }
     }
 }
+
 void checkOpacitySlider(MacApp* app, const std::wstring& path) {
     auto surface = (NSView*)app->card;
     const auto frame = app->cardPanel.frame;
     const CGFloat y = actionPoint(app->layout, Action::SetOpacity).y;
     auto event = [&](CGFloat x, NSEventType type) { return mouse(surface, NSMakePoint(x, y), type); };
     hover(surface, NSMakePoint(101, y));
-    if (NSCursor.currentCursor != NSCursor.arrowCursor)
-        throw std::runtime_error("opacity slider hover cursor");
+    if (NSCursor.currentCursor != NSCursor.arrowCursor) throw std::runtime_error("opacity slider hover cursor");
     auto checkDrag = [&](int percent) {
         if (app->model->config.opacity != percent || loadConfigFile(path).opacity != 88 ||
             app->model->view.pressedAction != Action::SetOpacity || !NSEqualRects(frame, app->cardPanel.frame))
@@ -262,19 +300,22 @@ void checkWidgetControls() {
     auto button = app->statusItem.button;
     auto panel = app->cardPanel;
     if (!button.image.isTemplate) throw std::runtime_error("menu bar lacks a template image");
-    if (!panel.visible || panel.hidesOnDeactivate || !panel.canBecomeKeyWindow || panel.level != NSFloatingWindowLevel ||
-        !(panel.styleMask & NSWindowStyleMaskNonactivatingPanel) || loadConfigFile(fixture.path).hidden)
+    if (!panel.visible || panel.hidesOnDeactivate || !panel.canBecomeKeyWindow ||
+        panel.level != NSFloatingWindowLevel || !(panel.styleMask & NSWindowStyleMaskNonactivatingPanel) ||
+        loadConfigFile(fixture.path).hidden)
         throw std::runtime_error("manual launch must restore a visible floating widget");
     const auto spaces = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary;
     if ((panel.collectionBehavior & spaces) != spaces) throw std::runtime_error("widget Spaces behavior");
     const NSRect normal = panel.frame, work = panel.screen.visibleFrame;
-    if (app->layout.width != normalCardWidth || NSMaxX(normal) != NSMaxX(work) - 20 || NSMaxY(normal) != NSMaxY(work) - 20)
+    if (app->layout.width != normalCardWidth || NSMaxX(normal) != NSMaxX(work) - 20 ||
+        NSMaxY(normal) != NSMaxY(work) - 20)
         throw std::runtime_error("default top-right widget placement");
     auto container = panel.contentView;
     auto effect = (NSVisualEffectView*)container.subviews.firstObject;
     if (![effect isKindOfClass:[NSVisualEffectView class]] || effect.material != NSVisualEffectMaterialPopover ||
-        effect.blendingMode != NSVisualEffectBlendingModeBehindWindow || effect.state != NSVisualEffectStateActive ||
-        !container.layer.masksToBounds || container.layer.cornerRadius != 14 || app->layout.glass)
+        effect.blendingMode != NSVisualEffectBlendingModeBehindWindow ||
+        effect.state != NSVisualEffectStateActive || !container.layer.masksToBounds ||
+        container.layer.cornerRadius != 14 || app->layout.glass)
         throw std::runtime_error("Normal widget must draw a single clipped native glass surface");
     auto surface = (NSView*)app->card;
     if (container.subviews.lastObject != surface || !NSEqualRects(surface.frame, container.bounds) ||
@@ -293,7 +334,8 @@ void checkWidgetControls() {
     checkToolbarPointer(app);
     click(surface, actionPoint(app->layout, Action::Detail), 2);
     if (!app->model->config.compact || !loadConfigFile(fixture.path).compact || app->layout.glass ||
-        container.layer.cornerRadius != 15 || NSMaxY(panel.frame) != NSMaxY(normal) || NSMinX(panel.frame) != NSMinX(normal))
+        container.layer.cornerRadius != 15 || NSMaxY(panel.frame) != NSMaxY(normal) ||
+        NSMinX(panel.frame) != NSMinX(normal))
         throw std::runtime_error("double click must persist Compact and keep its pill anchored at top left");
 
     // Drag from an account slot and release over it in the moved window.
@@ -309,7 +351,8 @@ void checkWidgetControls() {
     const auto saved = loadConfigFile(fixture.path);
     const NSRect moved = panel.frame;
     const CGFloat primaryTop = NSMaxY(NSScreen.screens.firstObject.frame);
-    if (!saved.compact || !app->model->config.compact || saved.left != NSMinX(moved) || saved.top != primaryTop - NSMaxY(moved))
+    if (!saved.compact || !app->model->config.compact || saved.left != NSMinX(moved) ||
+        saved.top != primaryTop - NSMaxY(moved))
         throw std::runtime_error("drag must persist top-down coordinates and suppress the dock click");
     [surface mouseDown:mouse(surface, slot, NSEventTypeLeftMouseDown)];
     [surface mouseDragged:mouse(surface, NSMakePoint(slot.x - 10, slot.y), NSEventTypeLeftMouseDragged)];
@@ -317,7 +360,8 @@ void checkWidgetControls() {
     escape(surface);
     [surface mouseUp:mouse(surface, slot, NSEventTypeLeftMouseUp)];
     const auto cancelled = loadConfigFile(fixture.path);
-    if (!NSEqualRects(panel.frame, moved) || cancelled.left != saved.left || cancelled.top != saved.top || !cancelled.compact)
+    if (!NSEqualRects(panel.frame, moved) || cancelled.left != saved.left || cancelled.top != saved.top ||
+        !cancelled.compact)
         throw std::runtime_error("Escape must roll back an active drag and discard the release");
 
     [surface rightMouseDown:mouse(surface, NSMakePoint(40, 20), NSEventTypeRightMouseDown)];
@@ -355,7 +399,8 @@ void checkWidgetControls() {
     checkSettingsPointer(app);
     checkOpacitySlider(app, fixture.path);
     click(surface, actionPoint(app->layout, Action::AlwaysOnTop));
-    if (panel.level != NSNormalWindowLevel || app->model->config.alwaysOnTop || loadConfigFile(fixture.path).alwaysOnTop)
+    if (panel.level != NSNormalWindowLevel || app->model->config.alwaysOnTop ||
+        loadConfigFile(fixture.path).alwaysOnTop)
         throw std::runtime_error("Settings Always on top must persist and lower the panel");
     click(surface, actionPoint(app->layout, Action::Remove));
     click(surface, actionPoint(app->layout, Action::UndoRemove));
@@ -368,7 +413,8 @@ void checkWidgetControls() {
         surface.alphaValue != 1 || panel.hasShadow)
         throw std::runtime_error("Settings Done hit target and isolated work suppression");
     auto checkVisible = [&](bool visible) {
-        if (panel.visible != visible || app->model->config.hidden == visible || loadConfigFile(fixture.path).hidden == visible)
+        if (panel.visible != visible || app->model->config.hidden == visible ||
+            loadConfigFile(fixture.path).hidden == visible)
             throw std::runtime_error("widget visibility must match the persisted hidden setting");
     };
     clickStatus(button, NSEventTypeLeftMouseUp);
@@ -380,12 +426,14 @@ void checkWidgetControls() {
         checkVisible(visible);
         if (!app->menuPanel.visible || app->menuPanel.parentWindow ||
             !NSContainsRect(button.window.screen.visibleFrame, app->menuPanel.frame)) {
-            NSString* reason = [NSString stringWithFormat:@"status quick menu (card %d, menu %d): frame %@, work %@",
-                visible, app->menuPanel.visible, NSStringFromRect(app->menuPanel.frame),
-                NSStringFromRect(button.window.screen.visibleFrame)];
+            NSString* reason =
+                [NSString stringWithFormat:@"status quick menu (card %d, menu %d): frame %@, work %@", visible,
+                                           app->menuPanel.visible, NSStringFromRect(app->menuPanel.frame),
+                                           NSStringFromRect(button.window.screen.visibleFrame)];
             throw std::runtime_error(reason.UTF8String);
         }
-        click(app->menuPanel.contentView.subviews.lastObject, actionPoint(app->menuLayout, visible ? Action::Hide : Action::Show));
+        click(app->menuPanel.contentView.subviews.lastObject,
+              actionPoint(app->menuLayout, visible ? Action::Hide : Action::Show));
         checkVisible(!visible);
     }
     clickStatus(button, NSEventTypeRightMouseUp);
@@ -409,6 +457,7 @@ void checkWidgetControls() {
         [button.toolTip componentsSeparatedByString:@"\n"].count != rows.size())
         throw std::runtime_error("status item must keep all six account summaries past the Windows size limit");
 }
+
 void checkMenuBarFlyout(bool alwaysOnTop) {
     WidgetFixture fixture;
     auto app = fixture.app;
@@ -424,13 +473,15 @@ void checkMenuBarFlyout(bool alwaysOnTop) {
     const auto dock = [&] {
         [app activate:{Action::ModeTaskbar, -1, {}}];
         require(loadConfigFile(fixture.path).taskbar && !panel.visible && !button.image.isTemplate &&
-                    NSEqualSizes(button.image.size, NSMakeSize(52, 22)), "docking replaces the status symbol with quota");
+                    NSEqualSizes(button.image.size, NSMakeSize(52, 22)),
+                "docking replaces the status symbol with quota");
         NSImage* strip = button.image;
         [app updateStatusItem];
         require(button.image == strip, "unchanged quota reuses the Retina strip");
         quota.fetchedEpoch = nowEpochSeconds() - 901;
         [app updateStatusItem];
-        require(NSEqualSizes(button.image.size, NSMakeSize(58, 22)), "stale strip reserves six points for the status dot");
+        require(NSEqualSizes(button.image.size, NSMakeSize(58, 22)),
+                "stale strip reserves six points for the status dot");
         quota.fetchedEpoch = nowEpochSeconds();
         [app updateStatusItem];
         require(NSEqualSizes(button.image.size, NSMakeSize(52, 22)), "fresh quota removes the status dot");
@@ -444,7 +495,8 @@ void checkMenuBarFlyout(bool alwaysOnTop) {
         [app updateStatusItem];
         const auto buttonRect = [&] {
             NSWindow* window = button.window;
-            return window ? [window convertRectToScreen:[button convertRect:button.bounds toView:nil]] : NSZeroRect;
+            return window ? [window convertRectToScreen:[button convertRect:button.bounds toView:nil]]
+                          : NSZeroRect;
         };
         const auto settled = [&] {
             NSScreen* screen = button.window.screen;
@@ -457,8 +509,10 @@ void checkMenuBarFlyout(bool alwaysOnTop) {
             [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
         if (!settled()) {
             NSScreen* screen = button.window.screen;
-            NSString* reason = [NSString stringWithFormat:@"status button did not settle (width %g): button %@, screen %@",
-                NSWidth(button.bounds), NSStringFromRect(buttonRect()), screen ? NSStringFromRect(screen.frame) : @"<none>"];
+            NSString* reason =
+                [NSString stringWithFormat:@"status button did not settle (width %g): button %@, screen %@",
+                                           NSWidth(button.bounds), NSStringFromRect(buttonRect()),
+                                           screen ? NSStringFromRect(screen.frame) : @"<none>"];
             throw std::runtime_error(reason.UTF8String);
         }
     };
@@ -466,24 +520,31 @@ void checkMenuBarFlyout(bool alwaysOnTop) {
     clickStatus(button, NSEventTypeLeftMouseUp);
     const NSRect anchor = [button.window convertRectToScreen:[button convertRect:button.bounds toView:nil]];
     const NSRect work = button.window.screen.visibleFrame;
-    const auto x = std::clamp(NSMidX(anchor) - NSWidth(panel.frame) / 2, NSMinX(work), NSMaxX(work) - NSWidth(panel.frame));
+    const auto x =
+        std::clamp(NSMidX(anchor) - NSWidth(panel.frame) / 2, NSMinX(work), NSMaxX(work) - NSWidth(panel.frame));
     const auto y = std::min(NSMaxY(work), NSMinY(anchor)) - 6;
     const bool positioned = std::abs(NSMinX(panel.frame) - x) <= 1 && std::abs(NSMaxY(panel.frame) - y) <= 1 &&
-        NSContainsRect(work, panel.frame);
-    if (!panel.visible || !app->model->view.barFlyout || app->layout.width != normalCardWidth || panel.level != NSStatusWindowLevel || !positioned) {
-        NSString* reason = [NSString stringWithFormat:
-            @"status click anchors the full card below the button (visible %d, barFlyout %d, width %g, level %ld): "
-            @"frame %@, anchor %@, work %@", panel.visible, app->model->view.barFlyout, app->layout.width, (long)panel.level,
-            NSStringFromRect(panel.frame), NSStringFromRect(anchor), NSStringFromRect(work)];
+                            NSContainsRect(work, panel.frame);
+    if (!panel.visible || !app->model->view.barFlyout || app->layout.width != normalCardWidth ||
+        panel.level != NSStatusWindowLevel || !positioned) {
+        NSString* reason = [NSString stringWithFormat:@"status click anchors the full card below the button "
+                                                      @"(visible %d, barFlyout %d, width %g, level %ld): "
+                                                      @"frame %@, anchor %@, work %@",
+                                                      panel.visible, app->model->view.barFlyout, app->layout.width,
+                                                      (long)panel.level, NSStringFromRect(panel.frame),
+                                                      NSStringFromRect(anchor), NSStringFromRect(work)];
         throw std::runtime_error(reason.UTF8String);
     }
     for (const auto point : {NSMakePoint(25, 26), actionPoint(app->layout, Action::Detail)}) {
-        require(app->layout.togglesOnDoubleClick(point.x, point.y, Face::Gadget), "double-click fixture must hit the card");
+        require(app->layout.togglesOnDoubleClick(point.x, point.y, Face::Gadget),
+                "double-click fixture must hit the card");
         click(app->card, point, 2);
-        require(panel.visible && app->model->view.barFlyout && app->model->config.displayStyle() == DisplayStyle::Taskbar,
+        require(panel.visible && app->model->view.barFlyout &&
+                    app->model->config.displayStyle() == DisplayStyle::Taskbar,
                 "double-click inside the flyout must not undock it");
     }
-    [NSWorkspace.sharedWorkspace.notificationCenter postNotificationName:NSWorkspaceDidWakeNotification object:nil];
+    [NSWorkspace.sharedWorkspace.notificationCenter postNotificationName:NSWorkspaceDidWakeNotification
+                                                                  object:nil];
     require(panel.visible && panel.level == NSStatusWindowLevel, "wake must retain the anchored flyout level");
     click(app->card, actionPoint(app->layout, Action::Freshness));
     require(app->statusPanel.visible, "flyout has visible sync feedback before Escape");
@@ -493,10 +554,12 @@ void checkMenuBarFlyout(bool alwaysOnTop) {
     [app activate:{Action::Settings, -1, {}}];
     require(panel.visible && panel.level == NSStatusWindowLevel && app->model->view.face == Face::Settings,
             "Settings opens at the anchored level while docked");
-    [app applicationDidResignActive:[NSNotification notificationWithName:NSApplicationDidResignActiveNotification object:NSApp]];
+    [app applicationDidResignActive:[NSNotification notificationWithName:NSApplicationDidResignActiveNotification
+                                                                  object:NSApp]];
     require(!panel.visible && !button.image.isTemplate, "resigning active closes Settings without undocking");
     [app activate:{Action::ModeNormal, -1, {}}];
-    require(panel.visible && panel.level == floatingLevel && NSEqualRects(panel.frame, floating) && button.image.isTemplate,
+    require(panel.visible && panel.level == floatingLevel && NSEqualRects(panel.frame, floating) &&
+                button.image.isTemplate,
             "Float restores the original window level, desktop frame and monochrome symbol");
     dock();
     clickStatus(button, NSEventTypeLeftMouseUp);
@@ -514,6 +577,7 @@ void checkMenuBarFlyout(bool alwaysOnTop) {
     [app activate:{Action::ModeTaskbar, -1, {}}];
     require(button.image.isTemplate && !panel.visible, "zero accounts still leave a usable square status item");
 }
+
 void checkWidgetStartup() {
     for (bool noTray : {false, true}) {
         WidgetFixture fixture(noTray, true);
@@ -527,11 +591,13 @@ void checkWidgetStartup() {
         config.top = noTray ? NSMaxY(primary.frame) - stored.y : -100000;
         fixture.launch();
         if (noTray) {
-            if (app->statusItem || !app->cardPanel.visible) throw std::runtime_error("no-tray widget must start visible");
+            if (app->statusItem || !app->cardPanel.visible)
+                throw std::runtime_error("no-tray widget must start visible");
             if (NSMinX(app->cardPanel.frame) != stored.x || NSMaxY(app->cardPanel.frame) != stored.y)
                 throw std::runtime_error("startup must restore saved top-down coordinates");
         } else {
-            if (!app->statusItem || app->cardPanel.visible) throw std::runtime_error("login startup must honor hidden");
+            if (!app->statusItem || app->cardPanel.visible)
+                throw std::runtime_error("login startup must honor hidden");
             clickStatus(app->statusItem.button, NSEventTypeLeftMouseUp);
         }
         if (!app->cardPanel.visible || app->cardPanel.level != NSNormalWindowLevel ||
@@ -549,23 +615,26 @@ void checkCardRecovery() {
         NSPanel* panel = app->cardPanel;
         const auto expectedLevel = alwaysOnTop ? NSFloatingWindowLevel : NSNormalWindowLevel;
         for (bool wake : {false, true}) {
-            NSNotificationCenter* center = wake ? NSWorkspace.sharedWorkspace.notificationCenter :
-                                                   NSNotificationCenter.defaultCenter;
-            NSNotificationName name = wake ? NSWorkspaceDidWakeNotification : NSApplicationDidChangeScreenParametersNotification;
+            NSNotificationCenter* center =
+                wake ? NSWorkspace.sharedWorkspace.notificationCenter : NSNotificationCenter.defaultCenter;
+            NSNotificationName name =
+                wake ? NSWorkspaceDidWakeNotification : NSApplicationDidChangeScreenParametersNotification;
             [panel setFrameOrigin:NSMakePoint(wake ? -100000 : 100000, 100000)];
             panel.level = NSNormalWindowLevel;
             NSWindow* key = NSApp.keyWindow;
             [center postNotificationName:name object:nil];
             if (!panel.visible || !panel.screen || !NSContainsRect(panel.screen.visibleFrame, panel.frame) ||
                 panel.level != expectedLevel || NSApp.keyWindow != key)
-                throw std::runtime_error("screen and wake recovery must restore placement and level without taking focus");
+                throw std::runtime_error(
+                    "screen and wake recovery must restore placement and level without taking focus");
 
             [panel orderOut:nil];
             panel.level = NSNormalWindowLevel;
             key = NSApp.keyWindow;
             [center postNotificationName:name object:nil];
             if (panel.visible || panel.level != expectedLevel || NSApp.keyWindow != key)
-                throw std::runtime_error("screen and wake recovery must restore the level without showing a hidden card");
+                throw std::runtime_error(
+                    "screen and wake recovery must restore the level without showing a hidden card");
             [app setCardVisible:YES];
         }
     }
@@ -608,7 +677,8 @@ void checkResetMenu() {
             const auto& layout = app->menuLayout;
             if (layout.hit(20, 20).index != -1 || std::ranges::none_of(layout.items, [&](const Item& i) {
                     return i.text == label && i.ink == Ink::SecondaryText;
-                })) throw std::runtime_error("disabled reset must show its reason and have no hit target");
+                }))
+                throw std::runtime_error("disabled reset must show its reason and have no hit target");
             click(menu, NSMakePoint(20, 20));
             if (!app->menuPanel.visible || !app->jobs.empty())
                 throw std::runtime_error("clicking a disabled saved reset must leave the menu open");
@@ -629,31 +699,33 @@ void checkResetMenu() {
             auto menu = open();
             const auto panel = app->menuPanel;
             checkMenuRows(app->menuLayout, buildWidgetContextMenu(compact, &target));
-            if (std::ranges::none_of(app->menuLayout.items, [](const Item& i) {
-                    return i.text == L"Use Reset (2)";
-                })) throw std::runtime_error("18% remaining must offer Use Reset (2)");
+            if (std::ranges::none_of(app->menuLayout.items,
+                                     [](const Item& i) { return i.text == L"Use Reset (2)"; }))
+                throw std::runtime_error("18% remaining must offer Use Reset (2)");
             click(menu, actionPoint(app->menuLayout, Action::UseReset));
             checkPillClearance();
             checkMenuRows(app->menuLayout, buildResetConfirmation(target, app->model->view.now));
             if (app->menuPanel != panel || !panel.visible || panel.contentView.subviews.lastObject != menu ||
                 app->menuLayout.glass || !app->jobs.empty() ||
-                std::ranges::none_of(app->menuLayout.items, [](const Item& i) {
-                    return i.text == L"Codex · second@example.test";
-                })) throw std::runtime_error("Use Reset must confirm the selected account inside the same panel");
+                std::ranges::none_of(app->menuLayout.items,
+                                     [](const Item& i) { return i.text == L"Codex · second@example.test"; }))
+                throw std::runtime_error("Use Reset must confirm the selected account inside the same panel");
             return menu;
         };
         const auto checkClosed = [&](std::wstring_view expected) {
             require(!app->menuPanel.visible && app->jobs.empty() && !app->model->view.resetting &&
                         target.quota.savedResets == 2 && app->model->view.status == expected &&
                         app->statusPanel.visible == !expected.empty(),
-                    "dismissal or rejection closes the menu without spending a credit and only rejection shows status");
+                    "dismissal or rejection closes the menu without spending a credit and only rejection shows "
+                    "status");
             if (!expected.empty()) {
                 [app arrange];
                 require(app->statusPanel.visible, "layout preserves reset feedback until the next pointer event");
                 auto status = (DrawingView*)app->statusPanel.contentView;
-                require(std::ranges::any_of(status->drawing->items, [&](const Item& item) {
-                            return item.mark == Mark::Text && item.text == expected;
-                        }), "visible reset panel shows the exact status message");
+                require(std::ranges::any_of(
+                            status->drawing->items,
+                            [&](const Item& item) { return item.mark == Mark::Text && item.text == expected; }),
+                        "visible reset panel shows the exact status message");
             }
             app->model->view.status.clear();
         };
@@ -664,10 +736,12 @@ void checkResetMenu() {
         checkDismissal([&](NSView* menu) { click(menu, actionPoint(app->menuLayout, Action::CancelReset)); });
         checkDismissal(escape);
         if (compact) {
-            [app->cardPanel setFrameOrigin:NSMakePoint(NSMinX(app->cardPanel.frame), NSMinY(app->cardPanel.screen.visibleFrame))];
+            [app->cardPanel setFrameOrigin:NSMakePoint(NSMinX(app->cardPanel.frame),
+                                                       NSMinY(app->cardPanel.screen.visibleFrame))];
             above = true;
         }
-        checkDismissal([&](NSView*) { [NSApp sendEvent:mouse(card, NSMakePoint(1, 1), NSEventTypeOtherMouseDown)]; });
+        checkDismissal(
+            [&](NSView*) { [NSApp sendEvent:mouse(card, NSMakePoint(1, 1), NSEventTypeOtherMouseDown)]; });
         auto menu = confirmMenu();
         click(menu, actionPoint(app->menuLayout, Action::ConfirmReset));
         checkClosed(L"Saved resets are unavailable in isolated mode.");
@@ -676,7 +750,8 @@ void checkResetMenu() {
             auto fetch = std::make_shared<MacJob>(FetchResult{target.account, app->model->home, false, false, {}});
             app->jobs.push_back(fetch);
             click(menu, actionPoint(app->menuLayout, action));
-            require(app->jobs.size() == 1 && app->jobs.back() == fetch && !std::get<FetchResult>(fetch->result).repeatManual,
+            require(app->jobs.size() == 1 && app->jobs.back() == fetch &&
+                        !std::get<FetchResult>(fetch->result).repeatManual,
                     "racing reset does not change the queued fetch or start work");
             app->jobs.pop_back();
             checkClosed(L"Still refreshing — try again in a moment.");
@@ -719,17 +794,19 @@ void checkCardPixels() {
                     const auto item = std::ranges::find_if(layout.items, [&](const Item& i) {
                         return i.mark == mark && (mark == Mark::Arc || i.text == L"100%");
                     });
-                    if (item == layout.items.end()) throw std::runtime_error("missing percentage or gauge fixture");
-                    auto r = item->rect;
-                    if (mark == Mark::Arc) r.h = item->size; // Top of the ring, outside the provider icon.
+                    if (item == layout.items.end())
+                        throw std::runtime_error("missing percentage or gauge fixture");
+                    auto rect = item->rect;
+                    if (mark == Mark::Arc) rect.h = item->size; // Top of the ring, outside the provider icon.
                     int opaque = 0;
-                    for (int y = std::ceil(2 * r.y); y < 2 * (r.y + r.h); ++y) {
-                        for (int x = std::ceil(2 * r.x); x < 2 * (r.x + r.w); ++x) {
+                    for (int y = std::ceil(2 * rect.y); y < 2 * (rect.y + rect.h); ++y) {
+                        for (int x = std::ceil(2 * rect.x); x < 2 * (rect.x + rect.w); ++x) {
                             const auto i = y * width + x;
                             if (clear[i][3] == 255 && clear[i] == colored[i]) ++opaque;
                         }
                     }
-                    if (opaque < 5) throw std::runtime_error("ring and percentage must retain opaque pixels at zero");
+                    if (opaque < 5)
+                        throw std::runtime_error("ring and percentage must retain opaque pixels at zero");
                 }
             }
         }
@@ -742,7 +819,8 @@ void checkCardPixels() {
             throw std::runtime_error("Settings must keep its fixed glass opacity");
     }
 }
-}
+} // namespace
+
 void macPresentationTests() {
     testMacRenderer();
     checkCardPixels();
@@ -750,9 +828,9 @@ void macPresentationTests() {
     const auto settings = makeSettingsLayout(config, {});
     if (std::ranges::any_of(settings.items, [](const Item& i) { return i.text == L"Close"; }))
         throw std::runtime_error("redundant Close in macOS Settings");
-    for (const auto* label : {L"Settings", L"Theme", L"Opacity", L"✓ Always on top", L"Launch at login", L"✓ Auto-update",
-                              appVersionWide.data(), L"Check", L"Quit"})
-        if (std::ranges::none_of(settings.items, [&](const Item& i){ return i.text == label; }))
+    for (const auto* label : {L"Settings", L"Theme", L"Opacity", L"✓ Always on top", L"Launch at login",
+                              L"✓ Auto-update", appVersionWide.data(), L"Check", L"Quit"})
+        if (std::ranges::none_of(settings.items, [&](const Item& i) { return i.text == label; }))
             throw std::runtime_error("macOS Settings labels");
     for (bool compact : {false, true}) {
         const auto menu = buildTrayContextMenu(true, compact);
@@ -763,19 +841,23 @@ void macPresentationTests() {
             std::ranges::any_of(popup.items, [](const Item& i) { return i.text == L"✓"; }))
             throw std::runtime_error("quick menu hover or trailing checkmark");
         const auto status = buildStatusLayout(L"Sync failed\nNetwork offline", false, 800, 600);
-        const CGRect owner = CGRectMake(compact ? -380.5 : -180, 540, 156, 40), screen = CGRectMake(-800, 0, 800, 600);
-        const CGRect placed{macStatusOrigin(owner, screen, {status.width, status.height}, compact), {status.width, status.height}};
+        const CGRect owner = CGRectMake(compact ? -380.5 : -180, 540, 156, 40),
+                     screen = CGRectMake(-800, 0, 800, 600);
+        const CGRect placed{macStatusOrigin(owner, screen, {status.width, status.height}, compact),
+                            {status.width, status.height}};
         if (!CGRectContainsRect(screen, placed) || CGRectIntersectsRect(placed, owner) ||
             (compact && std::abs(CGRectGetMidX(placed) - CGRectGetMidX(owner)) > 0.001))
             throw std::runtime_error("status screen placement");
     }
     checkWidgetControls();
-    for (bool alwaysOnTop : {false, true}) checkMenuBarFlyout(alwaysOnTop);
+    for (bool alwaysOnTop : {false, true})
+        checkMenuBarFlyout(alwaysOnTop);
     checkWidgetStartup();
     checkCardRecovery();
     checkResetMenu();
 }
-}
+} // namespace qg::test
+
 int main(int argc, char** argv) {
     @autoreleasepool {
         if (argc == 3 && std::string_view(argv[1]) == "--render-previews") return qg::renderMacPreviews(argv[2]);

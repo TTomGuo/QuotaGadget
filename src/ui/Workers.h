@@ -44,7 +44,8 @@ struct AppUpdateTaskResult {
     appUpdate::Result result = appUpdate::Result::Failed;
 };
 
-using WorkerResult = std::variant<FetchResult, AddAccountResult, DiscoverResult, AppUpdateTaskResult, ConsumeResetTask>;
+using WorkerResult =
+    std::variant<FetchResult, AddAccountResult, DiscoverResult, AppUpdateTaskResult, ConsumeResetTask>;
 
 void executeWorkerTask(WorkerResult&, CancelToken);
 bool isFetchFor(const WorkerResult& pending, const AccountSpec& account) noexcept;
@@ -63,7 +64,9 @@ public:
     bool mergeRefresh(const AccountSpec& account, bool manual);
     bool fetching() const;
     bool fetching(const AccountSpec& account) const;
+
     bool empty() const noexcept { return jobs.empty(); }
+
     void cancelSignIn() noexcept;
     void cancelAll() noexcept;
     std::optional<WorkerResult> finish(LPARAM message);

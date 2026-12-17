@@ -7,12 +7,12 @@
 namespace qg {
 
 void GadgetWindow::ensureTopmost() {
-    if (!hwnd || closing || raisingTopmost || model.config.taskbar || !model.config.alwaysOnTop || !IsWindowVisible(hwnd) ||
-        menu.visible()) return;
+    if (!hwnd || closing || raisingTopmost || model.config.taskbar || !model.config.alwaysOnTop ||
+        !IsWindowVisible(hwnd) || menu.visible())
+        return;
     // SetWindowPos can synchronously send WM_WINDOWPOSCHANGED even without WM_WINDOWPOSCHANGING.
     raisingTopmost = true;
-    SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
-                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOSENDCHANGING);
+    SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOSENDCHANGING);
     raisingTopmost = false;
 }
 
@@ -21,7 +21,8 @@ void GadgetWindow::close() {
     closing = true;
     stopReorder();
     stopTaskbarMode();
-    for (UINT_PTR id : {pollTimer, clockTimer, spinTimer, appUpdateTimer}) KillTimer(hwnd, id);
+    for (UINT_PTR id : {pollTimer, clockTimer, spinTimer, appUpdateTimer})
+        KillTimer(hwnd, id);
     jobs.cancelAll();
     menu.hide();
     clearFeedback();
@@ -29,13 +30,15 @@ void GadgetWindow::close() {
     if (jobs.empty()) DestroyWindow(hwnd);
 }
 
-LRESULT GadgetWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
-    if (taskbar && msg == taskbar) {
+LRESULT GadgetWindow::message(UINT msg, WPARAM wParam, LPARAM lParam) {
+    if (taskbarCreatedMessage && msg == taskbarCreatedMessage) {
         failedAttachTray = nullptr;
         tray.reset();
         updateTray();
-        if (model.config.taskbar) syncTaskbar(true, true);
-        else ensureTopmost();
+        if (model.config.taskbar)
+            syncTaskbar(true, true);
+        else
+            ensureTopmost();
         return 0;
     }
     switch (msg) {
@@ -60,29 +63,31 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
         refresh(false);
         return 0;
     case WorkerQueue::finishedMessage:
-        done(lp);
+        done(lParam);
         return 0;
     case WM_TIMER:
         if (closing) return 0;
-        if (wp == pollTimer)
+        if (wParam == pollTimer)
             refresh(false);
-        else if (wp == appUpdateTimer)
+        else if (wParam == appUpdateTimer)
             checkAppUpdate(false);
-        else if (wp == reorderTimer && animating)
+        else if (wParam == reorderTimer && animating)
             animationFrame(steadyMillis());
-        else if (wp == spinTimer) {
+        else if (wParam == spinTimer) {
             model.view.spin = std::fmod(model.view.spin + 12.f, 360.0f);
             arrange();
-        } else if (wp == taskbarTimer) {
+        } else if (wParam == taskbarTimer) {
             syncTaskbar();
             // A denied foreground request leaves no future WA_INACTIVE to wait for.
-            if (flyoutOpen() && !captured && !model.view.signingIn && !menu.visible() && GetForegroundWindow() != hwnd)
+            if (flyoutOpen() && !captured && !model.view.signingIn && !menu.visible() &&
+                GetForegroundWindow() != hwnd)
                 dismissFlyout();
-        } else if (wp == clockTimer) {
+        } else if (wParam == clockTimer) {
             if (widgetVisible()) {
                 arrange();
                 ensureTopmost();
-            } else model.view.now = nowEpochSeconds();
+            } else
+                model.view.now = nowEpochSeconds();
             updateTray();
         }
         return 0;
@@ -90,7 +95,7 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
         if (!(GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST)) ensureTopmost();
         break;
     case WM_POWERBROADCAST:
-        if (wp != PBT_APMRESUMEAUTOMATIC && wp != PBT_APMRESUMESUSPEND) break;
+        if (wParam != PBT_APMRESUMEAUTOMATIC && wParam != PBT_APMRESUMESUSPEND) break;
         [[fallthrough]];
     case WM_DISPLAYCHANGE:
         if (!closing) {
@@ -107,10 +112,10 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
         updateTray();
         return 0;
     case WM_DPICHANGED: {
-        dpi = HIWORD(wp);
+        dpi = HIWORD(wParam);
         if (suppressDpiMove) return 0;
         if (!captured) {
-            auto* suggested = reinterpret_cast<RECT*>(lp);
+            auto* suggested = reinterpret_cast<RECT*>(lParam);
             SetWindowPos(hwnd, nullptr, suggested->left, suggested->top, 0, 0,
                          SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW);
             placedOrigin.reset();
@@ -120,27 +125,27 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_ACTIVATE: {
-        const auto next = reinterpret_cast<HWND>(lp);
-        if (LOWORD(wp) != WA_INACTIVE || next == hwnd || menu.ownsPointWindow(next)) break;
+        const auto next = reinterpret_cast<HWND>(lParam);
+        if (LOWORD(wParam) != WA_INACTIVE || next == hwnd || menu.ownsPointWindow(next)) break;
         [[fallthrough]];
     }
     case PopupMenuWindow::outside:
         if (!model.view.signingIn) dismissFlyout();
         break;
     case WM_ACTIVATEAPP:
-        if (!wp) {
+        if (!wParam) {
             if (captured && pressed.action == Action::SetOpacity) cancelDrag();
             clearFeedback();
         }
         break;
     case trayEvent:
-        if (lp == WM_LBUTTONUP)
+        if (lParam == WM_LBUTTONUP)
             visibility(!widgetVisible());
-        else if (lp == WM_RBUTTONUP)
+        else if (lParam == WM_RBUTTONUP)
             trayMenu();
         return 0;
     case PopupMenuWindow::selected:
-        if (!closing) activate({static_cast<Action>(wp), -1, {}});
+        if (!closing) activate({static_cast<Action>(wParam), -1, {}});
         return 0;
     case WM_CLOSE:
         close();
@@ -152,10 +157,10 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     }
-    return inputMessage(hwnd, msg, wp, lp);
+    return inputMessage(hwnd, msg, wParam, lParam);
 }
 
-LRESULT GadgetWindow::taskbarMessage(HWND window, UINT msg, WPARAM wp, LPARAM lp) {
+LRESULT GadgetWindow::taskbarMessage(HWND window, UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
     case WM_ERASEBKGND:
         return 1;
@@ -171,7 +176,7 @@ LRESULT GadgetWindow::taskbarMessage(HWND window, UINT msg, WPARAM wp, LPARAM lp
         // card before mouse-up can toggle it. Leave focus on the open flyout.
         return flyoutOpen() ? MA_NOACTIVATE : MA_ACTIVATE;
     case WM_DPICHANGED:
-        taskbarDpi = HIWORD(wp);
+        taskbarDpi = HIWORD(wParam);
         arrange(true);
         return 0;
     case WM_CLOSE:
@@ -185,21 +190,21 @@ LRESULT GadgetWindow::taskbarMessage(HWND window, UINT msg, WPARAM wp, LPARAM lp
         }
         return 0;
     }
-    return inputMessage(window, msg, wp, lp);
+    return inputMessage(window, msg, wParam, lParam);
 }
 
-LRESULT GadgetWindow::inputMessage(HWND window, UINT msg, WPARAM wp, LPARAM lp) {
+LRESULT GadgetWindow::inputMessage(HWND window, UINT msg, WPARAM wParam, LPARAM lParam) {
     const bool strip = window == taskbarHwnd;
     auto& state = strip ? stripView : model.view;
     const auto& drawing = strip ? taskbarLayout : layout;
     switch (msg) {
     case WM_SETCURSOR:
-        if (reinterpret_cast<HWND>(wp) == window && LOWORD(lp) == HTCLIENT) {
-            POINT p{};
-            GetCursorPos(&p);
-            ScreenToClient(window, &p);
-            const auto a = drawing.hit(dips(p.x, window), dips(p.y, window)).action;
-            SetCursor(LoadCursorW(nullptr, (moved || a == Action::ReorderAccount) ? IDC_SIZEALL : IDC_ARROW));
+        if (reinterpret_cast<HWND>(wParam) == window && LOWORD(lParam) == HTCLIENT) {
+            POINT clientPoint{};
+            GetCursorPos(&clientPoint);
+            ScreenToClient(window, &clientPoint);
+            const auto action = drawing.hit(dips(clientPoint.x, window), dips(clientPoint.y, window)).action;
+            SetCursor(LoadCursorW(nullptr, (moved || action == Action::ReorderAccount) ? IDC_SIZEALL : IDC_ARROW));
             return TRUE;
         }
         break;
@@ -211,16 +216,17 @@ LRESULT GadgetWindow::inputMessage(HWND window, UINT msg, WPARAM wp, LPARAM lp) 
         const float direction = msg == WM_MOUSEHWHEEL ? 1.0f : -1.0f;
         const bool across = strip || (state.face == Face::Gadget && model.config.compact);
         const float step = across ? compactPitch : 36.f;
-        state.scrollBy(direction * step * GET_WHEEL_DELTA_WPARAM(wp) / WHEEL_DELTA, across, drawing.maxScroll);
+        state.scrollBy(direction * step * GET_WHEEL_DELTA_WPARAM(wParam) / WHEEL_DELTA, across, drawing.maxScroll);
         if (state.scroll == drawing.scroll) return 0;
         state.focus = {};
         arrange();
-        POINT p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
-        ScreenToClient(window, &p);
-        const auto point = MAKELPARAM(p.x, p.y);
+        POINT clientPoint{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+        ScreenToClient(window, &clientPoint);
+        const auto point = MAKELPARAM(clientPoint.x, clientPoint.y);
         if (model.view.reorder.dragging())
-            moveRow(dips(p.y, window));
-        else if (!captured && Rect{0, 0, drawing.width, drawing.height}.contains(dips(p.x, window), dips(p.y, window)))
+            moveRow(dips(clientPoint.y, window));
+        else if (!captured && Rect{0, 0, drawing.width, drawing.height}.contains(dips(clientPoint.x, window),
+                                                                                 dips(clientPoint.y, window)))
             mouseMove(window, point);
         else if (captured)
             updatePointer(hit(point, window), false, window);
@@ -232,22 +238,22 @@ LRESULT GadgetWindow::inputMessage(HWND window, UINT msg, WPARAM wp, LPARAM lp) 
         if (strip && !flyoutOpen()) SetFocus(window);
         state.focus = {};
         clearFeedback();
-        start = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+        start = {GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
         ClientToScreen(window, &start);
-        pressed = hit(lp, window);
+        pressed = hit(lParam, window);
         captured = true;
         moved = false;
-        if (pressed.action == Action::SetOpacity) model.beginOpacity(dips(GET_X_LPARAM(lp)));
+        if (pressed.action == Action::SetOpacity) model.beginOpacity(dips(GET_X_LPARAM(lParam)));
         if (pressed.action == Action::ReorderAccount && pressed.index >= 0)
-            grabOffset =
-                dips(GET_Y_LPARAM(lp)) - drawing.cards.at(pressed.index).y - model.view.reorder.offset(pressed.index);
+            grabOffset = dips(GET_Y_LPARAM(lParam)) - drawing.cards.at(pressed.index).y -
+                         model.view.reorder.offset(pressed.index);
         GetWindowRect(window, &atPress);
         SetCapture(window);
         updatePointer(pressed, false, window);
         return 0;
     case WM_CONTEXTMENU:
         if (!captured) {
-            POINT point{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+            POINT point{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
             if (point.x == -1 && point.y == -1) {
                 RECT bounds{};
                 GetWindowRect(window, &bounds);
@@ -260,7 +266,7 @@ LRESULT GadgetWindow::inputMessage(HWND window, UINT msg, WPARAM wp, LPARAM lp) 
         clearFeedback();
         break;
     case WM_MOUSEMOVE:
-        mouseMove(window, lp);
+        mouseMove(window, lParam);
         return 0;
     case WM_MOUSELEAVE: {
         const bool wasHovered = state.hovered;
@@ -270,12 +276,13 @@ LRESULT GadgetWindow::inputMessage(HWND window, UINT msg, WPARAM wp, LPARAM lp) 
         return 0;
     }
     case WM_LBUTTONUP:
-        mouseUp(window, lp);
+        mouseUp(window, lParam);
         return 0;
     case WM_LBUTTONDBLCLK:
-        if (strip || hit(lp, window).action == Action::SetOpacity) return inputMessage(window, WM_LBUTTONDOWN, wp, lp);
+        if (strip || hit(lParam, window).action == Action::SetOpacity)
+            return inputMessage(window, WM_LBUTTONDOWN, wParam, lParam);
         if (!model.view.barFlyout &&
-            drawing.togglesOnDoubleClick(dips(GET_X_LPARAM(lp)), dips(GET_Y_LPARAM(lp)), model.view.face))
+            drawing.togglesOnDoubleClick(dips(GET_X_LPARAM(lParam)), dips(GET_Y_LPARAM(lParam)), model.view.face))
             activate({Action::ToggleCompact, -1, {}});
         return 0;
     case WM_KILLFOCUS:
@@ -286,17 +293,19 @@ LRESULT GadgetWindow::inputMessage(HWND window, UINT msg, WPARAM wp, LPARAM lp) 
         }
         break;
     case WM_SYSKEYDOWN:
-        if (wp != VK_UP && wp != VK_DOWN) break;
+        if (wParam != VK_UP && wParam != VK_DOWN) break;
         [[fallthrough]];
     case WM_KEYDOWN:
-        if (wp != VK_ESCAPE) {
-            if (!captured) keyboard(window, wp, GetKeyState(VK_SHIFT) < 0, msg == WM_SYSKEYDOWN);
+        if (wParam != VK_ESCAPE) {
+            if (!captured) keyboard(window, wParam, GetKeyState(VK_SHIFT) < 0, msg == WM_SYSKEYDOWN);
             return 0;
         }
         state.focus = {};
         clearFeedback(true);
-        if (flyoutOpen()) dismissFlyout();
-        else if (!captured && model.view.face == Face::Settings) activate({Action::Done, -1, {}});
+        if (flyoutOpen())
+            dismissFlyout();
+        else if (!captured && model.view.face == Face::Settings)
+            activate({Action::Done, -1, {}});
         [[fallthrough]];
     case WM_CANCELMODE:
     case WM_CAPTURECHANGED:
@@ -306,19 +315,20 @@ LRESULT GadgetWindow::inputMessage(HWND window, UINT msg, WPARAM wp, LPARAM lp) 
         }
         return 0;
     }
-    return DefWindowProcW(window, msg, wp, lp);
+    return DefWindowProcW(window, msg, wParam, lParam);
 }
 
-LRESULT CALLBACK GadgetWindow::proc(HWND window, UINT msg, WPARAM wp, LPARAM lp) noexcept {
+LRESULT CALLBACK GadgetWindow::proc(HWND window, UINT msg, WPARAM wParam, LPARAM lParam) noexcept {
     auto self = reinterpret_cast<GadgetWindow*>(GetWindowLongPtrW(window, GWLP_USERDATA));
     if (msg == WM_NCCREATE) {
-        self = static_cast<GadgetWindow*>(reinterpret_cast<CREATESTRUCTW*>(lp)->lpCreateParams);
+        self = static_cast<GadgetWindow*>(reinterpret_cast<CREATESTRUCTW*>(lParam)->lpCreateParams);
         if (!self->hwnd) self->hwnd = window;
         SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
     }
-    if (!self) return DefWindowProcW(window, msg, wp, lp);
+    if (!self) return DefWindowProcW(window, msg, wParam, lParam);
     try {
-        return window == self->hwnd ? self->message(msg, wp, lp) : self->taskbarMessage(window, msg, wp, lp);
+        return window == self->hwnd ? self->message(msg, wParam, lParam)
+                                    : self->taskbarMessage(window, msg, wParam, lParam);
     } catch (...) {
         self->model.view.status = L"Could not complete this operation.";
         return 0;
@@ -327,9 +337,11 @@ LRESULT CALLBACK GadgetWindow::proc(HWND window, UINT msg, WPARAM wp, LPARAM lp)
 
 GadgetWindow::GadgetWindow(AppOptions opt)
     : model(std::move(opt)), firstLaunch(!fileExists(model.options.config)) {}
+
 GadgetWindow::~GadgetWindow() {
     stopTaskbarMode();
 }
+
 bool GadgetWindow::registerWindowClass(HINSTANCE module, const wchar_t* name, HICON icon) {
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
@@ -341,21 +353,24 @@ bool GadgetWindow::registerWindowClass(HINSTANCE module, const wchar_t* name, HI
     wc.hIcon = icon;
     return RegisterClassExW(&wc) != 0;
 }
+
 bool GadgetWindow::open(HINSTANCE module, const wchar_t* windowClass) {
     if (!registerWindowClass(module, windowClass, LoadIconW(module, MAKEINTRESOURCEW(101)))) return false;
     taskbarClassName = std::wstring(windowClass) + L".Taskbar";
-    if (!registerWindowClass(module, taskbarClassName.c_str(), nullptr) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return false;
+    if (!registerWindowClass(module, taskbarClassName.c_str(), nullptr) &&
+        GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
+        return false;
     dpi = GetDpiForSystem();
-    auto position = [&](std::optional<double> v, int fallback) {
-        return v ? static_cast<int>(std::clamp(*v * dpi / 96.0, -1000000.0, 1000000.0)) : fallback;
+    auto position = [&](std::optional<double> savedDip, int fallback) {
+        return savedDip ? static_cast<int>(std::clamp(*savedDip * dpi / 96.0, -1000000.0, 1000000.0)) : fallback;
     };
     const auto initial = makeLayout(model.config, model.view);
     const auto width = pixels(initial.width);
     DWORD style = WS_EX_TOOLWINDOW | WS_EX_NOREDIRECTIONBITMAP | (model.config.alwaysOnTop ? WS_EX_TOPMOST : 0);
     if (!CreateWindowExW(style, windowClass, L"QuotaGadget", WS_POPUP,
                          position(model.config.left, GetSystemMetrics(SM_CXSCREEN) - width - pixels(20)),
-                         position(model.config.top, pixels(20)), width, pixels(initial.height), nullptr, nullptr, module,
-                         this))
+                         position(model.config.top, pixels(20)), width, pixels(initial.height), nullptr, nullptr,
+                         module, this))
         return false;
     dpi = GetDpiForWindow(hwnd);
     theme();
@@ -378,16 +393,19 @@ bool GadgetWindow::open(HINSTANCE module, const wchar_t* windowClass) {
     return true;
 }
 
-void GadgetWindow::fetch(const AccountSpec& a, bool manual) {
-    if (model.options.isolated || closing || model.view.resetting == a) return;
-    if (jobs.mergeRefresh(a, manual)) return;
-    jobs.start(hwnd, FetchResult{a, model.home, manual, false, {}});
+void GadgetWindow::fetch(const AccountSpec& account, bool manual) {
+    if (model.options.isolated || closing || model.view.resetting == account) return;
+    if (jobs.mergeRefresh(account, manual)) return;
+    jobs.start(hwnd, FetchResult{account, model.home, manual, false, {}});
     SetTimer(hwnd, spinTimer, 33, nullptr);
 }
+
 void GadgetWindow::refresh(bool manual) {
-    for (auto& row : model.config.rows) fetch(row.account, manual);
+    for (auto& row : model.config.rows)
+        fetch(row.account, manual);
     arrange();
 }
+
 void GadgetWindow::scheduleAppUpdate() {
     KillTimer(hwnd, appUpdateTimer);
     if (!model.options.isolated && model.config.autoUpdateApp && !model.view.updatingApp) {
@@ -395,6 +413,7 @@ void GadgetWindow::scheduleAppUpdate() {
         SetTimer(hwnd, appUpdateTimer, static_cast<UINT>(seconds * 1000), nullptr);
     }
 }
+
 void GadgetWindow::checkAppUpdate(bool manual) {
     if (closing) return;
     const auto now = nowEpochSeconds();
@@ -418,7 +437,8 @@ void GadgetWindow::done(LPARAM message) {
         if (jobs.empty()) DestroyWindow(hwnd);
         return;
     }
-    const bool reorder = model.view.reorder.lifted() >= 0 || (captured && pressed.action == Action::ReorderAccount);
+    const bool reorder =
+        model.view.reorder.lifted() >= 0 || (captured && pressed.action == Action::ReorderAccount);
     const auto effects = model.acceptWorkerResult(*result, nowEpochSeconds());
     if (effects.relaunch) {
         if (model.view.face == Face::Settings && model.view.manualUpdateFeedback) arrange(true);
@@ -427,7 +447,8 @@ void GadgetWindow::done(LPARAM message) {
         return;
     }
     if (reorder && effects.cancelReorder) stopReorder();
-    for (const auto& account : effects.fetch) fetch(account, effects.manual);
+    for (const auto& account : effects.fetch)
+        fetch(account, effects.manual);
     if (std::holds_alternative<AppUpdateTaskResult>(*result)) scheduleAppUpdate();
     if (!jobs.fetching() && !model.view.resetting && !model.view.signingIn && !model.view.updatingApp) {
         KillTimer(hwnd, spinTimer);

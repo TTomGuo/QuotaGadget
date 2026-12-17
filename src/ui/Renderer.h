@@ -44,7 +44,7 @@ public:
     Renderer& operator=(const Renderer&) = delete;
     // The target must belong to the shared graphics factory.
     HRESULT draw(ID2D1RenderTarget*, const Layout&);
-    DWRITE_TEXT_METRICS measureText(const Item&, float width = 65536.0f);
+    DWRITE_TEXT_METRICS measureText(const Item&, float width = unboundedTextWidth);
     void detach();
 
 private:
@@ -57,15 +57,18 @@ private:
 struct Failure {
     HRESULT hr;
 };
+
 inline void check(HRESULT hr) {
     if (FAILED(hr)) throw Failure{hr};
 }
-inline D2D1_RECT_F bounds(Rect r) {
-    return {r.x, r.y, r.x + r.w, r.y + r.h};
+
+inline D2D1_RECT_F bounds(Rect rect) {
+    return {rect.x, rect.y, rect.x + rect.w, rect.y + rect.h};
 }
-inline D2D1_ROUNDED_RECT rounded(Rect r, float radius) {
-    const float rr = std::min({radius, r.w / 2, r.h / 2});
-    return {bounds(r), rr, rr};
+
+inline D2D1_ROUNDED_RECT rounded(Rect rect, float radius) {
+    const float clampedRadius = std::min({radius, rect.w / 2, rect.h / 2});
+    return {bounds(rect), clampedRadius, clampedRadius};
 }
 
 } // namespace qg

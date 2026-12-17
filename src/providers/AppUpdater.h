@@ -10,4 +10,4 @@ inline constexpr std::string_view assetName = "QuotaGadget.exe";
 inline constexpr std::string_view assetName = "QuotaGadget.dmg";
 #endif
 Result run(CancelToken, const std::wstring& target = installedAppPath(), decltype(&httpsGetRaw) get = httpsGetRaw);
-}
+} // namespace qg::appUpdate

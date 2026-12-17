@@ -8,9 +8,12 @@ namespace qg {
 
 struct Json {
     enum Kind { Null, Boolean, Number, String, Array, Object } kind = Null;
+
     std::string value;
     Json();
+
     explicit constexpr Json(Kind type) : kind(type) {}
+
     Json(const Json&);
     Json(Json&&) noexcept;
     Json& operator=(const Json&);

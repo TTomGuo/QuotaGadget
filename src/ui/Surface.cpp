@@ -18,21 +18,25 @@ void Surface::releaseBuffers() {
     }
     width = height = 0;
 }
+
 void Surface::releaseDevice() {
     releaseBuffers();
     visual.Reset();
     target.Reset();
     chain.Reset();
 }
+
 HRESULT GraphicsContext::initFactory() {
     return factory ? S_OK : D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, factory.GetAddressOf());
 }
+
 void GraphicsContext::resetDevice() {
     composition.Reset();
     dxFactory.Reset();
     device.Reset();
     ++generation;
 }
+
 HRESULT GraphicsContext::initDevice() {
     if (composition) return S_OK;
     // WARP draws this small card quickly and avoids loading the vendor GPU driver, which costs about
@@ -70,6 +74,7 @@ HRESULT Surface::connect(HWND hwnd, UINT w, UINT h) {
     if (SUCCEEDED(hr)) hr = target->SetRoot(visual.Get());
     return hr;
 }
+
 HRESULT Surface::buffers(HWND hwnd, UINT w, UINT h, float dpi) {
     if (width == w && height == h && (screen || software)) return S_OK;
     releaseBuffers();
@@ -111,9 +116,11 @@ HRESULT Surface::buffers(HWND hwnd, UINT w, UINT h, float dpi) {
     }
     return hr;
 }
+
 Surface::~Surface() {
     releaseDevice();
 }
+
 bool Surface::restoreFrame(HWND hwnd) {
     if (!lastLayout || (!layered && generation == renderer.graphics->generation)) return true;
     // Buffer recreation may discard the snapshot during paint.
@@ -121,6 +128,7 @@ bool Surface::restoreFrame(HWND hwnd) {
     lastLayout.reset();
     return paint(hwnd, frame, lastDpi, true);
 }
+
 bool Surface::paint(HWND hwnd, const Layout& layout, UINT dpi, bool commit) {
     auto& graphics = *renderer.graphics;
     if (FAILED(graphics.initFactory())) return false;
@@ -182,15 +190,16 @@ void applyFramelessChrome(HWND hwnd, bool light) {
     DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &backdrop, sizeof(backdrop));
 }
 
-HWND createFramelessPopup(HWND owner, const wchar_t* name, WNDPROC proc, DWORD style, RECT r, void* state) {
+HWND createFramelessPopup(HWND owner, const wchar_t* name, WNDPROC proc, DWORD style, RECT rect, void* state) {
     WNDCLASSW type{};
     type.hInstance = GetModuleHandleW(nullptr);
     type.lpfnWndProc = proc;
     type.lpszClassName = name;
     type.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     if (!RegisterClassW(&type) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return nullptr;
-    return CreateWindowExW(style | WS_EX_TOOLWINDOW | WS_EX_NOREDIRECTIONBITMAP, name, L"", WS_POPUP,
-                           r.left, r.top, r.right - r.left, r.bottom - r.top, owner, nullptr, type.hInstance, state);
+    return CreateWindowExW(style | WS_EX_TOOLWINDOW | WS_EX_NOREDIRECTIONBITMAP, name, L"", WS_POPUP, rect.left,
+                           rect.top, rect.right - rect.left, rect.bottom - rect.top, owner, nullptr,
+                           type.hInstance, state);
 }
 
 } // namespace qg

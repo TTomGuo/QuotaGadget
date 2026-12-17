@@ -24,9 +24,10 @@ void reorderTests() {
     require(drag.target() == 2 && near(drag.offset(2), 0), "second neighbor starts independently");
     drag.finish(true, 1080);
     require(!drag.dragging() && drag.lifted() == 2 && near(drag.offset(2), 24),
-          "drop transfers visual position to new identity index");
+            "drop transfers visual position to new identity index");
     require(drag.advance(1130) && near(drag.offset(2), 3), "lifted row settles in 100 ms");
-    require(!drag.advance(1220) && drag.lifted() == -1 && near(drag.offset(2), 0), "drop converges and timer stops");
+    require(!drag.advance(1220) && drag.lifted() == -1 && near(drag.offset(2), 0),
+            "drop converges and timer stops");
 
     drag.begin(3, 2);
     drag.move(-90, 12, 2000);
@@ -44,7 +45,7 @@ void reorderTests() {
     require(drag.target() == 0 && near(drag.offset(2), -38 * .875f), "reversing preserves neighbor continuity");
     drag.finish(true, 3070);
     require(drag.lifted() == 0 && near(drag.offset(0), 0) && near(drag.offset(1), -38),
-          "upward reorder carries positions with accounts");
+            "upward reorder carries positions with accounts");
     require(!drag.advance(3210), "upward reorder settles");
 
     // Starting a second drag while cancel or drop animation is settling must
@@ -56,12 +57,12 @@ void reorderTests() {
     const std::array offsets{drag.offset(0), drag.offset(1), drag.offset(2)};
     drag.begin(3, 1);
     require(drag.dragging() && drag.lifted() == 1 && near(drag.offset(0), offsets[0]) &&
-              near(drag.offset(1), offsets[1]) && near(drag.offset(2), offsets[2]),
-          "a new Settings drag starts from the displayed positions");
+                near(drag.offset(1), offsets[1]) && near(drag.offset(2), offsets[2]),
+            "a new Settings drag starts from the displayed positions");
     drag.finish(false, 4080);
     require(!drag.advance(4220) && drag.lifted() == -1 && drag.target() == -1 && near(drag.offset(0), 0) &&
-              near(drag.offset(1), 0) && near(drag.offset(2), 0),
-          "repeated cancellation restores every slot and leaves the timer inactive");
+                near(drag.offset(1), 0) && near(drag.offset(2), 0),
+            "repeated cancellation restores every slot and leaves the timer inactive");
 }
 
 } // namespace qg::test

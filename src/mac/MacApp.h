@@ -7,6 +7,7 @@
 struct MacJob {
     qg::WorkerResult result;
     qg::CancelSource cancel;
+
     explicit MacJob(qg::WorkerResult work) : result(std::move(work)) {}
 };
 
@@ -36,7 +37,7 @@ struct MacJob {
 @end
 
 namespace qg {
-NSString* stringValue(std::wstring_view s);
+NSString* stringValue(std::wstring_view text);
 NSVisualEffectView* visualEffect(NSRect frame, NSVisualEffectMaterial material);
 NSPanel* panel(NSView* content, BOOL interactive);
 Layout cardLayout(const AppConfig& config, const View& state);
@@ -49,8 +50,8 @@ Layout cardLayout(const AppConfig& config, const View& state);
     qg::Layout layout, menuLayout, statusLayout;
     std::vector<std::shared_ptr<MacJob>> jobs;
     bool closing;
-    NSStatusItem *statusItem;
-    GadgetView *card;
+    NSStatusItem* statusItem;
+    GadgetView* card;
     NSPanel *cardPanel, *statusPanel, *menuPanel;
     NSTimer *timer, *appUpdateTimer, *animation;
 @private
@@ -77,7 +78,7 @@ Layout cardLayout(const AppConfig& config, const View& state);
 - (void)updatePointerAt:(NSPoint)mouse;
 - (void)pointerChangedAt:(NSPoint)mouse;
 - (BOOL)fetchingRow:(const qg::AccountRow*)row;
-- (void)quickMenu:(NSEvent *)event inView:(NSView *)source;
+- (void)quickMenu:(NSEvent*)event inView:(NSView*)source;
 - (void)hideQuickMenu;
 - (void)showStatus:(std::wstring_view)message;
 - (void)showResetConfirmation;

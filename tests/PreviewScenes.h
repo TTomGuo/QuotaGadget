@@ -40,8 +40,7 @@ inline void populatePreviewSample(AppConfig& config, View& view) {
                                  "Ultra", "orbit@example.com"));
 }
 
-template<class Save, class Menu>
-void renderStressPreviews(Save save, Menu menu) {
+template <class Save, class Menu> void renderStressPreviews(Save save, Menu menu) {
     AppConfig config;
     View view;
     populatePreviewSample(config, view);
@@ -107,8 +106,9 @@ void renderStressPreviews(Save save, Menu menu) {
             rows = extreme;
             config.compact = false;
             for (const auto action : {Action::Refresh, Action::ModeCompact, Action::Settings}) {
-                const auto name = std::string("header-") + (action == Action::Refresh ? "refresh" :
-                    action == Action::ModeCompact ? "compact" : "settings");
+                const auto name = std::string("header-") + (action == Action::Refresh       ? "refresh"
+                                                            : action == Action::ModeCompact ? "compact"
+                                                                                            : "settings");
                 const Hit target{action, -1, {}};
                 view.setPointer(target);
                 scene(name, makeLayout(config, view));
@@ -122,7 +122,9 @@ void renderStressPreviews(Save save, Menu menu) {
             }
             rows = settingsRows;
             view.face = Face::Settings;
-            const auto settings = [&](const char* state) { scene(std::string("settings-") + state, makeLayout(config, view)); };
+            const auto settings = [&](const char* state) {
+                scene(std::string("settings-") + state, makeLayout(config, view));
+            };
             settings("idle");
             view.setPointer({Action::ReorderAccount, 0, {}});
             settings("row");

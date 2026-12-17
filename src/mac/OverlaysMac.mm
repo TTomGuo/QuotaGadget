@@ -7,16 +7,18 @@
 using namespace qg;
 
 namespace {
-void hideChild(NSPanel* p) {
-    [p.parentWindow removeChildWindow:p];
-    [p orderOut:nil];
+void hideChild(NSPanel* child) {
+    [child.parentWindow removeChildWindow:child];
+    [child orderOut:nil];
 }
+
 void showChild(NSPanel* panel, NSWindow* owner, NSRect frame) {
     [panel setFrame:frame display:YES];
     if (!panel.parentWindow) [owner addChildWindow:panel ordered:NSWindowAbove];
     [panel orderFront:nil];
     panel.contentView.needsDisplay = YES;
 }
+
 NSPoint menuOrigin(NSPoint anchor, NSRect work, const Layout& menu, NSWindow* compactCard) {
     CGFloat y = anchor.y - menu.height;
     if (compactCard) {
@@ -26,16 +28,19 @@ NSPoint menuOrigin(NSPoint anchor, NSRect work, const Layout& menu, NSWindow* co
     return NSMakePoint(std::clamp(anchor.x, NSMinX(work), std::max(NSMinX(work), NSMaxX(work) - menu.width)),
                        std::clamp(y, NSMinY(work), std::max(NSMinY(work), NSMaxY(work) - menu.height)));
 }
-}
+} // namespace
 
 @implementation MacApp (Overlays)
+
 - (void)hideStatus {
     if (statusPanel.visible) hideChild(statusPanel);
 }
+
 - (void)pointerChangedAt:(NSPoint)mouse {
     [self hideStatus];
     [self updatePointerAt:mouse];
 }
+
 - (void)updatePointerAt:(NSPoint)mouse {
     if (menuPanel.visible || !cardPanel.visible || card->moved || closing) {
         card.toolTip = nil;
@@ -52,16 +57,18 @@ NSPoint menuOrigin(NSPoint anchor, NSRect work, const Layout& menu, NSWindow* co
         layout = cardLayout(config, state);
         card.needsDisplay = YES;
     }
-    if (state.reorder.dragging()) [NSCursor.closedHandCursor set];
+    if (state.reorder.dragging())
+        [NSCursor.closedHandCursor set];
     else if (inside || card->trackingPress) {
         [(hit.action == Action::ReorderAccount ? NSCursor.openHandCursor : NSCursor.arrowCursor) set];
     }
 }
+
 - (BOOL)fetchingRow:(const AccountRow*)row {
-    return row && std::ranges::any_of(jobs, [&](const auto& job) {
-        return isFetchFor(job->result, row->account);
-    });
+    return row &&
+           std::ranges::any_of(jobs, [&](const auto& job) { return isFetchFor(job->result, row->account); });
 }
+
 - (void)showStatus:(std::wstring_view)message {
     if (message.empty() || !cardPanel.visible) return;
     const NSRect work = cardPanel.screen.visibleFrame;
@@ -75,6 +82,7 @@ NSPoint menuOrigin(NSPoint anchor, NSRect work, const Layout& menu, NSWindow* co
     const auto origin = macStatusOrigin(cardPanel.frame, work, size, model->config.compact);
     showChild(statusPanel, cardPanel, {origin, size});
 }
+
 - (void)showResetConfirmation {
     model->view.now = nowEpochSeconds();
     const auto* row = model->selectedResetRow();
@@ -94,6 +102,7 @@ NSPoint menuOrigin(NSPoint anchor, NSRect work, const Layout& menu, NSWindow* co
     content.frame = menuPanel.contentView.bounds;
     content.needsDisplay = YES;
 }
+
 - (void)quickMenu:(NSEvent*)event inView:(NSView*)source {
     [self hideQuickMenu];
     const BOOL fromStatusItem = source == statusItem.button;
@@ -107,9 +116,10 @@ NSPoint menuOrigin(NSPoint anchor, NSRect work, const Layout& menu, NSWindow* co
     model->view.now = nowEpochSeconds();
     const auto* row = model->selectResetRow(source == card ? layout.hit(point.x, point.y) : Hit{});
     const bool busy = model->view.resetting || [self fetchingRow:row];
-    const auto items = fromStatusItem ? buildTrayContextMenu(cardPanel.visible, model->config.compact, model->config.taskbar)
-                                      : buildWidgetContextMenu(model->config.compact, row, busy, model->config.taskbar,
-                                                               model->view.now);
+    const auto items =
+        fromStatusItem
+            ? buildTrayContextMenu(cardPanel.visible, model->config.compact, model->config.taskbar)
+            : buildWidgetContextMenu(model->config.compact, row, busy, model->config.taskbar, model->view.now);
     menuLayout = buildPopupMenuLayout(items, model->view.light, 2.f);
     menuLayout.glass = false;
     auto view = [[QuickMenuView alloc] initWithFrame:NSMakeRect(0, 0, menuLayout.width, menuLayout.height)];
@@ -121,15 +131,18 @@ NSPoint menuOrigin(NSPoint anchor, NSRect work, const Layout& menu, NSWindow* co
     effect.layer.masksToBounds = YES;
     [effect addSubview:view];
     menuPanel = panel(effect, YES);
-    menuPanel.appearance = [NSAppearance appearanceNamed:menuLayout.light ? NSAppearanceNameAqua : NSAppearanceNameDarkAqua];
+    menuPanel.appearance =
+        [NSAppearance appearanceNamed:menuLayout.light ? NSAppearanceNameAqua : NSAppearanceNameDarkAqua];
     menuPanel.level = NSPopUpMenuWindowLevel;
     menuPanel.acceptsMouseMovedEvents = YES;
-    [menuPanel setFrameOrigin:menuOrigin(anchor, work, menuLayout, !fromStatusItem && model->config.compact ? cardPanel : nil)];
+    [menuPanel setFrameOrigin:menuOrigin(anchor, work, menuLayout,
+                                         !fromStatusItem && model->config.compact ? cardPanel : nil)];
     if (!fromStatusItem) [cardPanel addChildWindow:menuPanel ordered:NSWindowAbove];
     [menuPanel makeKeyAndOrderFront:nil];
     [menuPanel makeFirstResponder:view];
     [self monitorClicks:YES];
 }
+
 - (void)monitorClicks:(BOOL)enabled {
     if (!enabled) {
         if (localClicks) [NSEvent removeMonitor:localClicks];
@@ -139,22 +152,26 @@ NSPoint menuOrigin(NSPoint anchor, NSRect work, const Layout& menu, NSWindow* co
     }
     if (localClicks) return;
     const auto clicks = NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown | NSEventMaskOtherMouseDown;
-    localClicks = [NSEvent addLocalMonitorForEventsMatchingMask:clicks handler:^NSEvent*(NSEvent* e) {
-        if (e.window && e.window == self->menuPanel) return e;
+    auto handleLocalClick = ^NSEvent*(NSEvent* event) {
+        if (event.window && event.window == self->menuPanel) return event;
         [self hideQuickMenu];
-        if (e.window != self->cardPanel && e.window != self->statusItem.button.window)
+        if (event.window != self->cardPanel && event.window != self->statusItem.button.window)
             [self dismissFlyout];
-        return e;
-    }];
-    globalClicks = [NSEvent addGlobalMonitorForEventsMatchingMask:clicks handler:^(NSEvent*) {
+        return event;
+    };
+    localClicks = [NSEvent addLocalMonitorForEventsMatchingMask:clicks handler:handleLocalClick];
+    auto handleGlobalClick = ^(NSEvent*) {
         [self hideQuickMenu];
         [self dismissFlyout];
-    }];
+    };
+    globalClicks = [NSEvent addGlobalMonitorForEventsMatchingMask:clicks handler:handleGlobalClick];
 }
+
 - (void)hideQuickMenu {
     if (!model->config.taskbar || !cardPanel.visible) [self monitorClicks:NO];
     if (menuPanel.visible) [NSCursor.arrowCursor set];
     hideChild(menuPanel);
     menuPanel = nil;
 }
+
 @end

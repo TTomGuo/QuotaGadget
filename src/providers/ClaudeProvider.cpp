@@ -4,30 +4,31 @@
 namespace qg::provider {
 
 AccountQuota historySample(const Json& history, int64_t now) {
-    const auto v = integer(history["version"], 2);
+    const auto version = integer(history["version"], 2);
     const Json* sample = nullptr;
     double newest = -1;
-    if (v == 1 || v == 2)
-        for (auto& s : history["samples"].items()) {
-            auto t = s["t"].number(-1);
-            if (t > newest) {
-                newest = t;
-                sample = &s;
+    if (version == 1 || version == 2)
+        for (auto& candidate : history["samples"].items()) {
+            auto timestamp = candidate["t"].number(-1);
+            if (timestamp > newest) {
+                newest = timestamp;
+                sample = &candidate;
             }
         }
     if (!sample || newest / 1000 > static_cast<double>(now + 60) || (*sample)["org"].stringView().empty())
         return failed("Quota unavailable");
-    AccountQuota q;
-    addPercent(q, "5h", (*sample)["u"]["fh"], 0);
-    addPercent(q, "Week", (*sample)["u"]["sd"], 0);
-    if (q.windows.empty()) return failed("Quota unavailable");
-    q.fetchedEpoch = static_cast<int64_t>(newest / 1000);
-    if (now - q.fetchedEpoch > 7200) {
-        q.windows.clear();
-        q.error = "Open Claude Desktop to refresh";
+    AccountQuota quota;
+    addPercent(quota, "5h", (*sample)["u"]["fh"], 0);
+    addPercent(quota, "Week", (*sample)["u"]["sd"], 0);
+    if (quota.windows.empty()) return failed("Quota unavailable");
+    quota.fetchedEpoch = static_cast<int64_t>(newest / 1000);
+    if (now - quota.fetchedEpoch > 7200) {
+        quota.windows.clear();
+        quota.error = "Open Claude Desktop to refresh";
     }
-    return q;
+    return quota;
 }
+
 namespace {
 std::vector<std::wstring> claudeDesktopDirs() {
     std::vector<std::wstring> dirs;
@@ -45,7 +46,8 @@ std::vector<std::wstring> claudeDesktopDirs() {
             if (!entry.directory || entry.reparsePoint) return;
             constexpr std::wstring_view prefix = L"claude_";
             if (!equalAsciiFolded(entry.name.substr(0, prefix.size()), prefix) &&
-                (packages || !equalAsciiFolded(entry.name, L"claude"))) return;
+                (packages || !equalAsciiFolded(entry.name, L"claude")))
+                return;
             auto path = joinPath(dir, entry.name);
             dirs.push_back(packages ? joinPath(path, L"LocalCache/Roaming/Claude") : std::move(path));
         });

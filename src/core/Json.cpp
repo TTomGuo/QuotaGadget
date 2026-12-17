@@ -23,12 +23,19 @@ constinit const Json missing(Json::Null);
 struct NumericLocale {
 #ifdef __APPLE__
     locale_t value = newlocale(LC_NUMERIC_MASK, "C", nullptr);
-    ~NumericLocale() { if (value) freelocale(value); }
+
+    ~NumericLocale() {
+        if (value) freelocale(value);
+    }
 #else
     _locale_t value = _create_locale(LC_NUMERIC, "C");
-    ~NumericLocale() { if (value) _free_locale(value); }
+
+    ~NumericLocale() {
+        if (value) _free_locale(value);
+    }
 #endif
 };
+
 const NumericLocale numericLocale;
 #endif
 [[noreturn]] void invalid() {
@@ -38,14 +45,14 @@ const NumericLocale numericLocale;
 void quote(std::string& out, std::string_view value) {
     constexpr char hex[] = "0123456789abcdef";
     out += '"';
-    for (unsigned char c : value) {
-        if (c < 32) {
+    for (unsigned char ch : value) {
+        if (ch < 32) {
             out += "\\u00";
-            out += hex[c >> 4];
-            out += hex[c & 15];
+            out += hex[ch >> 4];
+            out += hex[ch & 15];
         } else {
-            if (c == '"' || c == '\\') out += '\\';
-            out += static_cast<char>(c);
+            if (ch == '"' || ch == '\\') out += '\\';
+            out += static_cast<char>(ch);
         }
     }
     out += '"';
@@ -79,23 +86,27 @@ void Json::append(std::string& out) const {
         break;
     }
 }
+
 Json::Json() = default;
 Json::Json(const Json&) = default;
 Json::Json(Json&&) noexcept = default;
+
 Json& Json::operator=(const Json& other) {
     return *this = Json(other);
 }
+
 Json& Json::operator=(Json&&) noexcept = default;
 Json::~Json() = default;
 
-Json Json::str(std::string s) {
-    Json j(String);
-    j.value = std::move(s);
-    return j;
+Json Json::str(std::string text) {
+    Json node(String);
+    node.value = std::move(text);
+    return node;
 }
+
 Json Json::num(double n) {
     if (!std::isfinite(n)) invalid();
-    Json j(Number);
+    Json node(Number);
     char digits[64];
 #if defined(__APPLE__) || defined(_WIN32)
     // The C locale and 17 significant digits round-trip every finite binary64 value.
@@ -106,46 +117,53 @@ Json Json::num(double n) {
     const int count = _snprintf_s_l(digits, sizeof(digits), _TRUNCATE, "%.17g", numericLocale.value, n);
 #endif
     if (count <= 0 || static_cast<size_t>(count) >= sizeof(digits)) invalid();
-    j.value.assign(digits, static_cast<size_t>(count));
+    node.value.assign(digits, static_cast<size_t>(count));
 #else
     const auto converted = std::to_chars(digits, digits + sizeof(digits), n);
     if (converted.ec != std::errc{}) invalid();
-    j.value.assign(digits, converted.ptr);
+    node.value.assign(digits, converted.ptr);
 #endif
-    return j;
+    return node;
 }
-Json Json::boolean(bool b) {
-    Json j(Boolean);
-    j.value = b ? "true" : "false";
-    return j;
+
+Json Json::boolean(bool enabled) {
+    Json node(Boolean);
+    node.value = enabled ? "true" : "false";
+    return node;
 }
+
 Json Json::array() {
     return Json(Array);
 }
+
 Json Json::object() {
     return Json(Object);
 }
+
 const Json* Json::find(std::string_view key) const {
     if (kind != Object) return nullptr;
     for (auto i = children.rbegin(); i != children.rend(); ++i)
         if (i->name == key) return &*i;
     return nullptr;
 }
+
 const Json& Json::operator[](std::string_view key) const {
     if (const auto* member = find(key)) return *member;
     return missing;
 }
+
 bool Json::contains(std::string_view key) const {
     return find(key) != nullptr;
 }
-Json& Json::set(std::string_view key, Json j) {
+
+Json& Json::set(std::string_view key, Json node) {
     if (kind != Object) invalid();
     if (auto* field = const_cast<Json*>(find(key))) {
-        j.name = std::move(field->name);
-        return *field = std::move(j);
+        node.name = std::move(field->name);
+        return *field = std::move(node);
     }
-    j.name = key;
-    return children.emplace_back(std::move(j));
+    node.name = key;
+    return children.emplace_back(std::move(node));
 }
 
 void Json::setString(std::string_view key, std::string_view text) {
@@ -153,9 +171,11 @@ void Json::setString(std::string_view key, std::string_view text) {
     item.value = text;
     set(key, std::move(item));
 }
+
 void Json::setNumber(std::string_view key, double number) {
     set(key, num(number));
 }
+
 void Json::setFlag(std::string_view key, bool flag) {
     set(key, boolean(flag));
 }
@@ -164,18 +184,23 @@ void Json::push(Json item) {
     if (kind != Array) invalid();
     children.push_back(std::move(item));
 }
+
 std::span<Json> Json::items() {
     return kind == Array ? std::span<Json>(children) : std::span<Json>{};
 }
+
 std::span<const Json> Json::items() const {
     return kind == Array ? std::span<const Json>(children) : std::span<const Json>{};
 }
+
 std::string Json::text(std::string_view fallback) const {
     return kind == String ? value : std::string(fallback);
 }
+
 std::string_view Json::stringView() const {
     return kind == String ? std::string_view(value) : std::string_view{};
 }
+
 double Json::number(double fallback) const {
     if (kind != Number || value.empty()) return fallback;
 #ifdef __APPLE__
@@ -192,29 +217,35 @@ double Json::number(double fallback) const {
 #endif
     return std::isfinite(n) ? n : fallback;
 }
+
 bool Json::flag(bool fallback) const {
     return kind == Boolean ? value == "true" : fallback;
 }
+
 std::string Json::dump() const {
-    std::string s;
-    append(s);
-    return s;
+    std::string output;
+    append(output);
+    return output;
 }
 
 class JsonReader {
     std::string_view input;
     size_t pos = 0;
+
     char peek() const { return pos < input.size() ? input[pos] : '\0'; }
-    bool take(char c) {
-        if (peek() != c) return false;
+
+    bool take(char ch) {
+        if (peek() != ch) return false;
         ++pos;
         return true;
     }
+
     void space() {
         if (static_cast<unsigned char>(peek()) > 32) return;
         const auto next = input.find_first_not_of(" \t\r\n", pos);
         pos = next == input.npos ? input.size() : next;
     }
+
     unsigned hex() {
         const auto digits = input.substr(pos, 4);
         unsigned code{};
@@ -224,6 +255,7 @@ class JsonReader {
         pos += 4;
         return code;
     }
+
     std::string string() {
         if (!take('"')) invalid();
         std::string out;
@@ -231,40 +263,46 @@ class JsonReader {
             // Copy each unescaped span once, still validating every non-ASCII scalar.
             const auto start = pos;
             while (peek() != '"' && peek() != '\\') {
-                const auto c = static_cast<unsigned char>(peek());
-                if (c < 32) invalid();
-                if (c < 128) ++pos;
-                else readUtf8Scalar(input, pos);
+                const auto ch = static_cast<unsigned char>(peek());
+                if (ch < 32) invalid();
+                if (ch < 128)
+                    ++pos;
+                else
+                    readUtf8Scalar(input, pos);
             }
             out.append(input.substr(start, pos - start));
             if (take('"')) return out;
             ++pos;
-            char e = peek();
-            if (!e) invalid();
+            char escape = peek();
+            if (!escape) invalid();
             ++pos;
-            if (e == 'u') {
-                unsigned u = hex();
-                if (u >= 0xd800 && u <= 0xdbff) {
+            if (escape == 'u') {
+                unsigned scalar = hex();
+                if (scalar >= 0xd800 && scalar <= 0xdbff) {
                     if (!take('\\') || !take('u')) invalid();
                     unsigned low = hex();
                     if (low < 0xdc00 || low > 0xdfff) invalid();
-                    u = 0x10000 + ((u - 0xd800) << 10) + low - 0xdc00;
-                } else if (u >= 0xdc00 && u <= 0xdfff)
+                    scalar = 0x10000 + ((scalar - 0xd800) << 10) + low - 0xdc00;
+                } else if (scalar >= 0xdc00 && scalar <= 0xdfff)
                     invalid();
-                appendUtf8Scalar(out, u);
+                appendUtf8Scalar(out, scalar);
             } else {
                 constexpr std::string_view escapes = "\"\\/bfnrt";
-                auto index = escapes.find(e);
+                auto index = escapes.find(escape);
                 if (index == escapes.npos) invalid();
                 out += "\"\\/\b\f\n\r\t"[index];
             }
         }
     }
+
     bool digit() const { return peek() >= '0' && peek() <= '9'; }
+
     void digits() {
         if (!digit()) invalid();
-        while (digit()) ++pos;
+        while (digit())
+            ++pos;
     }
+
     void node(Json& result, unsigned depth) {
         space();
         if (depth > 128) invalid();
@@ -316,7 +354,8 @@ class JsonReader {
     }
 
 public:
-    explicit JsonReader(std::string_view s) : input(s) {}
+    explicit JsonReader(std::string_view text) : input(text) {}
+
     Json read() {
         Json result;
         node(result, 0);
@@ -331,8 +370,8 @@ Json Json::parseFileBytes(std::string_view bytes) {
     return parse(bytes);
 }
 
-Json Json::parse(std::string_view s) {
-    return JsonReader(s).read();
+Json Json::parse(std::string_view text) {
+    return JsonReader(text).read();
 }
 
 } // namespace qg

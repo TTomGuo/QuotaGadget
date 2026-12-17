@@ -6,44 +6,53 @@
 
 namespace qg {
 
-bool sameAccountEmail(const std::string& a, const std::string& b) {
+bool sameAccountEmail(const std::string& left, const std::string& right) {
 #ifdef __APPLE__
-    return !a.empty() && std::ranges::equal(a, b, {}, provider::lowerAscii, provider::lowerAscii);
+    return !left.empty() && std::ranges::equal(left, right, {}, provider::lowerAscii, provider::lowerAscii);
 #else
-    return !a.empty() && !b.empty() &&
-           CompareStringOrdinal(utf8ToWide(a).c_str(), -1, utf8ToWide(b).c_str(), -1, TRUE) == CSTR_EQUAL;
+    return !left.empty() && !right.empty() &&
+           CompareStringOrdinal(utf8ToWide(left).c_str(), -1, utf8ToWide(right).c_str(), -1, TRUE) == CSTR_EQUAL;
 #endif
 }
 
 AccountQuota provider::failed(const char* reason) {
-    AccountQuota q;
-    q.error = reason;
-    return q;
+    AccountQuota quota;
+    quota.error = reason;
+    return quota;
 }
+
 namespace provider {
-bool visibleAscii(std::string_view s) {
-    return !s.empty() && s.size() <= 65536 &&
-           std::ranges::all_of(s, [](unsigned char c) { return c >= '!' && c <= '~'; });
+bool visibleAscii(std::string_view text) {
+    return !text.empty() && text.size() <= 65536 &&
+           std::ranges::all_of(text, [](unsigned char byte) { return byte >= '!' && byte <= '~'; });
 }
-bool plainText(std::string_view s) {
-    return s.size() <= 320 && std::ranges::none_of(s, [](unsigned char c) { return c < 32 || c == 127; });
+
+bool plainText(std::string_view text) {
+    return text.size() <= 320 &&
+           std::ranges::none_of(text, [](unsigned char byte) { return byte < 32 || byte == 127; });
 }
-std::string address(const Json& j) {
-    auto s = j.stringView();
-    auto at = s.find('@');
-    if (!plainText(s) || at == 0 || at == s.npos || at + 1 == s.size() || s.find('@', at + 1) != s.npos ||
-        s.find_first_of(" <>") != s.npos)
+
+std::string address(const Json& json) {
+    auto text = json.stringView();
+    auto at = text.find('@');
+    if (!plainText(text) || at == 0 || at == text.npos || at + 1 == text.size() ||
+        text.find('@', at + 1) != text.npos || text.find_first_of(" <>") != text.npos)
         return {};
-    return std::string(s);
+    return std::string(text);
 }
-int64_t integer(const Json& j, int64_t max) {
-    const double n = j.number(-1);
-    return n >= 0 && n <= static_cast<double>(max) && std::floor(n) == n ? static_cast<int64_t>(n) : -1;
+
+int64_t integer(const Json& json, int64_t max) {
+    const double value = json.number(-1);
+    return value >= 0 && value <= static_cast<double>(max) && std::floor(value) == value
+               ? static_cast<int64_t>(value)
+               : -1;
 }
-void addPercent(AccountQuota& q, std::string_view name, const Json& usage, int64_t reset) {
-    auto n = usage.number(-1);
-    if (n >= 0 && n <= 100) q.windows.emplace_back(name, n, reset);
+
+void addPercent(AccountQuota& quota, std::string_view name, const Json& usage, int64_t reset) {
+    auto value = usage.number(-1);
+    if (value >= 0 && value <= 100) quota.windows.emplace_back(name, value, reset);
 }
+
 std::string_view normalizePlan(std::string_view plan) {
     for (const auto& [id, name] : {std::pair{"pro", "Pro"},
                                    {"prolite", "Pro Lite"},
@@ -57,9 +66,11 @@ std::string_view normalizePlan(std::string_view plan) {
         if (plan == id) return name;
     return {};
 }
+
 Json readJsonFile(const std::wstring& path) {
     return Json::parseFileBytes(readFileBytes(path));
 }
+
 std::wstring under(const wchar_t* key, std::wstring_view relative) {
     const auto root = environment(key);
     return pathRoot(root).empty() ? std::wstring{} : joinPath(root, relative);
@@ -97,90 +108,98 @@ std::wstring findExecutableOnPath(std::wstring_view path, std::wstring_view name
 }
 } // namespace
 
-std::wstring provider::findProviderCli(ProviderKind p) {
-    if (p == ProviderKind::Claude) return {};
-    const auto name = p == ProviderKind::Codex ? L"codex" : L"agy";
+std::wstring provider::findProviderCli(ProviderKind kind) {
+    if (kind == ProviderKind::Claude) return {};
+    const auto name = kind == ProviderKind::Codex ? L"codex" : L"agy";
 #ifdef _WIN32
     if (auto found = findExecutableOnPath(environment(L"PATH"), name); !found.empty()) return found;
+
     static constexpr struct {
         ProviderKind provider;
         RelativeToEnvironment location;
     } installs[] = {{ProviderKind::Antigravity, {L"LOCALAPPDATA", L"agy/bin/agy.exe"}},
                     {ProviderKind::Codex, {L"LOCALAPPDATA", L"OpenAI/Codex/bin/codex.exe"}},
                     {ProviderKind::Codex, {L"APPDATA", L"npm/codex.cmd"}}};
-    for (const auto& [kind, location] : installs) {
-        if (p != kind) continue;
+
+    for (const auto& [installedKind, location] : installs) {
+        if (kind != installedKind) continue;
         auto path = under(location.variable, location.path);
         if (fileExists(path)) return path;
     }
     return {};
 #else
     const auto home = environment(L"HOME");
-    const bool useSystemPaths = p != ProviderKind::Antigravity ||
-                                (home.starts_with(L"/Users/") && isSafeIsolatedPath(home));
+    const bool useSystemPaths =
+        kind != ProviderKind::Antigravity || (home.starts_with(L"/Users/") && isSafeIsolatedPath(home));
     const auto cli = findExecutableOnPath(useSystemPaths ? cliSearchPath() : environment(L"PATH"), name);
     if (!cli.empty()) return cli;
-    if (p == ProviderKind::Antigravity) {
+    if (kind == ProviderKind::Antigravity) {
         auto local = under(L"HOME", L".antigravity/bin/agy");
         if (isExecutable(local)) return local;
         if (!useSystemPaths) return {};
     }
-    const std::wstring bundled = p == ProviderKind::Codex ? L"/Applications/Codex.app/Contents/Resources/codex"
-                                       : L"/Applications/Antigravity.app/Contents/Resources/app/bin/agy";
+    const std::wstring bundled = kind == ProviderKind::Codex
+                                     ? L"/Applications/Codex.app/Contents/Resources/codex"
+                                     : L"/Applications/Antigravity.app/Contents/Resources/app/bin/agy";
     return isExecutable(bundled) ? bundled : std::wstring{};
 #endif
 }
-AccountQuota provider::parseUsage(ProviderKind p, const Json& j) {
-    AccountQuota q;
-    if (p == ProviderKind::Codex)
-        parseCodexUsage(q, j);
-    else if (p == ProviderKind::Antigravity)
-        parseAntigravityUsage(q, j);
-    orderQuotaWindows(q);
-    if (q.windows.empty()) q.error = "Quota unavailable";
-    return q;
+
+AccountQuota provider::parseUsage(ProviderKind kind, const Json& json) {
+    AccountQuota quota;
+    if (kind == ProviderKind::Codex)
+        parseCodexUsage(quota, json);
+    else if (kind == ProviderKind::Antigravity)
+        parseAntigravityUsage(quota, json);
+    orderQuotaWindows(quota);
+    if (quota.windows.empty()) quota.error = "Quota unavailable";
+    return quota;
 }
-std::string localEmail(const AccountSpec& a, const std::wstring& home) {
-    if (a.provider == ProviderKind::Antigravity) return {};
+
+std::string localEmail(const AccountSpec& account, const std::wstring& home) {
+    if (account.provider == ProviderKind::Antigravity) return {};
     try {
-        if (a.provider == ProviderKind::Claude) {
-            if (!isDefaultProfile(a)) return {};
-            const auto path = joinPath(parentPath(a.profileDir), L".claude.json");
+        if (account.provider == ProviderKind::Claude) {
+            if (!isDefaultProfile(account)) return {};
+            const auto path = joinPath(parentPath(account.profileDir), L".claude.json");
             if (!isSafeIsolatedPath(path) || !fileExists(path)) return {};
             return provider::address(provider::readJsonFile(path)["oauthAccount"]["emailAddress"]);
         }
-        return provider::localCodexEmail(a, home);
+        return provider::localCodexEmail(account, home);
     } catch (const std::exception&) {
         return {};
     }
 }
-bool login(const AccountSpec& a, const std::wstring& home, CancelToken stop) {
+
+bool login(const AccountSpec& account, const std::wstring& home, CancelToken stop) {
     try {
-        SrwLockGuard lock(providerGate(a.provider), stop);
+        SrwLockGuard lock(providerGate(account.provider), stop);
         if (stop.stop_requested() || !lock) return false;
-        if (a.provider == ProviderKind::Claude) return false;
-        const auto cli = provider::findProviderCli(a.provider);
+        if (account.provider == ProviderKind::Claude) return false;
+        const auto cli = provider::findProviderCli(account.provider);
         if (cli.empty()) return false;
-        if (a.provider == ProviderKind::Antigravity)
-            return a.profileDir.empty() && provider::authenticateAntigravity(cli, home, stop);
-        if (!ownedProfilePath(home, a.profileDir)) return false;
-        createDirectories(a.profileDir);
-        if (!ownedProfilePath(home, a.profileDir) || !isSafeIsolatedPath(joinPath(a.profileDir, L"auth.json")))
+        if (account.provider == ProviderKind::Antigravity)
+            return account.profileDir.empty() && provider::authenticateAntigravity(cli, home, stop);
+        if (!ownedProfilePath(home, account.profileDir)) return false;
+        createDirectories(account.profileDir);
+        if (!ownedProfilePath(home, account.profileDir) ||
+            !isSafeIsolatedPath(joinPath(account.profileDir, L"auth.json")))
             return false;
-        return provider::signInCodex(cli, a.profileDir, stop);
+        return provider::signInCodex(cli, account.profileDir, stop);
     } catch (const std::exception&) {
         return false;
     }
 }
-bool canImport(const AccountSpec& a, CancelToken stop) {
+
+bool canImport(const AccountSpec& account, CancelToken stop) {
     try {
-        SrwLockGuard lock(providerGate(a.provider), stop);
+        SrwLockGuard lock(providerGate(account.provider), stop);
         if (stop.stop_requested() || !lock) return false;
-        if (!isDefaultProfile(a)) return false;
-        if (a.provider == ProviderKind::Claude) return provider::hasClaudeDesktop();
-        if (a.provider == ProviderKind::Codex) return fileExists(joinPath(a.profileDir, L"auth.json"));
+        if (!isDefaultProfile(account)) return false;
+        if (account.provider == ProviderKind::Claude) return provider::hasClaudeDesktop();
+        if (account.provider == ProviderKind::Codex) return fileExists(joinPath(account.profileDir, L"auth.json"));
         if (provider::hasAntigravityDesktop()) return true;
-        const auto cli = provider::findProviderCli(a.provider);
+        const auto cli = provider::findProviderCli(account.provider);
         if (cli.empty()) return false;
         const auto usage = Json::parse(provider::agyCommand(cli, false, stop));
         return usage["status"].stringView() == "SUCCESS" && usage["command"]["name"].stringView() == "usage";
@@ -189,33 +208,35 @@ bool canImport(const AccountSpec& a, CancelToken stop) {
     }
 }
 
-AccountQuota fetchQuota(const AccountSpec& a, const std::wstring& home, bool manual, CancelToken stop) {
+AccountQuota fetchQuota(const AccountSpec& account, const std::wstring& home, bool manual, CancelToken stop) {
     using provider::failed;
     if (stop.stop_requested()) return failed("Refresh cancelled");
-    AccountQuota q;
+    AccountQuota quota;
     try {
-        SrwLockGuard lock(providerGate(a.provider), stop);
+        SrwLockGuard lock(providerGate(account.provider), stop);
         if (stop.stop_requested() || !lock) return failed("Refresh cancelled");
-        if (a.provider == ProviderKind::Claude) {
-            if (!isDefaultProfile(a)) return failed("Invalid profile");
-            q = provider::claudeDesktopHistory(stop);
-            q.email = localEmail(a, home);
-        } else if (a.provider == ProviderKind::Antigravity) {
-            q = provider::fetchAntigravity(manual, stop);
+        if (account.provider == ProviderKind::Claude) {
+            if (!isDefaultProfile(account)) return failed("Invalid profile");
+            quota = provider::claudeDesktopHistory(stop);
+            quota.email = localEmail(account, home);
+        } else if (account.provider == ProviderKind::Antigravity) {
+            quota = provider::fetchAntigravity(manual, stop);
         } else {
-            q = provider::fetchOAuth(a, home, stop);
-            if (q.windows.empty() && (q.error == "Check login or connection" || q.error == "Quota unavailable")) {
-                if (auto fallback = provider::fetchCodexCli(a, home, stop)) q = std::move(*fallback);
+            quota = provider::fetchOAuth(account, home, stop);
+            if (quota.windows.empty() &&
+                (quota.error == "Check login or connection" || quota.error == "Quota unavailable")) {
+                if (auto fallback = provider::fetchCodexCli(account, home, stop)) quota = std::move(*fallback);
             }
         }
         if (stop.stop_requested()) return failed("Refresh cancelled");
-        if (!q.fetchedEpoch && q.error.empty()) q.fetchedEpoch = nowEpochSeconds();
+        if (!quota.fetchedEpoch && quota.error.empty()) quota.fetchedEpoch = nowEpochSeconds();
     } catch (const std::exception&) {
-        q = failed("Check login or quota data");
+        quota = failed("Check login or quota data");
     }
-    if (a.provider == ProviderKind::Codex && !q.error.empty() && q.email.empty() && !stop.stop_requested())
-        q.email = localEmail(a, home);
-    return q;
+    if (account.provider == ProviderKind::Codex && !quota.error.empty() && quota.email.empty() &&
+        !stop.stop_requested())
+        quota.email = localEmail(account, home);
+    return quota;
 }
 
 } // namespace qg

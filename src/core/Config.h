@@ -13,7 +13,8 @@ struct AppConfig {
     bool alwaysOnTop = true, launchAtStartup = false, hidden = false;
     bool compact = false;
     bool taskbar = false;
-    int opacity = 88;
+    static constexpr int defaultOpacity = 88;
+    int opacity = defaultOpacity;
     bool autoUpdateApp = true;
     int64_t lastAppUpdateUtc{}, appUpdateRetryUtc{};
     std::string theme = "auto";
@@ -24,17 +25,21 @@ struct AppConfig {
     ~AppConfig();
     bool hasProvider(ProviderKind) const;
     std::vector<AccountRow>::iterator findAccount(const AccountSpec&);
+
     DisplayStyle displayStyle() const {
         return taskbar ? DisplayStyle::Taskbar : compact ? DisplayStyle::Compact : DisplayStyle::Normal;
     }
+
     void setDisplayStyle(DisplayStyle style) {
         taskbar = style == DisplayStyle::Taskbar;
         compact = style == DisplayStyle::Compact;
     }
+
     bool lightTheme(bool appsUseLightTheme) const {
         return theme == "light" || (theme == "auto" && appsUseLightTheme);
     }
 };
+
 AppConfig parseConfigJson(std::string_view text);
 Json serializeConfigJson(const AppConfig&);
 void applyCacheJson(std::string_view text, AppConfig&);

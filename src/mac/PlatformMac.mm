@@ -19,14 +19,22 @@
 
 namespace qg {
 namespace {
-[[noreturn]] void invalidPath() { fail("Invalid gadget data or path"); }
+[[noreturn]] void invalidPath() {
+    fail("Invalid gadget data or path");
+}
 
 struct File {
     int fd;
+
     explicit File(int fd) : fd(fd) {}
-    ~File() { if (fd >= 0) close(fd); }
+
+    ~File() {
+        if (fd >= 0) close(fd);
+    }
+
     File(const File&) = delete;
     File& operator=(const File&) = delete;
+
     File(File&& other) noexcept : fd(std::exchange(other.fd, -1)) {}
 };
 
@@ -90,63 +98,90 @@ bool CancelToken::wait(unsigned milliseconds) const noexcept {
     while (!stop_requested()) {
         const auto now = steadyMillis();
         if (now >= until) break;
-        if (poll(&fd, 1, static_cast<int>(std::min<uint64_t>(until - now, INT_MAX))) < 0 && errno != EINTR)
-            break;
+        if (poll(&fd, 1, static_cast<int>(std::min<uint64_t>(until - now, INT_MAX))) < 0 && errno != EINTR) break;
     }
     return stop_requested();
 }
+
 CancelSource::CancelSource() {
     if (pipe(signal)) fail("Could not create cancellation pipe");
-    for (const auto fd : signal) fcntl(fd, F_SETFD, FD_CLOEXEC);
+    for (const auto fd : signal)
+        fcntl(fd, F_SETFD, FD_CLOEXEC);
 }
-CancelSource::~CancelSource() { close(signal[0]); close(signal[1]); }
+
+CancelSource::~CancelSource() {
+    close(signal[0]);
+    close(signal[1]);
+}
+
 void CancelSource::requestStop() noexcept {
     if (!cancelled.exchange(true, std::memory_order_release))
-        while (write(signal[1], "x", 1) < 0 && errno == EINTR) {}
+        while (write(signal[1], "x", 1) < 0 && errno == EINTR) {
+        }
 }
-SrwLockGuard::SrwLockGuard(SrwLock& lock) noexcept : owner(&lock) { lock.lock.lock(); }
+
+SrwLockGuard::SrwLockGuard(SrwLock& lock) noexcept : owner(&lock) {
+    lock.lock.lock();
+}
+
 SrwLockGuard::SrwLockGuard(SrwLock& lock, CancelToken stop) noexcept {
     while (!stop.stop_requested()) {
-        if (lock.lock.try_lock()) { owner = &lock; return; }
+        if (lock.lock.try_lock()) {
+            owner = &lock;
+            return;
+        }
         if (stop.wait(25)) return;
     }
 }
-SrwLockGuard::~SrwLockGuard() { if (owner) owner->lock.unlock(); }
+
+SrwLockGuard::~SrwLockGuard() {
+    if (owner) owner->lock.unlock();
+}
 
 bool equalPath(std::wstring_view left, std::wstring_view right) {
     if (left == right) return true;
     if (left.empty() || right.empty()) return false;
     // APFS volumes can be case-sensitive or case-insensitive. Use actual file identity for existing paths.
-    struct stat a{}, b{};
+    struct stat leftInfo{}, rightInfo{};
     const auto lhs = native(left), rhs = native(right);
-    if (stat(lhs.c_str(), &a) == 0 && stat(rhs.c_str(), &b) == 0)
-        return a.st_dev == b.st_dev && a.st_ino == b.st_ino;
+    if (stat(lhs.c_str(), &leftInfo) == 0 && stat(rhs.c_str(), &rightInfo) == 0)
+        return leftInfo.st_dev == rightInfo.st_dev && leftInfo.st_ino == rightInfo.st_ino;
     // Reserve absent protected names (including cache.json) on case-insensitive volumes too.
-    return [[NSString stringWithUTF8String:lhs.c_str()] caseInsensitiveCompare:
-              [NSString stringWithUTF8String:rhs.c_str()]] == NSOrderedSame;
+    return [[NSString stringWithUTF8String:lhs.c_str()]
+               caseInsensitiveCompare:[NSString stringWithUTF8String:rhs.c_str()]] == NSOrderedSame;
 }
+
 std::wstring environment(const wchar_t* key) {
     const auto value = getenv(wideToUtf8(key).c_str());
     return value ? utf8ToWide(value) : std::wstring{};
 }
+
 std::wstring temporaryDirectory() {
     const auto path = resolved(utf8ToWide(NSTemporaryDirectory().fileSystemRepresentation));
     if (path.empty()) invalidPath();
     return path;
 }
+
 std::wstring randomUuid() {
     return utf8ToWide(NSUUID.UUID.UUIDString.lowercaseString.UTF8String);
 }
+
 bool isExecutable(const std::wstring& path) {
     return fileExists(path) && access(native(path).c_str(), X_OK) == 0;
 }
+
 bool createNewDirectory(const std::wstring& path) {
     return mkdir(native(path).c_str(), 0700) == 0;
 }
-void createDirectories(const std::wstring& path) { openDirectory(native(path), true); }
+
+void createDirectories(const std::wstring& path) {
+    openDirectory(native(path), true);
+}
+
 std::wstring normalizeFullPath(const std::wstring& path) {
     return utf8ToWide(std::filesystem::absolute(native(path)).lexically_normal().string());
 }
+
 bool isSafeIsolatedPath(const std::wstring& path) {
     if (path.empty() || path.find(L'\0') != path.npos) return false;
     const std::filesystem::path candidate(native(path));
@@ -155,14 +190,17 @@ bool isSafeIsolatedPath(const std::wstring& path) {
         struct stat entry{};
         if (lstat(current.c_str(), &entry) == 0) {
             if (S_ISLNK(entry.st_mode)) return false;
-        } else if (errno != ENOENT) return false;
+        } else if (errno != ENOENT)
+            return false;
         if (current == current.root_path()) return true;
     }
 }
+
 bool ownedProfilePath(const std::wstring& home, const std::wstring& profile) {
     const auto leaf = fileName(profile);
     if (leaf.size() != 32 || leaf.find_first_not_of(L"0123456789abcdefABCDEF") != leaf.npos ||
-        !isSafeIsolatedPath(profile) || !isSafeIsolatedPath(home)) return false;
+        !isSafeIsolatedPath(profile) || !isSafeIsolatedPath(home))
+        return false;
     const auto expected = joinPath(home, L"profiles");
     const auto parent = parentPath(profile);
     if (parent != expected) return false;
@@ -170,32 +208,43 @@ bool ownedProfilePath(const std::wstring& home, const std::wstring& profile) {
     const auto root = resolved(home);
     return !root.empty() && resolved(parent) == joinPath(root, L"profiles");
 }
+
 std::wstring defaultProfileDir(ProviderKind provider) {
     if (provider == ProviderKind::Antigravity) return {};
     return joinPath(userHome(), provider == ProviderKind::Claude ? L".claude" : L".codex");
 }
-std::wstring gadgetHomeDir() { return joinPath(userHome(), L"Library/Application Support/QuotaGadget"); }
 
-void visitDirectory(const std::wstring& path, const void* context, void (*visit)(const void*, const DirectoryEntry&)) {
+std::wstring gadgetHomeDir() {
+    return joinPath(userHome(), L"Library/Application Support/QuotaGadget");
+}
+
+void visitDirectory(const std::wstring& path, const void* context,
+                    void (*visit)(const void*, const DirectoryEntry&)) {
     if (path.empty()) return;
     std::unique_ptr<DIR, decltype(&closedir)> directory(opendir(native(path).c_str()), closedir);
     if (!directory) return;
-    while (const auto* e = readdir(directory.get())) {
-        std::string_view child(e->d_name);
+    while (const auto* directoryEntry = readdir(directory.get())) {
+        std::string_view child(directoryEntry->d_name);
         if (child == "." || child == "..") continue;
         struct stat entry{};
-        if (fstatat(dirfd(directory.get()), e->d_name, &entry, AT_SYMLINK_NOFOLLOW)) continue;
+        if (fstatat(dirfd(directory.get()), directoryEntry->d_name, &entry, AT_SYMLINK_NOFOLLOW)) continue;
         std::wstring name;
-        try { name = utf8ToWide(child); } catch (const std::exception&) { continue; }
+        try {
+            name = utf8ToWide(child);
+        } catch (const std::exception&) {
+            continue;
+        }
         const auto time = uint64_t(entry.st_mtimespec.tv_sec) * 1000000000 + entry.st_mtimespec.tv_nsec;
         visit(context, {name, time, S_ISDIR(entry.st_mode), S_ISLNK(entry.st_mode)});
     }
 }
+
 std::string readFileBytes(const std::wstring& path) {
     File file(open(native(path).c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK));
     struct stat entry{};
-    if (file.fd < 0 || fstat(file.fd, &entry) || !S_ISREG(entry.st_mode) ||
-        entry.st_size < 0 || entry.st_size > 32 * 1024 * 1024) invalidPath();
+    if (file.fd < 0 || fstat(file.fd, &entry) || !S_ISREG(entry.st_mode) || entry.st_size < 0 ||
+        entry.st_size > 32 * 1024 * 1024)
+        invalidPath();
     std::string bytes(static_cast<size_t>(entry.st_size), '\0');
     for (size_t pos = 0; pos < bytes.size();) {
         const auto n = read(file.fd, bytes.data() + pos, bytes.size() - pos);
@@ -205,6 +254,7 @@ std::string readFileBytes(const std::wstring& path) {
     }
     return bytes;
 }
+
 void writeFileAtomic(const std::wstring& path, std::string_view data) {
     const std::filesystem::path target(native(path));
     const auto name = target.filename();
@@ -221,7 +271,8 @@ void writeFileAtomic(const std::wstring& path, std::string_view data) {
         data.remove_prefix(static_cast<size_t>(n));
     }
     if (data.empty() && fsync(file.fd) == 0 && writableLeaf(parent.fd, name.c_str()) &&
-        renameat(parent.fd, scratch.c_str(), parent.fd, name.c_str()) == 0) return;
+        renameat(parent.fd, scratch.c_str(), parent.fd, name.c_str()) == 0)
+        return;
     unlinkat(parent.fd, scratch.c_str(), 0);
     invalidPath();
 }

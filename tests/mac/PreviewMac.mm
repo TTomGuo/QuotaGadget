@@ -47,8 +47,10 @@ void save(const std::filesystem::path& file, const Layout& base, int dpi = 192) 
     auto destination = CGImageDestinationCreateWithURL((__bridge CFURLRef)url, CFSTR("public.png"), 1, nullptr);
     bool written = false;
     if (destination) {
-        NSDictionary* properties = @{(__bridge NSString*)kCGImagePropertyDPIWidth: @(dpi),
-                                     (__bridge NSString*)kCGImagePropertyDPIHeight: @(dpi)};
+        NSDictionary* properties = @{
+            (__bridge NSString*)kCGImagePropertyDPIWidth : @(dpi),
+            (__bridge NSString*)kCGImagePropertyDPIHeight : @(dpi)
+        };
         CGImageDestinationAddImage(destination, image, (__bridge CFDictionaryRef)properties);
         written = CGImageDestinationFinalize(destination);
         CFRelease(destination);
@@ -63,8 +65,9 @@ std::vector<PreviewPixel> renderCard(const Layout& layout, PreviewPixel backdrop
     const int width = std::ceil(2 * layout.width), height = std::ceil(2 * layout.height);
     std::vector<PreviewPixel> pixels(width * height, backdrop);
     auto space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-    auto context = CGBitmapContextCreate(pixels.data(), width, height, 8, width * sizeof(PreviewPixel), space,
-        static_cast<CGBitmapInfo>(kCGImageAlphaPremultipliedLast) | kCGBitmapByteOrder32Big);
+    auto context =
+        CGBitmapContextCreate(pixels.data(), width, height, 8, width * sizeof(PreviewPixel), space,
+                              static_cast<CGBitmapInfo>(kCGImageAlphaPremultipliedLast) | kCGBitmapByteOrder32Big);
     CGColorSpaceRelease(space);
     if (!context) throw std::runtime_error("could not create card opacity test bitmap");
     CGContextTranslateCTM(context, 0, height);
@@ -124,17 +127,19 @@ int renderMacPreviews(const char* directory) {
                 }
                 view.face = Face::Settings;
                 save(dir / (prefix + "settings.png"), makeLayout(config, view));
-                save(dir / (prefix + "menu.png"), buildPopupMenuLayout(buildTrayContextMenu(true, true), light, 2.f, 0));
+                save(dir / (prefix + "menu.png"),
+                     buildPopupMenuLayout(buildTrayContextMenu(true, true), light, 2.f, 0));
                 const auto& codex = config.rows.front();
                 const auto items = buildWidgetContextMenu(true, &codex, false, false, view.now);
                 save(dir / (prefix + "reset-menu.png"), buildPopupMenuLayout(items, light, 2.f));
-                save(dir / (prefix + "reset-confirm.png"), buildPopupMenuLayout(buildResetConfirmation(codex, view.now), light, 2.f));
+                save(dir / (prefix + "reset-confirm.png"),
+                     buildPopupMenuLayout(buildResetConfirmation(codex, view.now), light, 2.f));
             }
             renderStressPreviews(
-                [&](const std::string& name, const Layout& base, int dpi) {
-                    save(dir / name, base, dpi);
-                },
-                [](const MenuItems& items, bool light, int) { return buildPopupMenuLayout(items, light, 2.f, 0); });
+                [&](const std::string& name, const Layout& base, int dpi) { save(dir / name, base, dpi); },
+                [](const MenuItems& items, bool light, int) {
+                    return buildPopupMenuLayout(items, light, 2.f, 0);
+                });
             return 0;
         } catch (const std::exception& ex) {
             std::fprintf(stderr, "Preview rendering failed: %s\n", ex.what());

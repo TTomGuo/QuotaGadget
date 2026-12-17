@@ -56,7 +56,11 @@ struct AppModel {
     bool toggleStartup(bool (*setStartup)(bool), std::wstring_view failureMessage);
 
 private:
-    struct RemovedAccount { AccountRow row; size_t index{}; };
+    struct RemovedAccount {
+        AccountRow row;
+        size_t index{};
+    };
+
     std::vector<RemovedAccount> removedRows;
     void updateUndoStatus();
     std::optional<int> opacityAtPress;

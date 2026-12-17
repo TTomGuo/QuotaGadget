@@ -14,72 +14,74 @@ struct Fixture : FileFixture {
 };
 
 void fetchQuery() {
-    Fixture f;
-    const AccountSpec otherProfile{f.owned.provider, joinPath(f.owned.profileDir, L"other")};
-    const AccountSpec otherProvider{ProviderKind::Claude, f.owned.profileDir};
+    Fixture fixture;
+    const AccountSpec otherProfile{fixture.owned.provider, joinPath(fixture.owned.profileDir, L"other")};
+    const AccountSpec otherProvider{ProviderKind::Claude, fixture.owned.profileDir};
     for (bool manual : {false, true}) {
         for (bool repeat : {false, true}) {
-            const WorkerResult pending = FetchResult{f.owned, f.home, manual, repeat, {}};
+            const WorkerResult pending = FetchResult{fixture.owned, fixture.home, manual, repeat, {}};
             const auto& fetch = std::get<FetchResult>(pending);
-            require(isFetchFor(pending, f.owned) && !isFetchFor(pending, otherProfile) &&
+            require(isFetchFor(pending, fixture.owned) && !isFetchFor(pending, otherProfile) &&
                         !isFetchFor(pending, otherProvider) && fetch.repeatManual == repeat,
                     "only the same provider and profile match, without changing refresh coalescing");
         }
     }
-    const WorkerResult others[]{AddAccountResult{f.owned, f.home, false, {}, false, false, {}},
-                                DiscoverResult{{f.owned}}, AppUpdateTaskResult{}, ConsumeResetTask{f.owned, f.home, {}}};
+    const WorkerResult others[]{AddAccountResult{fixture.owned, fixture.home, false, {}, false, false, {}},
+                                DiscoverResult{{fixture.owned}}, AppUpdateTaskResult{},
+                                ConsumeResetTask{fixture.owned, fixture.home, {}}};
     for (const auto& pending : others)
-        require(!isFetchFor(pending, f.owned), "other jobs do not count as quota fetches");
+        require(!isFetchFor(pending, fixture.owned), "other jobs do not count as quota fetches");
 }
 
 void mergeFetches() {
-    Fixture f;
-    AppModel model(f.options);
-    require(model.insertAccountRow(f.local), "insert quota fixture");
-    WorkerResult work = FetchResult{f.local, f.home, false, false, {}};
+    Fixture fixture;
+    AppModel model(fixture.options);
+    require(model.insertAccountRow(fixture.local), "insert quota fixture");
+    WorkerResult work = FetchResult{fixture.local, fixture.home, false, false, {}};
     auto& fetch = std::get<FetchResult>(work);
-    require(!mergeRefresh(work, f.owned, true), "different accounts need separate refreshes");
-    require(mergeRefresh(work, f.local, false) && !fetch.repeatManual, "poll joins a pending poll");
-    require(mergeRefresh(work, f.local, true) && mergeRefresh(work, f.local, true) && fetch.repeatManual,
-          "manual refreshes queue one follow-up for a running poll");
+    require(!mergeRefresh(work, fixture.owned, true), "different accounts need separate refreshes");
+    require(mergeRefresh(work, fixture.local, false) && !fetch.repeatManual, "poll joins a pending poll");
+    require(mergeRefresh(work, fixture.local, true) && mergeRefresh(work, fixture.local, true) &&
+                fetch.repeatManual,
+            "manual refreshes queue one follow-up for a running poll");
     fetch.quota.windows.emplace_back("5h", 42, 0);
     fetch.quota.email = "before@example.test";
     const auto effects = model.acceptWorkerResult(work, 12345);
-    require(effects.manual && effects.fetch.size() == 1 && effects.fetch.front() == f.local,
-          "completed poll requests the manual follow-up");
+    require(effects.manual && effects.fetch.size() == 1 && effects.fetch.front() == fixture.local,
+            "completed poll requests the manual follow-up");
     const auto& quota = model.config.rows.at(0).quota;
     require(quota.fetchedEpoch == 12345 && quota.windows.at(0).usedPercent == 42 &&
-              AppModel(f.options).config.rows.at(0).quota.email == "before@example.test",
-          "successful fetch stamps and persists the quota");
+                AppModel(fixture.options).config.rows.at(0).quota.email == "before@example.test",
+            "successful fetch stamps and persists the quota");
 
-    work = FetchResult{f.local, f.home, true, false, {}};
-    require(mergeRefresh(work, f.local, true) && !std::get<FetchResult>(work).repeatManual,
-          "a running manual fetch satisfies another manual refresh");
+    work = FetchResult{fixture.local, fixture.home, true, false, {}};
+    require(mergeRefresh(work, fixture.local, true) && !std::get<FetchResult>(work).repeatManual,
+            "a running manual fetch satisfies another manual refresh");
     auto& empty = std::get<FetchResult>(work).quota;
     empty.email = "BEFORE@example.test";
     empty.error = "temporary failure";
     require(model.acceptWorkerResult(work, 12400).fetch.empty() && quota.windows.size() == 1 &&
-              quota.error == "temporary failure" && quota.fetchedEpoch == 12345,
-          "failed fetch for the same identity keeps previous quota");
+                quota.error == "temporary failure" && quota.fetchedEpoch == 12345,
+            "failed fetch for the same identity keeps previous quota");
     empty.email = "after@example.test";
     model.acceptWorkerResult(work, 12401);
     require(quota.windows.empty() && quota.email == "after@example.test" &&
-              AppModel(f.options).config.rows.at(0).quota.windows.empty(),
-          "an identity change discards the previous quota from memory and cache");
+                AppModel(fixture.options).config.rows.at(0).quota.windows.empty(),
+            "an identity change discards the previous quota from memory and cache");
 
     model.removeAccountRow(0);
-    work = FetchResult{f.local, f.home, false, true, {}};
+    work = FetchResult{fixture.local, fixture.home, false, true, {}};
     std::get<FetchResult>(work).quota.windows.emplace_back("5h", 9, 0);
     require(model.acceptWorkerResult(work, 12500).fetch.empty() && model.config.rows.empty() &&
-              Json::parse(readFileBytes(model.cache)).items().empty(),
-          "a late fetch cannot resurrect a removed row or request another fetch");
+                Json::parse(readFileBytes(model.cache)).items().empty(),
+            "a late fetch cannot resurrect a removed row or request another fetch");
 }
 
 void savedResetSelection() {
-    Fixture f;
-    AppModel model(f.options);
+    Fixture fixture;
+    AppModel model(fixture.options);
     auto& rows = model.config.rows;
-    rows = {{f.local, {}}, {f.owned, {}}};
+    rows = {{fixture.local, {}}, {fixture.owned, {}}};
     auto& quota = rows.back().quota;
     quota.savedResets = 2;
     quota.email = "fixture@example.test";
@@ -87,7 +89,7 @@ void savedResetSelection() {
     quota.windows.emplace_back("5h", 20, 0);
     const Hit hit{Action::Detail, 1, {}};
     require(!model.selectResetRow({Action::Detail, 0, {}}) && !model.selectResetRow({}),
-          "only a Codex detail hit can select a reset target");
+            "only a Codex detail hit can select a reset target");
     model.selectResetRow(hit);
     quota.email = "changed@example.test";
     require(!model.prepareReset(false), "profile identity changed since the menu opened");
@@ -103,39 +105,43 @@ void savedResetSelection() {
     model.selectResetRow(hit);
     std::swap(rows[0], rows[1]);
     auto task = model.prepareReset(false);
-    require(task && task->account == f.owned && task->expectedAccountId == "acct_after" &&
-          model.view.resetting == f.owned && !model.prepareReset(false),
-          "reordered row still targets the selected profile and duplicate confirm is ignored");
+    require(task && task->account == fixture.owned && task->expectedAccountId == "acct_after" &&
+                model.view.resetting == fixture.owned && !model.prepareReset(false),
+            "reordered row still targets the selected profile and duplicate confirm is ignored");
     model.view.spin = 36;
     for (bool compact : {false, true}) {
         model.config.compact = compact;
         const auto layout = makeLayout(model.config, model.view);
-        require(std::ranges::count_if(layout.items, [](const Item& item) {
-                  return item.mark == Mark::Refresh && item.angle == 36 && item.ink == Ink::Accent;
-              }) == 1, "only the selected account displays the reset spinner");
+        require(std::ranges::count_if(layout.items,
+                                      [](const Item& item) {
+                                          return item.mark == Mark::Refresh && item.angle == 36 &&
+                                                 item.ink == Ink::Accent;
+                                      }) == 1,
+                "only the selected account displays the reset spinner");
     }
     model.selectResetRow({Action::Detail, 0, {}});
     require(!model.prepareReset(false), "another menu cannot dispatch while a reset is pending");
     WorkerResult result = std::move(*task);
     std::get<ConsumeResetTask>(result).error = "No saved resets available.";
     require(model.acceptWorkerResult(result, 123).fetch.empty() && !model.view.resetting &&
-          model.view.status == L"No saved resets available.", "a failed reset clears busy state and shows its status");
+                model.view.status == L"No saved resets available.",
+            "a failed reset clears busy state and shows its status");
     model.selectResetRow({Action::Detail, 0, {}});
     rows.erase(rows.begin());
     require(!model.prepareReset(false), "removed account cannot be reset");
 }
 
 void resetDiagnostics() {
-    Fixture f;
+    Fixture fixture;
     enum class Change { None, Full, Error, NoCredits, Expired, NoWindows, Removed, Email, Workspace };
     for (auto change : {Change::None, Change::Full, Change::Error, Change::NoCredits, Change::Expired,
                         Change::NoWindows, Change::Removed, Change::Email, Change::Workspace}) {
         for (unsigned flags = 0; flags < 8; ++flags) {
             for (bool confirm : {false, true}) {
                 const bool busy = (flags & 1) != 0, fetching = (flags & 2) != 0, isolated = (flags & 4) != 0;
-                AppModel model(f.options);
+                AppModel model(fixture.options);
                 model.options.isolated = isolated;
-                model.config.rows = {{f.owned, {}}};
+                model.config.rows = {{fixture.owned, {}}};
                 auto& row = model.config.rows.front();
                 row.quota.savedResets = 2;
                 row.quota.windows = {{"5h", 0, 0}, {"Week", 14, 0}};
@@ -145,36 +151,56 @@ void resetDiagnostics() {
                 if (confirm)
                     require(model.confirmResetRow(false) == &row, "opening confirmation leaves the target armed");
                 model.view.status = L"Previous feedback.";
-                if (busy) model.view.resetting = f.local;
+                if (busy) model.view.resetting = fixture.local;
                 switch (change) {
-                case Change::None: break;
-                case Change::Full: row.quota.windows.back().usedPercent = 0; break;
-                case Change::Error: row.quota.error = "Fixture unavailable"; break;
-                case Change::NoCredits: row.quota.savedResets = 0; break;
+                case Change::None:
+                    break;
+                case Change::Full:
+                    row.quota.windows.back().usedPercent = 0;
+                    break;
+                case Change::Error:
+                    row.quota.error = "Fixture unavailable";
+                    break;
+                case Change::NoCredits:
+                    row.quota.savedResets = 0;
+                    break;
                 case Change::Expired:
                     row.quota.resetExpiries = {99, 100};
                     model.view.now = 100;
                     break;
-                case Change::NoWindows: row.quota.windows.clear(); break;
-                case Change::Removed: model.config.rows.clear(); break;
-                case Change::Email: row.quota.email = "changed@example.test"; break;
-                case Change::Workspace: row.quota.codexAccountId = "acct_changed"; break;
+                case Change::NoWindows:
+                    row.quota.windows.clear();
+                    break;
+                case Change::Removed:
+                    model.config.rows.clear();
+                    break;
+                case Change::Email:
+                    row.quota.email = "changed@example.test";
+                    break;
+                case Change::Workspace:
+                    row.quota.codexAccountId = "acct_changed";
+                    break;
                 }
                 std::wstring_view expected;
-                if (busy) expected = L"A saved reset is already in progress.";
+                if (busy)
+                    expected = L"A saved reset is already in progress.";
                 else if (change == Change::Removed || change == Change::Email || change == Change::Workspace)
                     expected = L"Account changed — open the menu again.";
-                else if (fetching) expected = L"Still refreshing — try again in a moment.";
-                else if (change == Change::Full) expected = L"Quota is already at 100%.";
-                else if (change != Change::None) expected = L"Saved reset is no longer available.";
-                else if (confirm && isolated) expected = L"Saved resets are unavailable in isolated mode.";
+                else if (fetching)
+                    expected = L"Still refreshing — try again in a moment.";
+                else if (change == Change::Full)
+                    expected = L"Quota is already at 100%.";
+                else if (change != Change::None)
+                    expected = L"Saved reset is no longer available.";
+                else if (confirm && isolated)
+                    expected = L"Saved resets are unavailable in isolated mode.";
 
                 if (confirm) {
                     auto task = model.prepareReset(fetching);
                     require(task.has_value() == expected.empty() && model.view.status == expected,
                             "Confirm dispatches once or explains why reset is blocked");
-                    require((model.view.resetting == f.local) == busy &&
-                                (model.view.resetting == f.owned) == task.has_value(),
+                    require((model.view.resetting == fixture.local) == busy &&
+                                (model.view.resetting == fixture.owned) == task.has_value(),
                             "Confirm never changes the active reset on rejection");
                 } else {
                     const auto* target = model.confirmResetRow(fetching);
@@ -184,7 +210,8 @@ void resetDiagnostics() {
                                 "Use Reset only opens confirmation, including in isolated mode");
                         continue;
                     }
-                    require(!target && model.view.status == expected && (model.view.resetting == f.local) == busy,
+                    require(!target && model.view.status == expected &&
+                                (model.view.resetting == fixture.local) == busy,
                             "Use Reset explains the block without starting or replacing a reset");
                 }
                 require(!model.selectedResetRow() && !model.confirmResetRow(false) && !model.prepareReset(false) &&
@@ -196,42 +223,43 @@ void resetDiagnostics() {
 }
 
 void accountChanges() {
-    Fixture f;
-    AppModel model(f.options);
-    WorkerResult discovery = DiscoverResult{{f.local, f.owned, f.local}};
-    require(!mergeRefresh(discovery, f.local, true), "discovery is independent of quota refreshes");
+    Fixture fixture;
+    AppModel model(fixture.options);
+    WorkerResult discovery = DiscoverResult{{fixture.local, fixture.owned, fixture.local}};
+    require(!mergeRefresh(discovery, fixture.local, true), "discovery is independent of quota refreshes");
     const auto effects = model.acceptWorkerResult(discovery, 100);
-    require(effects.fetch.size() == 2 && effects.fetch[0] == f.local && effects.fetch[1] == f.owned &&
-              !effects.manual && model.config.rows.size() == 2,
-          "discovery persists unique rows and fetches each once");
+    require(effects.fetch.size() == 2 && effects.fetch[0] == fixture.local && effects.fetch[1] == fixture.owned &&
+                !effects.manual && model.config.rows.size() == 2,
+            "discovery persists unique rows and fetches each once");
     model.view.reorder.begin(2, 0);
     model.view.reorder.move(60, 0, 100);
     model.commitAccountReorder(101);
-    require(model.config.rows.front().account == f.owned &&
-              loadConfigFile(f.options.config).rows.front().account == f.owned,
-          "drag completion persists the new order");
+    require(model.config.rows.front().account == fixture.owned &&
+                loadConfigFile(fixture.options.config).rows.front().account == fixture.owned,
+            "drag completion persists the new order");
 
     // A directory in place of the destination reliably fails atomic replacement on both hosts.
-    model.options.config = joinPath(f.home, L"blocked");
+    model.options.config = joinPath(fixture.home, L"blocked");
     createDirectories(model.options.config);
     model.view.reorder.begin(2, 0);
     model.view.reorder.move(60, 0, 200);
     model.commitAccountReorder(201);
-    require(model.config.rows.front().account == f.owned && !model.view.reorder.dragging(),
-          "failed reorder restores the original slots and releases the drag");
+    require(model.config.rows.front().account == fixture.owned && !model.view.reorder.dragging(),
+            "failed reorder restores the original slots and releases the drag");
     model.removeAccountRow(0);
-    require(model.config.rows.size() == 2 && model.config.rows.front().account == f.owned && !model.view.undoCount,
-          "failed removal restores the row at its original slot");
-    const AccountSpec another{ProviderKind::Claude, joinPath(joinPath(f.home, L"profiles"), randomPathId())};
+    require(model.config.rows.size() == 2 && model.config.rows.front().account == fixture.owned &&
+                !model.view.undoCount,
+            "failed removal restores the row at its original slot");
+    const AccountSpec another{ProviderKind::Claude, joinPath(joinPath(fixture.home, L"profiles"), randomPathId())};
     require(!model.insertAccountRow(another) && model.config.rows.size() == 2,
-          "failed insert leaves no in-memory row");
+            "failed insert leaves no in-memory row");
     require(!model.toggleSetting(model.config.compact) && !model.config.compact && !model.view.status.empty(),
-          "failed setting save restores the previous value and reports the failure");
-    require(!model.setDisplayStyle(DisplayStyle::Taskbar) &&
-              model.config.displayStyle() == DisplayStyle::Normal && !model.config.taskbar,
-          "failed display style save restores the previous style");
+            "failed setting save restores the previous value and reports the failure");
+    require(!model.setDisplayStyle(DisplayStyle::Taskbar) && model.config.displayStyle() == DisplayStyle::Normal &&
+                !model.config.taskbar,
+            "failed display style save restores the previous style");
     require(!model.toggleSetting(model.config.autoUpdateApp) && model.config.autoUpdateApp,
-          "failed auto-update preference save restores the app preference");
+            "failed auto-update preference save restores the app preference");
     static std::vector<bool> startupRequests;
     startupRequests.clear();
     const auto setStartup = [](bool enable) {
@@ -239,80 +267,91 @@ void accountChanges() {
         return true;
     };
     require(!model.toggleStartup(setStartup, L"Startup failed") && !model.config.launchAtStartup &&
-              startupRequests == std::vector<bool>{true, false},
-          "failed startup preference save restores the native startup registration");
-    model.options.config = f.options.config;
+                startupRequests == std::vector<bool>{true, false},
+            "failed startup preference save restores the native startup registration");
+    model.options.config = fixture.options.config;
     model.removeAccountRow(1);
     require(model.setDisplayStyle(DisplayStyle::Taskbar) &&
-              AppModel(f.options).config.displayStyle() == DisplayStyle::Taskbar &&
-              model.setDisplayStyle(DisplayStyle::Compact) &&
-              AppModel(f.options).config.compact && !AppModel(f.options).config.taskbar &&
-              loadConfigFile(f.options.config).rows.size() == 1,
-          "successful removal and display style changes survive a reload");
+                AppModel(fixture.options).config.displayStyle() == DisplayStyle::Taskbar &&
+                model.setDisplayStyle(DisplayStyle::Compact) && AppModel(fixture.options).config.compact &&
+                !AppModel(fixture.options).config.taskbar &&
+                loadConfigFile(fixture.options.config).rows.size() == 1,
+            "successful removal and display style changes survive a reload");
 }
 
 void undoRemoval() {
-    Fixture f;
-    AppModel model(f.options);
+    Fixture fixture;
+    AppModel model(fixture.options);
     auto& rows = model.config.rows;
-    rows = {{f.local, {}}, {f.owned, {}}, {{ProviderKind::Claude, defaultProfileDir(ProviderKind::Claude)}, {}}};
+    rows = {{fixture.local, {}},
+            {fixture.owned, {}},
+            {{ProviderKind::Claude, defaultProfileDir(ProviderKind::Claude)}, {}}};
     rows[1].quota.email = "alex@example.test";
     rows[1].quota.windows = {{"5h", 42, 8200}};
     rows[1].quota.fetchedEpoch = 4600;
     rows[1].quota.codexAccountId = "fixture-workspace"; // Not serialized.
     require(model.saveConfigChecked(), "save fixture settings");
     model.saveCacheChecked();
-    const auto accounts = readFileBytes(f.options.config), cache = readFileBytes(model.cache);
+    const auto accounts = readFileBytes(fixture.options.config), cache = readFileBytes(model.cache);
     model.removeAccountRow(1);
     require(model.view.undoCount && model.view.status == L"Removed alex." &&
-                loadConfigFile(f.options.config).rows.size() == 2 && Json::parse(readFileBytes(model.cache)).items().empty(),
+                loadConfigFile(fixture.options.config).rows.size() == 2 &&
+                Json::parse(readFileBytes(model.cache)).items().empty(),
             "removal offers one labeled undo and persists immediately");
     require(model.undoRemoveAccount() && !model.view.undoCount && model.view.status.empty() &&
-                rows.at(1).account == f.owned && rows[1].quota.codexAccountId == "fixture-workspace" &&
-                readFileBytes(f.options.config) == accounts && readFileBytes(model.cache) == cache && !model.undoRemoveAccount(),
+                rows.at(1).account == fixture.owned && rows[1].quota.codexAccountId == "fixture-workspace" &&
+                readFileBytes(fixture.options.config) == accounts && readFileBytes(model.cache) == cache &&
+                !model.undoRemoveAccount(),
             "undo restores the original slot, live identity, config and quota cache exactly once");
 
     model.removeAccountRow(1);
-    model.options.config = joinPath(f.home, L"blocked");
+    model.options.config = joinPath(fixture.home, L"blocked");
     createDirectories(model.options.config);
-    require(!model.undoRemoveAccount() && rows.size() == 2 && model.config.findAccount(f.owned) == rows.end() &&
-                model.view.undoCount == 1 && model.view.status.starts_with(L"Could not save settings") &&
-                Json::parse(readFileBytes(model.cache)).items().empty(), "failed undo rolls back and retains the save error");
-    model.options.config = f.options.config;
-    require(model.undoRemoveAccount() && rows[1].account == f.owned, "failed undo can be retried");
+    require(!model.undoRemoveAccount() && rows.size() == 2 &&
+                model.config.findAccount(fixture.owned) == rows.end() && model.view.undoCount == 1 &&
+                model.view.status.starts_with(L"Could not save settings") &&
+                Json::parse(readFileBytes(model.cache)).items().empty(),
+            "failed undo rolls back and retains the save error");
+    model.options.config = fixture.options.config;
+    require(model.undoRemoveAccount() && rows[1].account == fixture.owned, "failed undo can be retried");
     model.removeAccountRow(1);
     model.removeAccountRow(0);
-    require(model.view.undoCount == 2 && model.undoRemoveAccount() && rows.front().account == f.local &&
-                model.view.undoCount == 1 && model.view.status == L"Removed alex.", "LIFO restores the latest removal");
+    require(model.view.undoCount == 2 && model.undoRemoveAccount() && rows.front().account == fixture.local &&
+                model.view.undoCount == 1 && model.view.status == L"Removed alex.",
+            "LIFO restores the latest removal");
     model.view.reorder.begin(2, 0);
     model.view.reorder.move(60, 0, 100);
     model.commitAccountReorder(101);
-    require(model.undoRemoveAccount() && rows[1].account == f.owned && !model.view.undoCount,
+    require(model.undoRemoveAccount() && rows[1].account == fixture.owned && !model.view.undoCount,
             "committed reorder preserves pending undo");
     model.removeAccountRow(1);
-    require(model.insertAccountRow(f.owned) && !model.undoRemoveAccount() && model.view.status.empty(),
+    require(model.insertAccountRow(fixture.owned) && !model.undoRemoveAccount() && model.view.status.empty(),
             "re-adding an account retires only its own undo record");
 }
 
 void opacityGesture() {
-    Fixture f;
-    f.options.isolated = true;
-    AppModel model(f.options);
+    Fixture fixture;
+    fixture.options.isolated = true;
+    AppModel model(fixture.options);
     model.beginOpacity(95);
-    require(model.config.opacity == 0 && !fileExists(f.options.config), "slider press previews the minimum immediately");
+    require(model.config.opacity == 0 && !fileExists(fixture.options.config),
+            "slider press previews the minimum immediately");
     require(model.dragOpacity(164) && model.config.opacity == 50 && !model.dragOpacity(164.1f) &&
-              !fileExists(f.options.config), "dragging updates the preview when the rounded percentage changes");
-    require(model.toggleSetting(model.config.compact) && loadConfigFile(f.options.config).opacity == 88 &&
-              model.config.opacity == 50, "unrelated saves preserve the committed opacity during a drag");
-    require(model.dragOpacity(240) && model.config.opacity == 100 && loadConfigFile(f.options.config).opacity == 88,
-          "captured drag clamps beyond the right endpoint without saving");
+                !fileExists(fixture.options.config),
+            "dragging updates the preview when the rounded percentage changes");
+    require(model.toggleSetting(model.config.compact) && loadConfigFile(fixture.options.config).opacity == 88 &&
+                model.config.opacity == 50,
+            "unrelated saves preserve the committed opacity during a drag");
+    require(model.dragOpacity(240) && model.config.opacity == 100 &&
+                loadConfigFile(fixture.options.config).opacity == 88,
+            "captured drag clamps beyond the right endpoint without saving");
     model.finishOpacity(true);
-    require(loadConfigFile(f.options.config).opacity == 100, "release persists the final percentage");
+    require(loadConfigFile(fixture.options.config).opacity == 100, "release persists the final percentage");
     model.beginOpacity(101);
     model.finishOpacity(false);
-    require(model.config.opacity == 100 && loadConfigFile(f.options.config).opacity == 100,
-          "cancellation restores the last committed opacity");
-    model.options.config = joinPath(f.home, L"blocked");
+    require(model.config.opacity == 100 && loadConfigFile(fixture.options.config).opacity == 100,
+            "cancellation restores the last committed opacity");
+    model.options.config = joinPath(fixture.home, L"blocked");
     createDirectories(model.options.config);
     model.finishOpacity(true);
     require(model.view.status.empty(), "unpaired release does not attempt to save");
@@ -322,47 +361,52 @@ void opacityGesture() {
 }
 
 void signIn() {
-    Fixture f;
-    f.options.isolated = true;
-    AppModel isolated(f.options);
+    Fixture fixture;
+    fixture.options.isolated = true;
+    AppModel isolated(fixture.options);
     require(!isolated.prepareAddAccount(ProviderKind::Codex) && !isolated.view.signingIn &&
-              !isolated.prepareAppUpdate(true, 100) && !isolated.view.updatingApp,
-          "isolated mode suppresses sign-in and manual updates");
-    f.options.isolated = false;
-    AppModel model(f.options);
+                !isolated.prepareAppUpdate(true, 100) && !isolated.view.updatingApp,
+            "isolated mode suppresses sign-in and manual updates");
+    fixture.options.isolated = false;
+    AppModel model(fixture.options);
     auto add = model.prepareAddAccount(ProviderKind::Antigravity);
     require(add && add->tryDefault && model.view.signingIn && !model.prepareAddAccount(ProviderKind::Claude),
-          "first local sign-in reserves a single sign-in slot");
+            "first local sign-in reserves a single sign-in slot");
     WorkerResult work = std::move(*add);
     std::get<AddAccountResult>(work).cancelled = true;
-    require(model.acceptWorkerResult(work, 100).fetch.empty() && !model.view.signingIn && model.config.rows.empty(),
-          "cancelled sign-in releases its slot without inserting an account");
+    require(model.acceptWorkerResult(work, 100).fetch.empty() && !model.view.signingIn &&
+                model.config.rows.empty(),
+            "cancelled sign-in releases its slot without inserting an account");
     auto retry = model.prepareAddAccount(ProviderKind::Antigravity);
     require(retry.has_value(), "retry local sign-in after cancellation");
     retry->success = true;
     work = std::move(*retry);
     const auto added = model.acceptWorkerResult(work, 101);
-    require(!model.view.signingIn && added.fetch.size() == 1 && added.fetch[0] == f.local &&
-              !model.prepareAddAccount(ProviderKind::Antigravity) && !model.view.signingIn,
-          "completed local sign-in fetches once and prevents duplicate Antigravity sign-in");
+    require(!model.view.signingIn && added.fetch.size() == 1 && added.fetch[0] == fixture.local &&
+                !model.prepareAddAccount(ProviderKind::Antigravity) && !model.view.signingIn,
+            "completed local sign-in fetches once and prevents duplicate Antigravity sign-in");
     const auto claude = model.prepareAddAccount(ProviderKind::Claude);
     require(claude && claude->tryDefault, "Claude can be added alongside Antigravity");
     work = *claude;
     std::get<AddAccountResult>(work).success = true;
-    require(model.acceptWorkerResult(work, 102).fetch.size() == 1 && !model.prepareAddAccount(ProviderKind::Claude),
-          "adding Claude fetches once and prevents a second Claude account");
+    require(model.acceptWorkerResult(work, 102).fetch.size() == 1 &&
+                !model.prepareAddAccount(ProviderKind::Claude),
+            "adding Claude fetches once and prevents a second Claude account");
 }
 
 void actionTransitions() {
-    Fixture f;
-    AppModel model(f.options);
-    const auto act = [&](Action action, bool canDock = true) { return model.applyAction({action, 0, {}}, canDock, true); };
+    Fixture fixture;
+    AppModel model(fixture.options);
+    const auto act = [&](Action action, bool canDock = true) {
+        return model.applyAction({action, 0, {}}, canDock, true);
+    };
     require(!act(Action::Refresh).handled, "host handles refresh");
     require(act(Action::Settings).showFloatingCard && model.view.face == Face::Settings, "open floating settings");
-    model.config.rows.push_back({f.local, {}});
+    model.config.rows.push_back({fixture.local, {}});
     require(act(Action::Remove).cancelReorder && model.config.rows.empty() && model.view.undoCount,
             "removal enables undo");
-    require(act(Action::UndoRemove).cancelReorder && model.config.rows.front().account == f.local, "undo restores row");
+    require(act(Action::UndoRemove).cancelReorder && model.config.rows.front().account == fixture.local,
+            "undo restores row");
     act(Action::Remove);
     model.view.barFlyout = true;
     const auto denied = act(Action::ModeTaskbar, false);
@@ -370,20 +414,26 @@ void actionTransitions() {
             "unavailable dock preserves the settings session");
     const auto dock = act(Action::ModeTaskbar);
     require(dock.transition && !dock.showFloatingCard && model.config.taskbar && model.view.face == Face::Gadget &&
-                !model.view.barFlyout && !model.view.undoCount, "docking closes settings and clears undo");
-    require(!act(Action::Settings).showFloatingCard && act(Action::Done).cancelReorder && model.view.face == Face::Gadget,
+                !model.view.barFlyout && !model.view.undoCount,
+            "docking closes settings and clears undo");
+    require(!act(Action::Settings).showFloatingCard && act(Action::Done).cancelReorder &&
+                model.view.face == Face::Gadget,
             "docked settings do not open a floating card");
     require(act(Action::ModeCompact).showFloatingCard && model.config.compact &&
                 act(Action::ToggleCompact).transition && model.config.displayStyle() == DisplayStyle::Normal &&
-                act(Action::ToggleCompact).transition && model.config.compact, "double click toggles both floating modes");
+                act(Action::ToggleCompact).transition && model.config.compact,
+            "double click toggles both floating modes");
     require(act(Action::AlwaysOnTop).alwaysOnTopChanged && !model.config.alwaysOnTop &&
-                act(Action::AutoUpdateApp).autoUpdateEnabled == false && act(Action::AutoUpdateApp).autoUpdateEnabled == true,
+                act(Action::AutoUpdateApp).autoUpdateEnabled == false &&
+                act(Action::AutoUpdateApp).autoUpdateEnabled == true,
             "host receives persisted topmost and update timer changes");
-    model.options.config = f.home; // A directory cannot be atomically replaced.
-    require(!act(Action::ModeNormal).transition && model.config.compact && !act(Action::AutoUpdateApp).autoUpdateEnabled,
+    model.options.config = fixture.home; // A directory cannot be atomically replaced.
+    require(!act(Action::ModeNormal).transition && model.config.compact &&
+                !act(Action::AutoUpdateApp).autoUpdateEnabled,
             "failed saves leave the style and native timer unchanged");
     require(!act(Action::ThemeDark).themeChanged && model.config.theme == "auto" &&
-                model.applyAction({Action::ThemeLight, -1, {}}, true, false).themeChanged && model.config.theme == "light",
+                model.applyAction({Action::ThemeLight, -1, {}}, true, false).themeChanged &&
+                model.config.theme == "light",
             "theme save failure follows the host rollback policy");
 }
 
@@ -391,35 +441,40 @@ void appUpdates() {
     using namespace appUpdate;
     const auto now = nowEpochSeconds();
     for (const auto last : {int64_t{0}, now - interval, now + 90})
-        require(initialDue(now, last, 0) == now + 10, "a first, overdue or future-dated check starts after ten seconds");
+        require(initialDue(now, last, 0) == now + 10,
+                "a first, overdue or future-dated check starts after ten seconds");
     require(initialDue(now, now - 90, 0) == now - 90 + 12 * 3600, "recent checks retain the twelve-hour deadline");
-    require(initialDue(now, now, now + 120) == now + 120 &&
-          initialDue(now, now, now - 60) == now + 10 &&
-          initialDue(now, now, now + 7200) == now + 3600, "startup bounds the persisted retry deadline");
+    require(initialDue(now, now, now + 120) == now + 120 && initialDue(now, now, now - 60) == now + 10 &&
+                initialDue(now, now, now + 7200) == now + 3600,
+            "startup bounds the persisted retry deadline");
 
-    Fixture f;
-    AppModel model(f.options);
+    Fixture fixture;
+    AppModel model(fixture.options);
     require(model.toggleSetting(model.config.autoUpdateApp) && !model.config.autoUpdateApp,
-          "toggle disables automatic app checks");
+            "toggle disables automatic app checks");
     require(!model.prepareAppUpdate(false, model.appDue), "disabled automatic check stays idle when due");
     auto manual = model.prepareAppUpdate(true, now);
     require(manual && model.view.updatingApp && model.view.manualUpdateFeedback &&
-          !model.prepareAppUpdate(true, now), "manual check bypasses the preference and prevents overlap");
+                !model.prepareAppUpdate(true, now),
+            "manual check bypasses the preference and prevents overlap");
     manual->result = Result::Current;
     WorkerResult work = *manual;
     require(!model.acceptWorkerResult(work, now).relaunch && !model.view.updatingApp &&
-          model.view.appUpdateStatus == L"Up to date" && model.appDue == now + interval &&
-          loadConfigFile(f.options.config).lastAppUpdateUtc == now, "current release persists the next normal check");
+                model.view.appUpdateStatus == L"Up to date" && model.appDue == now + interval &&
+                loadConfigFile(fixture.options.config).lastAppUpdateUtc == now,
+            "current release persists the next normal check");
     require(model.toggleSetting(model.config.autoUpdateApp) && model.config.autoUpdateApp &&
-          !model.prepareAppUpdate(false, model.appDue - 1), "automatic checks resume at the scheduled time");
+                !model.prepareAppUpdate(false, model.appDue - 1),
+            "automatic checks resume at the scheduled time");
     const auto failedAt = model.appDue;
     auto background = model.prepareAppUpdate(false, failedAt);
     require(background && !model.view.manualUpdateFeedback, "due automatic checks run in the background");
     work = *background;
-    require(!model.acceptWorkerResult(work, failedAt).relaunch && model.view.appUpdateStatus == L"App check failed" &&
-          model.appDue == failedAt + retryInterval && model.config.lastAppUpdateUtc == now &&
-          loadConfigFile(f.options.config).appUpdateRetryUtc == model.appDue,
-          "transient failure schedules a retry in one hour and retains the last successful check");
+    require(!model.acceptWorkerResult(work, failedAt).relaunch &&
+                model.view.appUpdateStatus == L"App check failed" && model.appDue == failedAt + retryInterval &&
+                model.config.lastAppUpdateUtc == now &&
+                loadConfigFile(fixture.options.config).appUpdateRetryUtc == model.appDue,
+            "transient failure schedules a retry in one hour and retains the last successful check");
     require(!model.prepareAppUpdate(false, model.appDue - 1), "failed checks wait until the retry deadline");
     const auto retriedAt = model.appDue;
     auto retry = model.prepareAppUpdate(false, retriedAt);
@@ -432,14 +487,16 @@ void appUpdates() {
     constexpr auto guidance = L"Move to Applications to update";
 #endif
     require(!model.acceptWorkerResult(work, retriedAt).relaunch && model.view.appUpdateStatus == guidance &&
-          model.appDue == retriedAt + interval && !model.config.appUpdateRetryUtc,
-          "read-only install returns platform guidance and resumes the normal schedule");
+                model.appDue == retriedAt + interval && !model.config.appUpdateRetryUtc,
+            "read-only install returns platform guidance and resumes the normal schedule");
     manual = model.prepareAppUpdate(true, retriedAt);
     require(manual.has_value(), "manual check can immediately follow an automatic one");
     manual->result = Result::Installed;
     work = *manual;
-    require(model.acceptWorkerResult(work, retriedAt).relaunch && model.view.appUpdateStatus == L"Updated · Restarting…" &&
-          model.config.lastAppUpdateUtc == retriedAt, "successful install saves the check and requests relaunch");
+    require(model.acceptWorkerResult(work, retriedAt).relaunch &&
+                model.view.appUpdateStatus == L"Updated · Restarting…" &&
+                model.config.lastAppUpdateUtc == retriedAt,
+            "successful install saves the check and requests relaunch");
 }
 } // namespace
 

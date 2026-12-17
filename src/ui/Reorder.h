@@ -13,29 +13,38 @@ class ReorderState {
         uint64_t start = 0;
         unsigned duration = 140;
     };
+
     std::vector<Motion> rows;
     int raised = -1, destination = -1;
     bool held = false;
 
-    static void aim(Motion& m, float to, uint64_t now, unsigned duration) {
-        if (m.to != to) m = {m.y, m.y, to, now, duration};
+    static void aim(Motion& motion, float to, uint64_t now, unsigned duration) {
+        if (motion.to != to) motion = {motion.y, motion.y, to, now, duration};
     }
 
 public:
     static constexpr float pitch = 38, height = 34;
+
     int lifted() const { return raised; }
+
     int target() const { return destination; }
+
     bool dragging() const { return held; }
+
     void clear() {
         rows.clear();
         raised = destination = -1;
         held = false;
     }
+
     template <class T> static void moveToSlot(std::vector<T>& items, int from, int to) {
-        auto a = items.begin() + from, b = items.begin() + to;
-        if (a < b) std::rotate(a, a + 1, b + 1);
-        else std::rotate(b, a, a + 1);
+        auto source = items.begin() + from, destinationSlot = items.begin() + to;
+        if (source < destinationSlot)
+            std::rotate(source, source + 1, destinationSlot + 1);
+        else
+            std::rotate(destinationSlot, source, source + 1);
     }
+
     float offset(int i) const {
         return i >= 0 && static_cast<size_t>(i) < rows.size() ? rows[i].y - i * pitch : 0;
     }
@@ -55,12 +64,12 @@ public:
 
     bool advance(uint64_t now) {
         bool moving = false;
-        for (auto& m : rows) {
-            if (m.y == m.to) continue;
-            const float remaining = 1 - std::min(1.0f, static_cast<float>(now - m.start) / m.duration);
-            m.y = m.to + (m.from - m.to) * remaining * remaining * remaining;
-            if (std::abs(m.y - m.to) < .25f)
-                m.y = m.to;
+        for (auto& motion : rows) {
+            if (motion.y == motion.to) continue;
+            const float remaining = 1 - std::min(1.0f, static_cast<float>(now - motion.start) / motion.duration);
+            motion.y = motion.to + (motion.from - motion.to) * remaining * remaining * remaining;
+            if (std::abs(motion.y - motion.to) < .25f)
+                motion.y = motion.to;
             else
                 moving = true;
         }

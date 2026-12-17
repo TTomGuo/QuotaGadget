@@ -1,4 +1,4 @@
-param([string]$RenderPreviews, [string]$OutDir)
+param([string]$RenderPreviews, [string]$OutDir, [switch]$LintOnly)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 $src = Join-Path $root 'src'
@@ -7,6 +7,26 @@ $dist = if ($OutDir) { $ExecutionContext.SessionState.Path.GetUnresolvedProvider
         else { Join-Path $root 'dist' }
 $objDir = if ($OutDir) { Join-Path $dist 'obj' } else { Join-Path $root 'obj\cpp-release' }
 $previewDir = if ($RenderPreviews) { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($RenderPreviews) }
+
+# Read the unmodified text before line splitting can discard carriage returns.
+function Assert-SourceHygiene {
+    foreach ($folder in 'src', 'tests') {
+        foreach ($file in Get-ChildItem -LiteralPath (Join-Path $root $folder) -Recurse -File) {
+            $content = [IO.File]::ReadAllText($file.FullName)
+            $pattern = '\r|[ \t]+(?=\n|\z)'
+            if ($folder -eq 'src') { $pattern += '|\b(TODO|FIXME|HACK|XXX)\b' }
+            $problem = [regex]::Match($content, $pattern)
+            if (!$problem.Success) { continue }
+            $line = 1 + [regex]::Matches($content.Substring(0, $problem.Index), '\n').Count
+            $reason = if ($problem.Value -eq "`r") { 'expected LF line endings' }
+                      elseif ($problem.Value.Trim()) { "unfinished marker $($problem.Value)" }
+                      else { 'trailing whitespace' }
+            throw "$($file.FullName):${line}: $reason"
+        }
+    }
+    Write-Host 'Source hygiene lint passed'
+}
+
 # Keep these source checks in sync with build-mac.sh.
 function Assert-SourceArchitecture {
     $rank = @{ core = 0; platform = 1; providers = 2; ui = 3; app = 4; mac = 4 }
@@ -17,7 +37,7 @@ function Assert-SourceArchitecture {
         $relative = $file.FullName.Substring($src.Length + 1)
         $layer = ($relative -split '\\', 2)[0]
         $number = 0
-        foreach ($text in Get-Content -LiteralPath $file.FullName) {
+        foreach ($text in [IO.File]::ReadLines($file.FullName)) {
             ++$number
             $line = $text -replace '//.*', ''
             $location = "src\${relative}:${number}"
@@ -59,10 +79,14 @@ function Assert-InboxImports([string]$exe) {
     if (!$dlls) { throw 'dumpbin /imports reported no DLLs' }
     $unexpected = @($dlls -notmatch $inbox)
     if ($unexpected) { throw "Non-inbox DLL imports: $($unexpected -join ', ')" }
+    if ($dlls.Count -gt 20) { throw "Windows inbox DLL budget exceeded ($($dlls.Count) > 20)" }
     Write-Host "Windows inbox DLL check passed ($($dlls.Count) DLLs)"
 }
 
+Assert-SourceHygiene
 Assert-SourceArchitecture
+if ($LintOnly) { return }
+
 [void](New-Item -ItemType Directory -Force $objDir, $dist)
 
 . "$PSScriptRoot\toolchain.ps1"
@@ -146,6 +170,6 @@ try {
             $retiredPreview = Join-Path $previewDir "$name.png"
             if (Test-Path -LiteralPath $retiredPreview -PathType Leaf) { Remove-Item -LiteralPath $retiredPreview }
         }
-        Write-Host "Rendered $($previewNames.Count) PNGs in $previewDir"
+        Write-Host "Verified $($previewNames.Count) required preview files in $previewDir"
     }
 } finally { Pop-Location }

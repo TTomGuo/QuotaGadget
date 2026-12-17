@@ -33,18 +33,21 @@ void AppModel::beginOpacity(float dipX) {
     if (!opacityAtPress) opacityAtPress = config.opacity;
     dragOpacity(dipX);
 }
+
 bool AppModel::dragOpacity(float dipX) {
     const int next = opacityFromSliderDip(dipX);
     if (!opacityAtPress || next == config.opacity) return false;
     config.opacity = next;
     return true;
 }
+
 void AppModel::finishOpacity(bool commit) {
     if (!opacityAtPress) return;
     const int original = *opacityAtPress;
     opacityAtPress.reset();
     if (!commit || !saveConfigChecked()) config.opacity = original;
 }
+
 void AppModel::saveCacheChecked() {
     try {
         saveCacheFile(cache, config);
@@ -66,6 +69,7 @@ bool AppModel::insertAccountRow(const AccountSpec& account, bool* cancelReorder)
     config.rows.pop_back();
     return false;
 }
+
 void AppModel::removeAccountRow(int index) {
     if (index < 0 || static_cast<size_t>(index) >= config.rows.size()) return;
     view.reorder.clear();
@@ -80,16 +84,20 @@ void AppModel::removeAccountRow(int index) {
     updateUndoStatus();
     saveCacheChecked();
 }
+
 void AppModel::updateUndoStatus() {
     view.undoCount = removedRows.size();
     view.status.clear();
     if (!removedRows.empty()) {
         const auto& row = removedRows.back().row;
         const auto& email = row.quota.email;
-        view.status = L"Removed " + utf8ToWide(email.empty() ? providerName(row.account.provider) :
-                                              email.substr(0, email.find('@'))) + L".";
+        view.status =
+            L"Removed " +
+            utf8ToWide(email.empty() ? providerName(row.account.provider) : email.substr(0, email.find('@'))) +
+            L".";
     }
 }
+
 bool AppModel::undoRemoveAccount() {
     if (removedRows.empty()) return false;
     auto& rows = config.rows;
@@ -105,6 +113,7 @@ bool AppModel::undoRemoveAccount() {
     saveCacheChecked();
     return true;
 }
+
 bool AppModel::moveAccount(int from, int to) {
     const int count = static_cast<int>(config.rows.size());
     if (from < 0 || to < 0 || from >= count || to >= count) return false;
@@ -114,6 +123,7 @@ bool AppModel::moveAccount(int from, int to) {
     ReorderState::moveToSlot(config.rows, to, from);
     return false;
 }
+
 void AppModel::commitAccountReorder(uint64_t now) {
     auto& drag = view.reorder;
     if (!drag.dragging()) return;
@@ -138,6 +148,7 @@ std::optional<AddAccountResult> AppModel::prepareAddAccount(ProviderKind provide
     view.signingIn = true;
     return task;
 }
+
 std::optional<AppUpdateTaskResult> AppModel::prepareAppUpdate(bool manual, int64_t now) {
     if (options.isolated || view.updatingApp || (!manual && (!config.autoUpdateApp || now < appDue))) return {};
     view.manualUpdateFeedback = manual;
@@ -149,7 +160,8 @@ std::optional<AppUpdateTaskResult> AppModel::prepareAppUpdate(bool manual, int64
 const AccountRow* AppModel::selectResetRow(Hit hit) {
     resetTarget.reset();
     if (view.face != Face::Gadget || hit.action != Action::Detail || hit.index < 0 ||
-        static_cast<size_t>(hit.index) >= config.rows.size()) return nullptr;
+        static_cast<size_t>(hit.index) >= config.rows.size())
+        return nullptr;
     const auto& row = config.rows[hit.index];
     if (!activeSavedResets(row, view.now).count) return nullptr;
     resetTarget = row.account;
@@ -162,7 +174,9 @@ const AccountRow* AppModel::selectedResetRow() {
     if (!resetTarget) return nullptr;
     const auto row = config.findAccount(*resetTarget);
     return row != config.rows.end() && row->quota.email == resetEmail &&
-           row->quota.codexAccountId == resetAccountId ? &*row : nullptr;
+                   row->quota.codexAccountId == resetAccountId
+               ? &*row
+               : nullptr;
 }
 
 std::wstring_view AppModel::resetBlockedReason(const AccountRow* row, bool fetching) const {
@@ -172,8 +186,7 @@ std::wstring_view AppModel::resetBlockedReason(const AccountRow* row, bool fetch
     const auto active = activeSavedResets(*row, view.now);
     if (!canUseSavedReset(*row, active)) {
         const auto& quota = row->quota;
-        if (active.count && quota.error.empty() && !quota.windows.empty())
-            return L"Quota is already at 100%.";
+        if (active.count && quota.error.empty() && !quota.windows.empty()) return L"Quota is already at 100%.";
         return L"Saved reset is no longer available.";
     }
     return {};
@@ -214,12 +227,13 @@ WorkerEffects AppModel::accept(ConsumeResetTask& task, int64_t) {
 WorkerEffects AppModel::acceptWorkerResult(WorkerResult& result, int64_t now) {
     return std::visit([&](auto& task) { return accept(task, now); }, result);
 }
+
 WorkerEffects AppModel::accept(FetchResult& task, int64_t now) {
     const auto row = config.findAccount(task.account);
     if (row == config.rows.end()) return {};
     auto& fresh = task.quota;
-    if (!fresh.windows.empty() || (!row->quota.email.empty() && !fresh.email.empty() &&
-                                  !sameAccountEmail(row->quota.email, fresh.email))) {
+    if (!fresh.windows.empty() ||
+        (!row->quota.email.empty() && !fresh.email.empty() && !sameAccountEmail(row->quota.email, fresh.email))) {
         if (!fresh.fetchedEpoch && !fresh.windows.empty()) fresh.fetchedEpoch = now;
         row->quota = std::move(fresh);
         saveCacheChecked();
@@ -229,24 +243,27 @@ WorkerEffects AppModel::accept(FetchResult& task, int64_t now) {
     if (task.repeatManual) return {{&task.account, 1}, true};
     return {};
 }
+
 WorkerEffects AppModel::accept(AddAccountResult& task, int64_t) {
     view.signingIn = false;
-    if (task.cancelled) view.status = L"Sign-in cancelled.";
+    if (task.cancelled)
+        view.status = L"Sign-in cancelled.";
     else if (task.success) {
         view.status.clear();
         WorkerEffects effects;
         if (insertAccountRow(task.account, &effects.cancelReorder)) effects.fetch = {&task.account, 1};
         return effects;
-    } else view.status = task.error.empty() ? L"Sign-in failed. Check the installed CLI." : utf8ToWide(task.error);
+    } else
+        view.status = task.error.empty() ? L"Sign-in failed. Check the installed CLI." : utf8ToWide(task.error);
     return {};
 }
+
 WorkerEffects AppModel::accept(DiscoverResult& task, int64_t) {
     bool changed = false;
-    std::erase_if(task.found, [&](const AccountSpec& account) {
-        return !insertAccountRow(account, &changed);
-    });
+    std::erase_if(task.found, [&](const AccountSpec& account) { return !insertAccountRow(account, &changed); });
     return {task.found, false, changed};
 }
+
 WorkerEffects AppModel::accept(AppUpdateTaskResult& task, int64_t now) {
     using appUpdate::Result;
     view.updatingApp = false;
@@ -263,8 +280,10 @@ WorkerEffects AppModel::accept(AppUpdateTaskResult& task, int64_t now) {
 #else
             view.appUpdateStatus = L"Move to Applications to update";
 #endif
-        else if (task.result == Result::Installed) view.appUpdateStatus = L"Updated · Restarting…";
-        else view.appUpdateStatus = L"Up to date";
+        else if (task.result == Result::Installed)
+            view.appUpdateStatus = L"Updated · Restarting…";
+        else
+            view.appUpdateStatus = L"Up to date";
     }
     saveConfigChecked();
     return {{}, false, false, task.result == Result::Installed};
@@ -276,6 +295,7 @@ bool AppModel::toggleSetting(bool& setting) {
     setting = !setting;
     return false;
 }
+
 bool AppModel::setDisplayStyle(DisplayStyle style) {
     const auto previous = config.displayStyle();
     if (previous == style) return true;
@@ -284,6 +304,7 @@ bool AppModel::setDisplayStyle(DisplayStyle style) {
     config.setDisplayStyle(previous);
     return false;
 }
+
 bool AppModel::toggleStartup(bool (*setStartup)(bool), std::wstring_view failureMessage) {
     const bool previous = config.launchAtStartup;
     if (!options.isolated && !setStartup(!previous)) {
@@ -294,6 +315,7 @@ bool AppModel::toggleStartup(bool (*setStartup)(bool), std::wstring_view failure
     if (!options.isolated) setStartup(previous);
     return false;
 }
+
 ActionEffects AppModel::applyAction(Hit hit, bool canDock, bool rollbackThemeOnFailure) {
     ActionEffects effects;
     effects.handled = true;
@@ -302,9 +324,11 @@ ActionEffects AppModel::applyAction(Hit hit, bool canDock, bool rollbackThemeOnF
     case Action::ModeCompact:
     case Action::ToggleCompact:
     case Action::ModeTaskbar: {
-        const auto next = hit.action == Action::ModeTaskbar ? DisplayStyle::Taskbar :
-            hit.action == Action::ModeCompact || (hit.action == Action::ToggleCompact && config.displayStyle() == DisplayStyle::Normal)
-                ? DisplayStyle::Compact : DisplayStyle::Normal;
+        const auto next = hit.action == Action::ModeTaskbar ? DisplayStyle::Taskbar
+                          : hit.action == Action::ModeCompact || (hit.action == Action::ToggleCompact &&
+                                                                  config.displayStyle() == DisplayStyle::Normal)
+                              ? DisplayStyle::Compact
+                              : DisplayStyle::Normal;
         if ((next == DisplayStyle::Taskbar && !canDock) || !setDisplayStyle(next)) break;
         effects.transition = true;
         view.barFlyout = false;
@@ -339,9 +363,13 @@ ActionEffects AppModel::applyAction(Hit hit, bool canDock, bool rollbackThemeOnF
     case Action::ThemeDark:
     case Action::ThemeLight: {
         auto previous = std::move(config.theme);
-        config.theme = hit.action == Action::ThemeDark ? "dark" : hit.action == Action::ThemeLight ? "light" : "auto";
-        if (!saveConfigChecked() && rollbackThemeOnFailure) config.theme = std::move(previous);
-        else effects.themeChanged = true;
+        config.theme = hit.action == Action::ThemeDark    ? "dark"
+                       : hit.action == Action::ThemeLight ? "light"
+                                                          : "auto";
+        if (!saveConfigChecked() && rollbackThemeOnFailure)
+            config.theme = std::move(previous);
+        else
+            effects.themeChanged = true;
         break;
     }
     case Action::AutoUpdateApp:

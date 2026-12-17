@@ -100,10 +100,12 @@ std::wstring joinPath(std::wstring_view parent, std::wstring_view child) {
 
 std::wstring joinText(std::initializer_list<std::wstring_view> parts) {
     size_t length = 0;
-    for (const auto text : parts) length += text.size();
+    for (const auto text : parts)
+        length += text.size();
     std::wstring result;
     result.reserve(length);
-    for (const auto text : parts) result += text;
+    for (const auto text : parts)
+        result += text;
     return result;
 }
 
@@ -138,18 +140,30 @@ bool AccountSpec::operator==(const AccountSpec& other) const {
 }
 
 namespace {
-struct ProviderLabel { std::string_view name, key; };
+struct ProviderLabel {
+    std::string_view name, key;
+};
+
 ProviderLabel label(ProviderKind provider) {
     switch (provider) {
-    case ProviderKind::Codex: return {"Codex", "codex"};
-    case ProviderKind::Claude: return {"Claude", "claude"};
-    case ProviderKind::Antigravity: return {"Antigravity", "antigravity"};
+    case ProviderKind::Codex:
+        return {"Codex", "codex"};
+    case ProviderKind::Claude:
+        return {"Claude", "claude"};
+    case ProviderKind::Antigravity:
+        return {"Antigravity", "antigravity"};
     }
     fail("Invalid provider");
 }
+} // namespace
+
+std::string_view providerName(ProviderKind provider) {
+    return label(provider).name;
 }
-std::string_view providerName(ProviderKind p) { return label(p).name; }
-std::string_view providerKey(ProviderKind p) { return label(p).key; }
+
+std::string_view providerKey(ProviderKind provider) {
+    return label(provider).key;
+}
 
 QuotaPeriod quotaPeriod(std::string_view name) {
     const auto separator = name.rfind(' ');
@@ -173,9 +187,8 @@ unsigned quotaWindowOrder(std::string_view name) {
 }
 
 void orderQuotaWindows(AccountQuota& quota) {
-    std::ranges::stable_sort(quota.windows, {}, [](const QuotaWindow& window) {
-        return quotaWindowOrder(window.name);
-    });
+    std::ranges::stable_sort(quota.windows, {},
+                             [](const QuotaWindow& window) { return quotaWindowOrder(window.name); });
 }
 
 std::wstring formatCountdown(int64_t end, int64_t now) {
@@ -200,11 +213,12 @@ std::wstring formatCountdown(int64_t end, int64_t now) {
     return result;
 }
 
-double remaining(const QuotaWindow& w) {
-    return std::isfinite(w.usedPercent) ? std::clamp(100.0 - w.usedPercent, 0.0, 100.0) : 0;
+double remaining(const QuotaWindow& window) {
+    return std::isfinite(window.usedPercent) ? std::clamp(100.0 - window.usedPercent, 0.0, 100.0) : 0;
 }
-int remainingPercent(const QuotaWindow& w) {
-    return static_cast<int>(std::lround(remaining(w)));
+
+int remainingPercent(const QuotaWindow& window) {
+    return static_cast<int>(std::lround(remaining(window)));
 }
 
 } // namespace qg

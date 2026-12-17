@@ -12,17 +12,20 @@ namespace {
 struct StartupLock {
     KernelHandle mutex;
     bool owned = false;
+
     void release() {
         if (owned) ReleaseMutex(mutex.value);
         owned = false;
     }
+
     ~StartupLock() { release(); }
 };
 
 bool closeForInstall(HWND window, const std::wstring& target, const std::wstring& source) {
     DWORD pid{};
     GetWindowThreadProcessId(window, &pid);
-    KernelHandle process(OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE, FALSE, pid));
+    KernelHandle process(
+        OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE, FALSE, pid));
     if (!process) return !IsWindow(window);
     std::wstring image(32768, L'\0');
     DWORD size = static_cast<DWORD>(image.size());
@@ -60,7 +63,8 @@ int startWidget(HINSTANCE instance, AppOptions options) {
             if (!existing && AppInstall(target).installCopy(path)) {
                 updateInstallShortcuts(target);
                 if (environment(L"QUOTAGADGET_NO_LAUNCH") == L"1" ||
-                    launchReplacement(target, options.startup, options.noTray)) return 0;
+                    launchReplacement(target, options.startup, options.noTray))
+                    return 0;
             }
         }
         if (existing) {
@@ -82,7 +86,7 @@ int startWidget(HINSTANCE instance, AppOptions options) {
     if (app.relaunchOnExit && !launchReplacement(path)) return 1;
     return result;
 }
-}
+} // namespace
 
 int runApplication(HINSTANCE instance) {
     int argc = 0;

@@ -21,6 +21,7 @@ struct Fixture : FileFixture {
     fs::path profile = root / L"profiles" / L"0123456789abcdef0123456789abcdef";
     std::wstring config = (root / L"accounts.json").wstring();
 };
+
 void makeJunction(const fs::path& link, const fs::path& target) {
 #ifdef _WIN32
     // Mount-point records contain a native target followed by an empty display name.
@@ -29,6 +30,7 @@ void makeJunction(const fs::path& link, const fs::path& target) {
         USHORT length, reserved, substituteOffset, substituteLength, printOffset, printLength;
         wchar_t path[1024];
     } record{};
+
     const auto native = L"\\??\\" + target.native();
     require(native.size() + 2 <= std::size(record.path), "junction target fits fixture");
     record.tag = IO_REPARSE_TAG_MOUNT_POINT;
@@ -42,8 +44,8 @@ void makeJunction(const fs::path& link, const fs::path& target) {
     require(dir.value != INVALID_HANDLE_VALUE, "open junction directory");
     DWORD returned{};
     require(DeviceIoControl(dir.value, FSCTL_SET_REPARSE_POINT, &record, 8u + record.length, nullptr, 0, &returned,
-                          nullptr) != FALSE,
-          "set junction reparse point");
+                            nullptr) != FALSE,
+            "set junction reparse point");
 #else
     fs::create_directory_symlink(target, link);
 #endif
@@ -56,17 +58,15 @@ void pathContracts() {
     for (auto root : {LR"(C:\)", LR"(\\server\share)"}) {
         const std::wstring folder = joinPath(root, L"folder");
         const auto leaf = joinPath(folder, L"entry");
-        require(parentPath(leaf) == folder && parentPath(folder) == root &&
-                    pathRoot(leaf) == root && parentPath(root) == root && fileName(root).empty(),
+        require(parentPath(leaf) == folder && parentPath(folder) == root && pathRoot(leaf) == root &&
+                    parentPath(root) == root && fileName(root).empty(),
                 "Drive and UNC ancestry stop at their roots");
     }
-    require(parentPath(LR"(\\server\share\)") == LR"(\\server\share)" &&
-                fileName(LR"(\\server\share\)").empty(),
+    require(parentPath(LR"(\\server\share\)") == LR"(\\server\share)" && fileName(LR"(\\server\share\)").empty(),
             "A trailing separator at a UNC share cannot expose the server as parent");
-    for (auto path : {L"", L"relative", L"C:relative", LR"(\relative)", LR"(1:\folder)",
-                      LR"(\\server)", LR"(\\server\)", LR"(\\server\\folder)", LR"(\\server\.\folder)",
-                      LR"(\\server\..\folder)", LR"(\\?\C:\folder)",
-                      LR"(\\?\UNC\server\share)", LR"(\\.\pipe\name)"})
+    for (auto path : {L"", L"relative", L"C:relative", LR"(\relative)", LR"(1:\folder)", LR"(\\server)",
+                      LR"(\\server\)", LR"(\\server\\folder)", LR"(\\server\.\folder)", LR"(\\server\..\folder)",
+                      LR"(\\?\C:\folder)", LR"(\\?\UNC\server\share)", LR"(\\.\pipe\name)"})
         require(pathRoot(path).empty(), "Only absolute drive and UNC share paths have a root");
     require(parentPath(LR"(C:\profiles/mixed)") == LR"(C:\profiles)" &&
                 fileName(LR"(\\server\share/folder\entry)") == L"entry" &&
@@ -116,16 +116,21 @@ void rpcFraming() {
     std::optional<std::string> result;
     std::string bytes = "not JSON\n{\"id\":2,\"result\":{}}\n{\"id\":1,";
     const auto consume = [&] {
-        return rpc.consume(bytes, expected, {}, [&](std::string line) {
-            ++sent;
-            return line == "request";
-        }, result);
+        return rpc.consume(
+            bytes, expected, {},
+            [&](std::string line) {
+                ++sent;
+                return line == "request";
+            },
+            result);
     };
-    require(consume() && expected == 1 && !result && !sent && bytes == "{\"id\":1,", "retain only incomplete RPC line");
+    require(consume() && expected == 1 && !result && !sent && bytes == "{\"id\":1,",
+            "retain only incomplete RPC line");
     bytes += "\"result\":{}}\n{\"id\":1,\"result\":{}}\n{\"id\":2,\"method\":\"notice\"}\n";
     require(consume() && expected == 2 && !result && sent == 1, "duplicate initialize cannot dispatch twice");
     bytes = "{\"id\":2,\"result\":{\"ok\":true}}\n";
-    require(consume() && result == R"({"ok":true})" && sent == 1, "only matching RPC result completes the request");
+    require(consume() && result == R"({"ok":true})" && sent == 1,
+            "only matching RPC result completes the request");
 }
 
 void jsonRoundTrip() {
@@ -137,29 +142,35 @@ void jsonRoundTrip() {
     constexpr auto members = R"({"a":false,"a":true,"b":null,"c":[{"d":"text"}]})";
     const auto parsed = Json::parse(members);
     require(parsed.dump() == members && parsed["a"].flag() && parsed.contains("b") &&
-                parsed["c"].items().size() == 1 && parsed["c"].items()[0]["d"].text() == "text", "retain member names, duplicates and lookup order");
+                parsed["c"].items().size() == 1 && parsed["c"].items()[0]["d"].text() == "text",
+            "retain member names, duplicates and lookup order");
 }
+
 void invalidJson() {
     constexpr auto file = "\xef\xbb\xbf{\"key\":[{}]}";
     require(Json::parseFileBytes(file)["key"].items().size() == 1, "file-backed JSON accepts the UTF-8 BOM");
     rejects([&] { Json::parse(file); }, "wire JSON must not accept file-only prefixes");
-    for (auto* bad : {"01", "1.", "-.5", "1E", "null true", "nul", "falsex", "truE", "[1,]", "{\"a\":1,}", "\"\\udc00\"", "\"\\ud800!\"",
-                      "\"\xc0\x80\"", "\"\xed\xa0\x80\""})
+    for (auto* bad : {"01", "1.", "-.5", "1E", "null true", "nul", "falsex", "truE", "[1,]", "{\"a\":1,}",
+                      "\"\\udc00\"", "\"\\ud800!\"", "\"\xc0\x80\"", "\"\xed\xa0\x80\""})
         rejects([&] { Json::parse(bad); }, "accepted malformed JSON");
     for (int depth : {127, 128, 129}) {
         const auto nested = std::string(depth, '[') + "null" + std::string(depth, ']');
-        if (depth > 128) rejects([&] { Json::parse(nested); }, "depth limit");
-        else require(Json::parse(nested).dump() == nested, "valid JSON nesting through depth 128");
+        if (depth > 128)
+            rejects([&] { Json::parse(nested); }, "depth limit");
+        else
+            require(Json::parse(nested).dump() == nested, "valid JSON nesting through depth 128");
     }
     // Every possible lone byte between a long ASCII run and an escape.
     const std::string prefix(256, 'a');
     for (int byte = 0; byte < 256; ++byte) {
         const auto payload = prefix + static_cast<char>(byte);
         const auto wire = "\"" + payload + "\\n\"";
-        if (byte == '\\') require(Json::parse(wire).value == payload + 'n', "escaped backslash followed by n");
+        if (byte == '\\')
+            require(Json::parse(wire).value == payload + 'n', "escaped backslash followed by n");
         else if (byte < 32 || byte == '"' || byte >= 128)
             rejects([&] { Json::parse(wire); }, "unescaped delimiter, control or truncated scalar");
-        else require(Json::parse(wire).value == payload + '\n', "ASCII span adjacent to escape");
+        else
+            require(Json::parse(wire).value == payload + '\n', "ASCII span adjacent to escape");
     }
     for (unsigned code : {0u, 127u, 128u, 2047u, 2048u, 0xd7ffu, 0xe000u, 0xffffu, 0x10000u, 0x10ffffu}) {
         std::string text = prefix;
@@ -169,8 +180,9 @@ void invalidJson() {
                 "UTF-8 scalar boundaries round-trip through JSON and native text");
     }
 }
+
 void configRoundTrip() {
-    Fixture f;
+    Fixture files;
     Json legacy = Json::parse(
         R"({"accounts":[],"autoUpdateClis":true,"lastCliUpdateUtc":"2030-01-12T05:12:01Z","left":-28.25,"future":{"x":[0,1e900,"🎵"]}})");
 #ifdef _WIN32
@@ -180,61 +192,74 @@ void configRoundTrip() {
 #endif
     legacy.setFlag(startup, true);
     legacy.setString(foreignStartup, "untouched");
-    Json a = Json::object();
-    a.set("provider", Json::str("codex"));
-    a.set("profileDir", Json::str(wideToUtf8(f.profile.wstring())));
-    a.set("futureId", Json::str("keep"));
+    Json accountRecord = Json::object();
+    accountRecord.set("provider", Json::str("codex"));
+    accountRecord.set("profileDir", Json::str(wideToUtf8(files.profile.wstring())));
+    accountRecord.set("futureId", Json::str("keep"));
     Json accounts = Json::array();
-    accounts.push(a);
+    accounts.push(accountRecord);
     accounts.push(Json::parse(R"({"provider":"antigravity","profileDir":""})"));
     legacy.set("accounts", std::move(accounts));
-    writeFileAtomic(f.config, legacy.dump());
-    AppConfig c = loadConfigFile(f.config);
-    require(c.launchAtStartup, "read this platform's startup preference");
-    c.launchAtStartup = false;
-    require(c.theme == "auto" && c.alwaysOnTop && !c.hidden && c.left == -28.25 && !c.top, "legacy defaults");
-    std::reverse(c.rows.begin(), c.rows.end());
-    c.theme = "light";
-    c.compact = true;
-    saveConfigFile(f.config, c);
-    auto saved = Json::parse(readFileBytes(f.config));
+    writeFileAtomic(files.config, legacy.dump());
+    AppConfig settings = loadConfigFile(files.config);
+    require(settings.launchAtStartup, "read this platform's startup preference");
+    settings.launchAtStartup = false;
+    require(settings.theme == "auto" && settings.alwaysOnTop && !settings.hidden && settings.left == -28.25 &&
+                !settings.top,
+            "legacy defaults");
+    std::reverse(settings.rows.begin(), settings.rows.end());
+    settings.theme = "light";
+    settings.compact = true;
+    saveConfigFile(files.config, settings);
+    auto saved = Json::parse(readFileBytes(files.config));
     require(!saved[startup].flag(true) && saved[foreignStartup].text() == "untouched",
-          "persist startup preference while preserving the other platform's key");
+            "persist startup preference while preserving the other platform's key");
     require(saved["future"].dump() == legacy["future"].dump() && saved["autoUpdateClis"].flag() &&
-              saved["lastCliUpdateUtc"].value == legacy["lastCliUpdateUtc"].value,
-          "preserve unknown settings");
+                saved["lastCliUpdateUtc"].value == legacy["lastCliUpdateUtc"].value,
+            "preserve unknown settings");
     require(saved["accounts"].items()[1]["futureId"].text() == "keep" &&
-              loadConfigFile(f.config).rows[0].account.provider == ProviderKind::Antigravity,
-          "nested data follows reordered account");
-    require(loadConfigFile(f.config).compact && loadConfigFile(f.config).theme == "light", "saved view preferences");
+                loadConfigFile(files.config).rows[0].account.provider == ProviderKind::Antigravity,
+            "nested data follows reordered account");
+    require(loadConfigFile(files.config).compact && loadConfigFile(files.config).theme == "light",
+            "saved view preferences");
     for (auto theme : {"auto", "dark", "light", "unknown"}) {
         saved.set("theme", Json::str(theme));
-        writeFileAtomic(f.config, saved.dump());
-        const auto config = loadConfigFile(f.config);
+        writeFileAtomic(files.config, saved.dump());
+        const auto config = loadConfigFile(files.config);
         require(config.theme == (std::string_view(theme) == "unknown" ? "auto" : theme),
-              "persist and normalize theme choices");
+                "persist and normalize theme choices");
     }
 }
+
 void opacityPreference() {
     require(parseConfigJson("{}").opacity == 88, "legacy configs default to 88% opacity");
-    struct Example { const char* value; int expected; };
+
+    struct Example {
+        const char* value;
+        int expected;
+    };
+
     for (const auto& [value, expected] :
-         {Example{"0", 0}, Example{"50", 50}, Example{"88", 88}, Example{"100", 100},
-          Example{"-10", 0}, Example{"150", 100}, Example{"49.5", 50}, Example{"49.49", 49},
-          Example{"1e50", 100}, Example{"1e900", 88}, Example{"null", 88}, Example{R"("50")", 88}}) {
+         {Example{"0", 0}, Example{"50", 50}, Example{"88", 88}, Example{"100", 100}, Example{"-10", 0},
+          Example{"150", 100}, Example{"49.5", 50}, Example{"49.49", 49}, Example{"1e50", 100},
+          Example{"1e900", 88}, Example{"null", 88}, Example{R"("50")", 88}}) {
         const auto config = parseConfigJson(std::string(R"({"future":7,"opacity":)") + value + "}");
         require(config.opacity == expected, "read rounded, bounded numeric opacity");
         const auto saved = serializeConfigJson(config);
         require(saved["opacity"].number(-1) == expected && saved["future"].number() == 7 &&
-                  parseConfigJson(saved.dump()).opacity == expected, "round-trip opacity and unknown settings");
+                    parseConfigJson(saved.dump()).opacity == expected,
+                "round-trip opacity and unknown settings");
     }
 }
+
 void compactCompatibility() {
-    Fixture f;
+    Fixture files;
+
     struct Example {
         const char* document;
         bool compact;
     };
+
     for (const auto& example :
          {Example{R"({})", false}, Example{R"({"collapsed":true})", true},
           Example{R"({"skin":"card","collapsed":true})", true},
@@ -245,21 +270,21 @@ void compactCompatibility() {
         auto fixture = Json::parse(example.document);
         fixture.set("future", Json::parse(R"({"layout":["keep",42]})"));
         fixture.set("accounts", Json::parse(R"([{"provider":"antigravity","profileDir":"","futureId":"keep"}])"));
-        writeFileAtomic(f.config, fixture.dump());
-        AppConfig c = loadConfigFile(f.config);
-        require(c.compact == example.compact && c.rows.size() == 1 &&
-                  c.rows.front().account.provider == ProviderKind::Antigravity,
-              "load the mode and account independently of the legacy skin value");
-        saveConfigFile(f.config, c);
-        const auto saved = Json::parse(readFileBytes(f.config));
+        writeFileAtomic(files.config, fixture.dump());
+        AppConfig settings = loadConfigFile(files.config);
+        require(settings.compact == example.compact && settings.rows.size() == 1 &&
+                    settings.rows.front().account.provider == ProviderKind::Antigravity,
+                "load the mode and account independently of the legacy skin value");
+        saveConfigFile(files.config, settings);
+        const auto saved = Json::parse(readFileBytes(files.config));
         require(saved["collapsed"].kind == Json::Boolean && saved["collapsed"].flag() == example.compact,
-              "save the compact preference as a collapsed boolean");
+                "save the compact preference as a collapsed boolean");
         const auto hasLegacyKey = [](const Json& json) { return json.contains("skin"); };
         require(hasLegacyKey(saved) == hasLegacyKey(fixture) && saved["skin"].dump() == fixture["skin"].dump() &&
-                  saved["future"].dump() == fixture["future"].dump() &&
-                  saved["accounts"].dump() == fixture["accounts"].dump(),
-              "mode save preserves accounts and unknown fields without creating a legacy key");
-        require(loadConfigFile(f.config).compact == example.compact, "reload the saved mode");
+                    saved["future"].dump() == fixture["future"].dump() &&
+                    saved["accounts"].dump() == fixture["accounts"].dump(),
+                "mode save preserves accounts and unknown fields without creating a legacy key");
+        require(loadConfigFile(files.config).compact == example.compact, "reload the saved mode");
     }
     const auto taskbarOnly = parseConfigJson(R"({"taskbar":true,"collapsed":true,"taskbarOffset":142.5})");
     require(taskbarOnly.taskbar && !taskbarOnly.compact && taskbarOnly.displayStyle() == DisplayStyle::Taskbar &&
@@ -278,122 +303,139 @@ void compactCompatibility() {
                 parseConfigJson(savedNormal.dump()).displayStyle() == DisplayStyle::Normal,
             "switching back to normal persists taskbar=false");
 }
+
 void legacyClaudeProfiles() {
-    Fixture f;
+    Fixture files;
     const auto local = defaultProfileDir(ProviderKind::Claude);
     auto accounts = Json::parse(R"([{"Provider":"Claude","ProfileDir":"","futureId":7},
         {"provider":"antigravity","profileDir":""},{"provider":"claude","profileDir":""}])");
     auto entries = accounts.items();
-    entries[0].setString("ProfileDir", wideToUtf8(f.profile.wstring()));
+    entries[0].setString("ProfileDir", wideToUtf8(files.profile.wstring()));
     entries[2].setString("profileDir", wideToUtf8(local));
     accounts.push(entries[0]);
     auto legacy = Json::object();
     legacy.set("accounts", accounts);
-    writeFileAtomic(f.config, legacy.dump());
-    auto config = loadConfigFile(f.config);
+    writeFileAtomic(files.config, legacy.dump());
+    auto config = loadConfigFile(files.config);
     require(config.rows.size() == 2 && config.rows.front().account == AccountSpec{ProviderKind::Claude, local} &&
-              config.rows.back().account.provider == ProviderKind::Antigravity,
-          "legacy Claude profiles collapse to the desktop account in their first slot");
-    saveConfigFile(f.config, config);
-    const auto saved = Json::parse(readFileBytes(f.config));
+                config.rows.back().account.provider == ProviderKind::Antigravity,
+            "legacy Claude profiles collapse to the desktop account in their first slot");
+    saveConfigFile(files.config, config);
+    const auto saved = Json::parse(readFileBytes(files.config));
     require(saved["accounts"].items().size() == 2 && saved["accounts"].items()[0]["futureId"].number() == 7 &&
-              saved["accounts"].items()[0]["profileDir"].text() == wideToUtf8(local) &&
-              loadConfigFile(f.config).rows.size() == 2, "Claude migration survives settings save and reload");
-    accounts.items()[2].setString("profileDir", wideToUtf8((f.root / L"outside").wstring()));
+                saved["accounts"].items()[0]["profileDir"].text() == wideToUtf8(local) &&
+                loadConfigFile(files.config).rows.size() == 2,
+            "Claude migration survives settings save and reload");
+    accounts.items()[2].setString("profileDir", wideToUtf8((files.root / L"outside").wstring()));
     legacy.set("accounts", accounts);
-    writeFileAtomic(f.config, legacy.dump());
-    rejects([&] { loadConfigFile(f.config); }, "migration validates even discarded Claude profiles");
+    writeFileAtomic(files.config, legacy.dump());
+    rejects([&] { loadConfigFile(files.config); }, "migration validates even discarded Claude profiles");
 }
+
 void invalidProfile() {
-    Fixture f;
-    require(ownedProfilePath(f.root.wstring(), f.profile.wstring()), "fresh owned profile");
-    require(!ownedProfilePath(f.root.wstring(), (f.root / L"unrelated" / f.profile.filename()).wstring()), "reject external directory");
-    require(!ownedProfilePath(f.root.wstring(), (f.root / L"profiles" / L"default").wstring()), "reject non-GUID directory");
-    auto dir = f.root / L"profiles";
+    Fixture files;
+    require(ownedProfilePath(files.root.wstring(), files.profile.wstring()), "fresh owned profile");
+    require(
+        !ownedProfilePath(files.root.wstring(), (files.root / L"unrelated" / files.profile.filename()).wstring()),
+        "reject external directory");
+    require(!ownedProfilePath(files.root.wstring(), (files.root / L"profiles" / L"default").wstring()),
+            "reject non-GUID directory");
+    auto dir = files.root / L"profiles";
     fs::create_directory(dir);
-    auto external = f.root / L"external";
+    auto external = files.root / L"external";
     fs::create_directory(external);
     {
-        makeJunction(f.profile, external);
+        makeJunction(files.profile, external);
+
         struct JunctionCleanup {
             const fs::path& link;
-            ~JunctionCleanup() { std::error_code ignored; fs::remove(link, ignored); }
-        } junction{f.profile};
-        require(fs::equivalent(f.profile, external), "fixture junction resolves to its synthetic target");
-        require(!ownedProfilePath(f.root.wstring(), f.profile.wstring()) && !isSafeIsolatedPath((f.profile / L"auth.json").wstring()),
-              "refuse linked ancestor");
-        Json a = Json::object();
-        a.set("provider", Json::str("codex"));
-        a.set("profileDir", Json::str(wideToUtf8(f.profile.wstring())));
+
+            ~JunctionCleanup() {
+                std::error_code ignored;
+                fs::remove(link, ignored);
+            }
+        } junction{files.profile};
+
+        require(fs::equivalent(files.profile, external), "fixture junction resolves to its synthetic target");
+        require(!ownedProfilePath(files.root.wstring(), files.profile.wstring()) &&
+                    !isSafeIsolatedPath((files.profile / L"auth.json").wstring()),
+                "refuse linked ancestor");
+        Json accountRecord = Json::object();
+        accountRecord.set("provider", Json::str("codex"));
+        accountRecord.set("profileDir", Json::str(wideToUtf8(files.profile.wstring())));
         Json accounts = Json::array();
-        accounts.push(std::move(a));
+        accounts.push(std::move(accountRecord));
         Json config = Json::object();
         config.set("accounts", std::move(accounts));
-        writeFileAtomic(f.config, config.dump());
-        rejects([&] { loadConfigFile(f.config); }, "reject reparse-point account in config");
+        writeFileAtomic(files.config, config.dump());
+        rejects([&] { loadConfigFile(files.config); }, "reject reparse-point account in config");
     }
-    writeFileAtomic(f.config, R"({"accounts":[{"provider":"antigravity","profileDir":"unexpected"}]})");
-    rejects([&] { loadConfigFile(f.config); }, "refuse malformed local provider path");
+    writeFileAtomic(files.config, R"({"accounts":[{"provider":"antigravity","profileDir":"unexpected"}]})");
+    rejects([&] { loadConfigFile(files.config); }, "refuse malformed local provider path");
     writeFileAtomic(
-        f.config,
+        files.config,
         R"({"accounts":[{"provider":"antigravity","profileDir":""},{"provider":"antigravity","profileDir":""}]})");
-    rejects([&] { loadConfigFile(f.config); }, "reject duplicate local provider");
+    rejects([&] { loadConfigFile(files.config); }, "reject duplicate local provider");
 }
+
 void cacheCompatibility() {
-    Fixture f;
-    auto path = (f.root / L"cache.json").wstring();
-    AppConfig c;
-    c.rows.push_back({{ProviderKind::Antigravity, {}}, {}});
+    Fixture files;
+    auto path = (files.root / L"cache.json").wstring();
+    AppConfig settings;
+    settings.rows.push_back({{ProviderKind::Antigravity, {}}, {}});
     writeFileAtomic(
         path,
         R"([{"Account":{"Provider":2,"ProfileDir":""},"Windows":[{"Name":"Gemini Week","UsedPercent":40.5,"ResetsAt":"2030-01-02T01:00:00.1234567+01:00"}],"Tier":"Ultra","Email":"demo@example.com","FetchedAt":"2030-01-01T00:00:00Z","Resets":{"Count":1,"Expiries":["2030-01-21T00:00:00Z"]}}])");
-    loadCacheFile(path, c);
-    const auto& q = c.rows[0].quota;
-    require(q.tier == "Ultra" && q.fetchedEpoch == 1893456000 && q.windows.size() == 1 &&
-              q.windows[0].resetEpoch == 1893542400 && q.resetExpiries.size() == 1 && q.savedResets == 1,
-          "read legacy cache");
-    require(!isQuotaStale(q, q.fetchedEpoch + 900) && isQuotaStale(q, q.fetchedEpoch + 901),
-          "fifteen minute freshness");
-    saveCacheFile(path, c);
+    loadCacheFile(path, settings);
+    const auto& quota = settings.rows[0].quota;
+    require(quota.tier == "Ultra" && quota.fetchedEpoch == 1893456000 && quota.windows.size() == 1 &&
+                quota.windows[0].resetEpoch == 1893542400 && quota.resetExpiries.size() == 1 &&
+                quota.savedResets == 1,
+            "read legacy cache");
+    require(!isQuotaStale(quota, quota.fetchedEpoch + 900) && isQuotaStale(quota, quota.fetchedEpoch + 901),
+            "fifteen minute freshness");
+    saveCacheFile(path, settings);
     auto written = Json::parse(readFileBytes(path));
     require(written.items()[0]["Account"]["Provider"].number(-1) == 2 &&
-              written.items()[0]["Account"]["ProfileDir"].kind == Json::String,
-          "legacy cache write shape");
+                written.items()[0]["Account"]["ProfileDir"].kind == Json::String,
+            "legacy cache write shape");
     const auto& entry = written.items()[0];
     require(entry["Tier"].text() == "Ultra" && entry["Email"].text() == "demo@example.com" &&
-              entry["FetchedAt"].text() == "2030-01-01T00:00:00Z" &&
-              entry["Windows"].items()[0]["UsedPercent"].number() == 40.5 &&
-              entry["Windows"].items()[0]["ResetsAt"].text() == "2030-01-02T00:00:00Z" &&
-              entry["Resets"]["Count"].number() == 1 &&
-              entry["Resets"]["Expiries"].items()[0].text() == "2030-01-21T00:00:00Z",
-          "legacy cache value round trip");
+                entry["FetchedAt"].text() == "2030-01-01T00:00:00Z" &&
+                entry["Windows"].items()[0]["UsedPercent"].number() == 40.5 &&
+                entry["Windows"].items()[0]["ResetsAt"].text() == "2030-01-02T00:00:00Z" &&
+                entry["Resets"]["Count"].number() == 1 &&
+                entry["Resets"]["Expiries"].items()[0].text() == "2030-01-21T00:00:00Z",
+            "legacy cache value round trip");
     written.items()[0].set("Account", Json::parse(R"({"provider":"antigravity","profileDir":""})"));
     writeFileAtomic(path, written.dump());
-    c.rows[0].quota = {};
-    loadCacheFile(path, c);
-    require(c.rows[0].quota.email == "demo@example.com", "read camel-case cache account");
-    c.rows.clear();
-    saveCacheFile(path, c);
+    settings.rows[0].quota = {};
+    loadCacheFile(path, settings);
+    require(settings.rows[0].quota.email == "demo@example.com", "read camel-case cache account");
+    settings.rows.clear();
+    saveCacheFile(path, settings);
     require(Json::parse(readFileBytes(path)).items().empty(), "evict deleted accounts");
 }
+
 void atomicWrite() {
-    Fixture f;
-    writeFileAtomic(f.config, "previous");
+    Fixture files;
+    writeFileAtomic(files.config, "previous");
     {
 #ifdef _WIN32
-        KernelHandle lock(CreateFileW(f.config.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+        KernelHandle lock(CreateFileW(files.config.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
                                       FILE_ATTRIBUTE_NORMAL, nullptr));
         require(lock.value != INVALID_HANDLE_VALUE, "fixture lock");
-        rejects([&] { writeFileAtomic(f.config, "overwrite"); }, "replacement must honor sharing");
+        rejects([&] { writeFileAtomic(files.config, "overwrite"); }, "replacement must honor sharing");
 #else
-        auto link = f.root / "linked.json";
-        fs::create_symlink(f.config, link);
+        auto link = files.root / "linked.json";
+        fs::create_symlink(files.config, link);
         rejects([&] { writeFileAtomic(link.wstring(), "overwrite"); }, "replacement must reject a symlink");
         fs::remove(link);
 #endif
     }
-    require(readFileBytes(f.config) == "previous", "failed replace kept old data");
-    require(std::distance(fs::directory_iterator(f.root), fs::directory_iterator{}) == 1, "clean failed temporary");
+    require(readFileBytes(files.config) == "previous", "failed replace kept old data");
+    require(std::distance(fs::directory_iterator(files.root), fs::directory_iterator{}) == 1,
+            "clean failed temporary");
     const std::string first(64000, 'a'), second(64000, 'b');
     for (int iteration = 0; iteration < 32; ++iteration) {
         std::promise<void> ready, start;
@@ -402,35 +444,36 @@ void atomicWrite() {
         auto another = std::async(std::launch::async, [&] {
             ready.set_value();
             startWriting.wait();
-            writeFileAtomic(f.config, first);
+            writeFileAtomic(files.config, first);
         });
         workerReady.wait();
         start.set_value();
-        writeFileAtomic(f.config, second);
+        writeFileAtomic(files.config, second);
         another.get();
-        const auto data = readFileBytes(f.config);
+        const auto data = readFileBytes(files.config);
         require(data == first || data == second, "concurrent writes keep one complete result");
     }
-    require(std::distance(fs::directory_iterator(f.root), fs::directory_iterator{}) == 1,
-          "concurrent writes leave no temporary files");
+    require(std::distance(fs::directory_iterator(files.root), fs::directory_iterator{}) == 1,
+            "concurrent writes leave no temporary files");
 }
 
 void filesystemContracts() {
-    Fixture f;
-    const auto root = parentPath(f.config);
+    Fixture files;
+    const auto root = parentPath(files.config);
     const auto tree = joinPath(root, L"tree");
     const auto directory = joinPath(tree, L"資料🎵");
     const auto file = joinPath(directory, L"音.曲");
     createDirectories(tree);
     require(createNewDirectory(directory), "create a Unicode directory");
     writeFileAtomic(file, "123");
-    require(directoryExists(directory) && !fileExists(directory) && fileExists(file) &&
-              !directoryExists(file) && fileSize(file) == 3, "query Unicode file and directory paths");
+    require(directoryExists(directory) && !fileExists(directory) && fileExists(file) && !directoryExists(file) &&
+                fileSize(file) == 3,
+            "query Unicode file and directory paths");
     rejects([&] { fileSize(directory); }, "reject size of a directory");
 
     const auto nulSuffix = std::wstring(1, L'\0') + L"suffix";
-    for (const auto& invalid : {std::wstring{}, file + nulSuffix, directory + nulSuffix,
-                                file + static_cast<wchar_t>(0xd800)}) {
+    for (const auto& invalid :
+         {std::wstring{}, file + nulSuffix, directory + nulSuffix, file + static_cast<wchar_t>(0xd800)}) {
         require(!fileExists(invalid) && !directoryExists(invalid), "reject invalid paths for queries");
         rejects([&] { fileSize(invalid); }, "reject invalid paths for size");
     }
@@ -448,64 +491,68 @@ void filesystemContracts() {
     const auto target = joinPath(root, L"target");
     const auto sentinel = joinPath(target, L"keep");
     writeFileAtomic(sentinel, "retained");
-    makeJunction(f.root / "tree" / "link", f.root / "target");
+    makeJunction(files.root / "tree" / "link", files.root / "target");
     removeTemporaryTree(joinPath(joinPath(tree, L"link"), L"keep"));
     removeTemporaryTree(tree);
     require(!directoryExists(tree) && readFileBytes(sentinel) == "retained",
-          "cleanup removes the tree and its link without touching the linked target");
+            "cleanup removes the tree and its link without touching the linked target");
 }
 
 void isolatedOptions() {
-    Fixture f;
+    Fixture files;
     const auto parse = [](std::vector<std::wstring> args) {
         std::vector<wchar_t*> pointers;
-        for (auto& arg : args) pointers.push_back(arg.data());
+        for (auto& arg : args)
+            pointers.push_back(arg.data());
         return parseAppOptions(static_cast<int>(pointers.size()), pointers.data());
     };
     rejects([&] { parse({L"q", L"--isolated"}); }, "isolated startup requires a config path");
-    rejects([&] { parse({L"q", L"--config", f.config}); }, "custom config requires isolated startup");
+    rejects([&] { parse({L"q", L"--config", files.config}); }, "custom config requires isolated startup");
 #ifdef _WIN32
-    const auto options = parse({L"q", L"--config", f.config, L"--isolated", L"--no-tray"});
-    require(options.isolated && options.noTray && options.config == f.config, "parse isolated config and tray flags");
-    const auto cache = joinPath(parentPath(f.config), L"CACHE.JSON");
+    const auto options = parse({L"q", L"--config", files.config, L"--isolated", L"--no-tray"});
+    require(options.isolated && options.noTray && options.config == files.config,
+            "parse isolated config and tray flags");
+    const auto cache = joinPath(parentPath(files.config), L"CACHE.JSON");
     rejects([&] { parse({L"q", L"--isolated", L"--config", cache}); }, "reject the isolated cache as a config");
 #endif
 }
 
 void timestampsAndLabels() {
     require(formatIsoTimestamp(parseIsoTimestamp("2030-01-01T01:01:45.123+01:00")) == "2030-01-01T00:01:45Z",
-          "offset timestamp");
+            "offset timestamp");
     require(parseIsoTimestamp("2030-02-30T10:00:00Z") == 0 && parseIsoTimestamp("2030-02-01T10:00:00+2:00") == 0,
-          "reject invalid time");
-    AppConfig c;
+            "reject invalid time");
+    AppConfig settings;
     AccountRow first{{ProviderKind::Codex, {}}, {}};
     first.quota.email = "Studio@example.com";
-    c.rows.push_back(first);
-    require(shortAccountLabel(c.rows, 0) == "Studio", "unique local-part label");
+    settings.rows.push_back(first);
+    require(shortAccountLabel(settings.rows, 0) == "Studio", "unique local-part label");
     AccountRow second{{ProviderKind::Claude, {}}, {}};
     second.quota.email = "studio@work.dev";
-    c.rows.push_back(second);
-    require(shortAccountLabel(c.rows, 0) == "Studio@example.com" &&
-              shortAccountLabel(c.rows, 1) == "studio@work.dev",
-          "ambiguous local parts");
-    c.rows[1].account.provider = ProviderKind::Antigravity;
-    c.rows[1].quota.email = "studio@EXAMPLE.com";
-    require(shortAccountLabel(c.rows, 0) == "Studio" && shortAccountLabel(c.rows, 1) == "studio",
-          "the same address on two providers keeps its short label");
+    settings.rows.push_back(second);
+    require(shortAccountLabel(settings.rows, 0) == "Studio@example.com" &&
+                shortAccountLabel(settings.rows, 1) == "studio@work.dev",
+            "ambiguous local parts");
+    settings.rows[1].account.provider = ProviderKind::Antigravity;
+    settings.rows[1].quota.email = "studio@EXAMPLE.com";
+    require(shortAccountLabel(settings.rows, 0) == "Studio" && shortAccountLabel(settings.rows, 1) == "studio",
+            "the same address on two providers keeps its short label");
 }
+
 void themePreference() {
-    AppConfig c;
-    require(c.lightTheme(true) && !c.lightTheme(false), "Auto follows app theme");
-    c.theme = "dark";
-    require(!c.lightTheme(true), "Dark overrides light system");
-    c.theme = "light";
-    require(c.lightTheme(false), "Light overrides dark system");
+    AppConfig settings;
+    require(settings.lightTheme(true) && !settings.lightTheme(false), "Auto follows app theme");
+    settings.theme = "dark";
+    require(!settings.lightTheme(true), "Dark overrides light system");
+    settings.theme = "light";
+    require(settings.lightTheme(false), "Light overrides dark system");
 }
 
 void coreContracts() {
     const std::string unicode = "A\xE6\x97\xA5\xF0\x9F\x8E\xB5";
     const auto wide = utf8ToWide(unicode);
-    require(wideToUtf8(wide) == unicode && wide.size() == (sizeof(wchar_t) == 2 ? 4 : 3), "UTF-8 and UTF-16 supplementary round trip");
+    require(wideToUtf8(wide) == unicode && wide.size() == (sizeof(wchar_t) == 2 ? 4 : 3),
+            "UTF-8 and UTF-16 supplementary round trip");
     try {
         utf8ToWide("\xed\xa0\x80");
         throw std::logic_error("Accepted UTF-8 encoded surrogate");
@@ -563,16 +610,20 @@ void typedWorker() {
     const HWND window =
         CreateWindowExW(0, L"STATIC", nullptr, 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
     require(window != nullptr, "Worker message window");
+
     struct Cleanup {
         HWND window;
+
         ~Cleanup() { DestroyWindow(window); }
     } cleanup{window};
+
     WorkerQueue queue;
     const auto home = joinPath(temporaryDirectory(), L"quota-worker-" + randomPathId());
     const AccountSpec invalid{ProviderKind::Codex, joinPath(home, L"outside")};
     queue.start(window, FetchResult{invalid, home, false, false, {}});
     require(queue.fetching() && queue.fetching(invalid) && !queue.fetching({invalid.provider, home}) &&
-                queue.mergeRefresh(invalid, true), "query and merge a refresh while queued");
+                queue.mergeRefresh(invalid, true),
+            "query and merge a refresh while queued");
     auto message = queue.finish(receiveWorkerMessage(window));
     auto* result = message ? std::get_if<FetchResult>(&*message) : nullptr;
     require(result && result->repeatManual && result->quota.error == "Invalid profile" && queue.empty() &&

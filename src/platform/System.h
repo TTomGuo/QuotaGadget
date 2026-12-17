@@ -17,7 +17,9 @@ class TrayIcon {
 public:
     void update(HWND window, UINT dpi, UINT message, bool light, const wchar_t* tip);
     void remove(HWND window);
+
     void reset() noexcept { installed = false; }
+
     explicit operator bool() const noexcept { return installed; }
 
 private:

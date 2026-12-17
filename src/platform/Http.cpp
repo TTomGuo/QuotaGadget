@@ -8,9 +8,9 @@ namespace {
 using WinHttpHandle = UniqueHandle<HINTERNET, WinHttpCloseHandle>;
 
 RawHttpReply request(const wchar_t* host, const std::wstring& path, const std::wstring& headers,
-                  const std::string& body, CancelToken stop, INTERNET_PORT port = 443, bool tls = true,
-                  bool local = false, bool redirects = false, size_t cap = 4 * 1024 * 1024,
-                  int timeout = 8000, int64_t budget = 20000) {
+                     const std::string& body, CancelToken stop, INTERNET_PORT port = 443, bool tls = true,
+                     bool local = false, bool redirects = false, size_t cap = 4 * 1024 * 1024, int timeout = 8000,
+                     int64_t budget = 20000) {
     const auto deadline = steadyMillis() + budget;
     if (stop.stop_requested() || (!local && !tls)) return {};
     WinHttpHandle session{WinHttpOpen(L"QuotaGadget/1",
@@ -20,12 +20,14 @@ RawHttpReply request(const wchar_t* host, const std::wstring& path, const std::w
     WinHttpHandle conn{WinHttpConnect(session.value, host, port, 0)};
     if (!conn.value) return {};
     const auto method = cap == 0 ? L"HEAD" : body.empty() ? L"GET" : L"POST";
-    WinHttpHandle req{WinHttpOpenRequest(conn.value, method, path.c_str(), nullptr,
-                                         nullptr, nullptr, tls ? WINHTTP_FLAG_SECURE : 0)};
+    WinHttpHandle req{WinHttpOpenRequest(conn.value, method, path.c_str(), nullptr, nullptr, nullptr,
+                                         tls ? WINHTTP_FLAG_SECURE : 0)};
     if (!req) return {};
     DWORD policy = WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP;
-    if (redirects && !WinHttpSetOption(req.value, WINHTTP_OPTION_REDIRECT_POLICY, &policy, sizeof(policy))) return {};
-    DWORD off = (redirects ? 0 : WINHTTP_DISABLE_REDIRECTS) | WINHTTP_DISABLE_COOKIES | WINHTTP_DISABLE_AUTHENTICATION;
+    if (redirects && !WinHttpSetOption(req.value, WINHTTP_OPTION_REDIRECT_POLICY, &policy, sizeof(policy)))
+        return {};
+    DWORD off =
+        (redirects ? 0 : WINHTTP_DISABLE_REDIRECTS) | WINHTTP_DISABLE_COOKIES | WINHTTP_DISABLE_AUTHENTICATION;
     if (!WinHttpSetOption(req.value, WINHTTP_OPTION_DISABLE_FEATURE, &off, sizeof(off))) return {};
     if (local && tls) {
         // The loopback daemon signs its own certificate. Keep expiry and hostname validation.
@@ -37,36 +39,38 @@ RawHttpReply request(const wchar_t* host, const std::wstring& path, const std::w
                             body.empty() ? nullptr : const_cast<char*>(body.data()), size, size, 0) ||
         stop.stop_requested() || !WinHttpReceiveResponse(req.value, nullptr))
         return {};
-    RawHttpReply r;
-    DWORD bytes = sizeof(r.status);
-    if (!WinHttpQueryHeaders(req.value, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, nullptr, &r.status,
-                             &bytes, nullptr) ||
-        r.status < 200 || r.status >= 300)
-        return r;
+    RawHttpReply reply;
+    DWORD bytes = sizeof(reply.status);
+    if (!WinHttpQueryHeaders(req.value, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, nullptr,
+                             &reply.status, &bytes, nullptr) ||
+        reply.status < 200 || reply.status >= 300)
+        return reply;
     if (cap == 0) {
         bytes = 0;
         if (WinHttpQueryOption(req.value, WINHTTP_OPTION_URL, nullptr, &bytes) ||
-            GetLastError() != ERROR_INSUFFICIENT_BUFFER || !bytes) return {};
+            GetLastError() != ERROR_INSUFFICIENT_BUFFER || !bytes)
+            return {};
         std::wstring url(bytes / sizeof(wchar_t), L'\0');
         if (!WinHttpQueryOption(req.value, WINHTTP_OPTION_URL, url.data(), &bytes)) return {};
-        r.finalUrl = wideToUtf8(url.c_str());
-        return r;
+        reply.finalUrl = wideToUtf8(url.c_str());
+        return reply;
     }
     char chunk[8192];
     do {
         if (stop.stop_requested() || steadyMillis() >= deadline ||
-            !WinHttpReadData(req.value, chunk, sizeof(chunk), &bytes) || bytes > cap - r.body.size())
+            !WinHttpReadData(req.value, chunk, sizeof(chunk), &bytes) || bytes > cap - reply.body.size())
             return {};
-        r.body.append(chunk, bytes);
+        reply.body.append(chunk, bytes);
     } while (bytes);
-    return r;
+    return reply;
 }
 } // namespace
 
 RawHttpReply httpsGetRaw(std::wstring_view url, const std::wstring& headers, size_t cap, CancelToken stop,
                          int timeout, int64_t budget) {
     if (!url.starts_with(L"https://")) return {};
-    URL_COMPONENTS parts{sizeof(URL_COMPONENTS)};
+    URL_COMPONENTS parts{};
+    parts.dwStructSize = sizeof(parts);
     parts.dwHostNameLength = parts.dwUrlPathLength = parts.dwExtraInfoLength = static_cast<DWORD>(-1);
     if (!WinHttpCrackUrl(url.data(), static_cast<DWORD>(url.size()), 0, &parts)) return {};
     std::wstring path(parts.lpszUrlPath, parts.dwUrlPathLength);
@@ -82,7 +86,8 @@ HttpReply httpsRequest(const wchar_t* host, const std::wstring& path, const std:
 
 HttpReply loopbackRequest(unsigned short port, bool tls, const std::wstring& path, const std::wstring& headers,
                           const std::string& body, CancelToken stop) {
-    return request(L"127.0.0.1", path, headers, body, stop, port, tls, true, false, 4 * 1024 * 1024, 1500, 4000).json();
+    return request(L"127.0.0.1", path, headers, body, stop, port, tls, true, false, 4 * 1024 * 1024, 1500, 4000)
+        .json();
 }
 
 } // namespace qg

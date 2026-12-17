@@ -9,12 +9,15 @@ bool trackMouse(HWND window, DWORD flags);
 class PopupHost {
 public:
     bool ownsPointWindow(HWND target) const { return window && target == window; }
+
     bool visible() const noexcept { return showing; }
 
 protected:
     ~PopupHost();
-    template<class Popup> static LRESULT CALLBACK proc(HWND, UINT, WPARAM, LPARAM) noexcept;
+    template <class Popup> static LRESULT CALLBACK proc(HWND, UINT, WPARAM, LPARAM) noexcept;
+
     bool repaint() { return !showing || surface.restoreFrame(window); }
+
     HWND window{};
     Surface surface;
     bool showing = false;
@@ -30,9 +33,14 @@ private:
     LRESULT message(UINT, WPARAM, LPARAM);
 };
 
-namespace test { void windowChrome(); void popupMouseActions(); void resetMenuFixture(const std::wstring&, const AccountSpec&); }
+namespace test {
+void windowChrome();
+void popupMouseActions();
+void resetMenuFixture(const std::wstring&, const AccountSpec&);
+} // namespace test
 
-RECT placePopupMenuRect(RECT work, POINT anchor, SIZE size, LONG gap, bool tray, const RECT* compactCard = nullptr);
+RECT placePopupMenuRect(RECT work, POINT anchor, SIZE size, LONG gap, bool tray,
+                        const RECT* compactCard = nullptr);
 int stepMenuIndex(const MenuItems&, int active, WPARAM key);
 
 class PopupMenuWindow : public PopupHost {
@@ -48,7 +56,9 @@ private:
     friend void test::windowChrome();
     friend void test::popupMouseActions();
     friend void test::resetMenuFixture(const std::wstring&, const AccountSpec&);
+
     bool repaint() { return !showing || surface.paint(window, layout, dpi, surface.isLayered()); }
+
     Layout layout;
     MenuItems items{};
     HWND owner{};

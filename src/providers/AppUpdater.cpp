@@ -12,6 +12,7 @@ bool hasAsset(const Json& release, std::string_view name, std::string_view url) 
     }
     return found;
 }
+
 std::string_view checksum(std::string_view lines) {
     std::string_view result;
     while (!lines.empty()) {
@@ -20,21 +21,24 @@ std::string_view checksum(std::string_view lines) {
         lines.remove_prefix(end == lines.npos ? lines.size() : end + 1);
         if (line.ends_with('\r')) line.remove_suffix(1);
         if (line.size() < 66 || line[64] != ' ' || (line[65] != ' ' && line[65] != '*') ||
-            line.substr(66) != assetName) continue;
+            line.substr(66) != assetName)
+            continue;
         if (!result.empty()) return {};
         result = line.substr(0, 64);
         if (result.find_first_not_of("0123456789abcdefABCDEF") != result.npos) return {};
     }
     return result;
 }
-}
+} // namespace
+
 Result run(CancelToken stop, const std::wstring& target, decltype(&httpsGetRaw) get) {
     auto fetch = [&](std::wstring_view url, size_t cap, const wchar_t* headers = L"") {
         if (stop.stop_requested()) return RawHttpReply{};
         return get(url, headers, cap, stop, 15000, 60000);
     };
     auto release = fetch(L"https://api.github.com/repos/TTomGuo/QuotaGadget/releases/latest", 262144,
-                         L"Accept: application/vnd.github+json").json();
+                         L"Accept: application/vnd.github+json")
+                       .json();
     std::string tag;
     if (release.status == 403 || release.status == 429) {
         auto page = fetch(L"https://github.com/TTomGuo/QuotaGadget/releases/latest", 0);
@@ -53,8 +57,9 @@ Result run(CancelToken stop, const std::wstring& target, decltype(&httpsGetRaw) 
     if (compareSemVer(version, appVersion) <= 0) return Result::Current;
     const auto base = "https://github.com/TTomGuo/QuotaGadget/releases/download/" + tag + "/";
     const auto sums = base + "SHA256SUMS.txt", asset = base + std::string(assetName);
-    if (release.status == 200 && (!hasAsset(release.data, "SHA256SUMS.txt", sums) ||
-                                  !hasAsset(release.data, assetName, asset))) return Result::Failed;
+    if (release.status == 200 &&
+        (!hasAsset(release.data, "SHA256SUMS.txt", sums) || !hasAsset(release.data, assetName, asset)))
+        return Result::Failed;
     AppInstall stage(target);
     if (!stage.prepare()) return Result::NotWritable;
     auto manifest = fetch(utf8ToWide(sums), 65536);
@@ -69,10 +74,10 @@ Result run(CancelToken stop, const std::wstring& target, decltype(&httpsGetRaw) 
     if (!sha256(binary.body, digest)) return Result::Failed;
     constexpr char hex[] = "0123456789abcdef";
     for (size_t i = 0; i < hash.size(); ++i) {
-        char c = hash[i];
-        if (c >= 'A' && c <= 'F') c += 'a' - 'A';
-        if (c != hex[(digest[i / 2] >> (i % 2 ? 0 : 4)) & 15]) return Result::Failed;
+        char digit = hash[i];
+        if (digit >= 'A' && digit <= 'F') digit += 'a' - 'A';
+        if (digit != hex[(digest[i / 2] >> (i % 2 ? 0 : 4)) & 15]) return Result::Failed;
     }
     return stage.replace(binary.body, stop) ? Result::Installed : Result::Failed;
 }
-}
+} // namespace qg::appUpdate

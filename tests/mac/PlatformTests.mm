@@ -11,32 +11,40 @@ namespace {
 struct Fixture {
     std::wstring root = joinPath(temporaryDirectory(), L"quota-fixture-" + randomPathId());
     std::optional<std::string> oldHome;
+
     Fixture() {
         if (auto original = getenv("HOME")) oldHome = original;
         createDirectories(root);
         require(setenv("HOME", wideToUtf8(root).c_str(), 1) == 0, "set fixture home");
     }
+
     ~Fixture() {
-        if (oldHome) setenv("HOME", oldHome->c_str(), 1);
-        else unsetenv("HOME");
+        if (oldHome)
+            setenv("HOME", oldHome->c_str(), 1);
+        else
+            unsetenv("HOME");
         removeTemporaryTree(root);
     }
 };
+
 AppOptions options(std::vector<std::wstring> args) {
     std::vector<wchar_t*> argv;
-    for (auto& arg : args) argv.push_back(arg.data());
+    for (auto& arg : args)
+        argv.push_back(arg.data());
     return parseAppOptions(static_cast<int>(argv.size()), argv.data());
 }
-void filesAndFlags(const Fixture& f) {
-    const auto data = joinPath(f.root, L"fixture data");
+
+void filesAndFlags(const Fixture& fixture) {
+    const auto data = joinPath(fixture.root, L"fixture data");
     const auto path = joinPath(data, L"settings.json");
     auto isolated = options({L"QuotaGadget", L"--isolated", L"--config", path, L"--no-tray"});
     require(isolated.isolated && isolated.noTray && isolated.config == path, "parse isolated startup");
-    require(options({L"QuotaGadget"}).config == joinPath(f.root, L"Library/Application Support/QuotaGadget/accounts.json"),
+    require(options({L"QuotaGadget"}).config ==
+                joinPath(fixture.root, L"Library/Application Support/QuotaGadget/accounts.json"),
             "default Application Support path");
     rejects([&] { options({L"q", L"--no-tray"}); }, "reject invisible normal launch");
     rejects([&] { options({L"q", L"--config", path}); }, "require isolated config flag");
-    rejects([&] { options({L"q", L"--isolated", L"--config", joinPath(f.root, L".codex/auth.json")}); },
+    rejects([&] { options({L"q", L"--isolated", L"--config", joinPath(fixture.root, L".codex/auth.json")}); },
             "reject default credential destination");
     rejects([&] { options({L"q", L"--isolated", L"--config", joinPath(data, L"CACHE.JSON")}); },
             "reject cache path collision");
@@ -70,18 +78,21 @@ void filesAndFlags(const Fixture& f) {
     const auto joined = joinPath(data, L"link");
     require(symlink(wideToUtf8(path).c_str(), wideToUtf8(joined).c_str()) == 0, "make leaf symlink");
     rejects([&] { writeFileAtomic(joined, "discard"); }, "reject symlink destination");
-    require(!fileExists(joinPath(profile, L"entry")) && Json::parse(readFileBytes(path))["future"].text() == "kept",
+    require(!fileExists(joinPath(profile, L"entry")) &&
+                Json::parse(readFileBytes(path))["future"].text() == "kept",
             "preserve targets of rejected writes");
 }
-void childProcesses(const Fixture& f) {
-    auto cli = joinPath(f.root, L"fixture CLI");
+
+void childProcesses(const Fixture& fixture) {
+    auto cli = joinPath(fixture.root, L"fixture CLI");
     auto script = [&](std::string_view source) {
         writeFileAtomic(cli, std::string("#!/bin/sh\n") + std::string(source));
         require(!chmod(wideToUtf8(cli).c_str(), 0700), "make fixture executable");
     };
     script("printf '%s|%s|%s' \"$QG_INPUT\" \"$PWD\" \"$PATH\"\n");
-    auto env = runHiddenProcess(cli, ProcessMode::Usage, f.root, {{L"QG_INPUT", L"value with space"}}, L"", {});
-    require(env && env->starts_with("value with space|" + wideToUtf8(f.root) + "|") &&
+    auto env =
+        runHiddenProcess(cli, ProcessMode::Usage, fixture.root, {{L"QG_INPUT", L"value with space"}}, L"", {});
+    require(env && env->starts_with("value with space|" + wideToUtf8(fixture.root) + "|") &&
                 env->find("/opt/homebrew/bin") != env->npos && env->find("/.volta/bin") != env->npos,
             "child executable path, cwd and Finder environment");
     script(R"(read -r first
@@ -92,30 +103,35 @@ read -r second
 printf '%s\n' '{"id":2,"result":{"answer":42}}'
 )");
     const RpcHandshake rpc{"hello", [](const Json& json, const std::wstring&) -> std::optional<std::string> {
-        if (json["ok"].flag()) return "query";
-        return {};
-    }};
-    auto answer = runHiddenProcess(cli, ProcessMode::Usage, f.root, {}, L"", {}, steadyMillis() + 5000, &rpc);
+                               if (json["ok"].flag()) return "query";
+                               return {};
+                           }};
+    auto answer =
+        runHiddenProcess(cli, ProcessMode::Usage, fixture.root, {}, L"", {}, steadyMillis() + 5000, &rpc);
     require(answer && Json::parse(*answer)["answer"].number() == 42, "exchange RPC lines and skip notifications");
 
     script("(/bin/sleep 1; echo escaped > child-finished) &\necho yes > ready\nwait\n");
     CancelSource cancel;
     auto result = std::async(std::launch::async, [&] {
-        return runHiddenProcess(cli, ProcessMode::Usage, f.root, {}, L"", cancel.token(), steadyMillis() + 5000);
+        return runHiddenProcess(cli, ProcessMode::Usage, fixture.root, {}, L"", cancel.token(),
+                                steadyMillis() + 5000);
     });
     const auto until = steadyMillis() + 3000;
-    const auto ready = joinPath(f.root, L"ready");
-    while (!fileExists(ready) && steadyMillis() < until) CancelToken{}.wait(10);
+    const auto ready = joinPath(fixture.root, L"ready");
+    while (!fileExists(ready) && steadyMillis() < until)
+        CancelToken{}.wait(10);
     cancel.requestStop();
     require(fileExists(ready) && !result.get() && cancel.token().wait(1000), "interrupt running process");
     script("exec /bin/sleep 3\n");
     const auto start = steadyMillis();
-    require(!runHiddenProcess(cli, ProcessMode::Usage, f.root, {}, L"", {}, start + 100) &&
-                steadyMillis() - start < 2000, "enforce subprocess deadline");
+    require(!runHiddenProcess(cli, ProcessMode::Usage, fixture.root, {}, L"", {}, start + 100) &&
+                steadyMillis() - start < 2000,
+            "enforce subprocess deadline");
     CancelToken{}.wait(1050);
-    require(!fileExists(joinPath(f.root, L"child-finished")), "stop cancelled subprocess descendants");
+    require(!fileExists(joinPath(fixture.root, L"child-finished")), "stop cancelled subprocess descendants");
 }
 } // namespace
+
 void macPlatformTests() {
     Fixture fixture;
     filesAndFlags(fixture);

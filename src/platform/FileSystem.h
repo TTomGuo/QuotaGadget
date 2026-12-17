@@ -33,14 +33,17 @@ struct DirectoryEntry {
     bool directory{};
     bool reparsePoint{};
 };
+
 // The entry's name is valid only for the duration of the callback.
 void visitDirectory(const std::wstring& directory, const void* context,
                     void (*visit)(const void*, const DirectoryEntry&));
+
 template <class Visitor> void visitDirectory(const std::wstring& directory, const Visitor& visit) {
     visitDirectory(directory, &visit, [](const void* context, const DirectoryEntry& entry) {
         (*static_cast<const Visitor*>(context))(entry);
     });
 }
+
 void removeTemporaryTree(const std::wstring& directory) noexcept;
 
 AppConfig loadConfigFile(const std::wstring&);
@@ -55,6 +58,7 @@ struct AppOptions {
     bool noTray = false;
     bool startup = false;
 };
+
 AppOptions parseAppOptions(int argc, wchar_t* argv[]);
 
 } // namespace qg

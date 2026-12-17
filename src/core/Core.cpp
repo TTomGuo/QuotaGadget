@@ -33,8 +33,9 @@ unsigned readUtf8Scalar(std::string_view text, size_t& offset) {
         if ((byte & 0xc0) != 0x80) invalidEncoding();
         code = (code << 6) | (byte & 0x3f);
     }
-    if ((tails == 2 && code < 0x800) || (tails == 3 && code < 0x10000) ||
-        (code >= 0xd800 && code <= 0xdfff) || code > 0x10ffff) invalidEncoding();
+    if ((tails == 2 && code < 0x800) || (tails == 3 && code < 0x10000) || (code >= 0xd800 && code <= 0xdfff) ||
+        code > 0x10ffff)
+        invalidEncoding();
     return code;
 }
 
@@ -65,7 +66,8 @@ void appendUtf8Scalar(std::string& out, unsigned code) {
     unsigned tails = code < 0x800 ? 1 : code < 0x10000 ? 2 : 3;
     const unsigned lead = tails == 1 ? 0xc0 : tails == 2 ? 0xe0 : 0xf0;
     out.push_back(static_cast<char>(lead | (code >> (6 * tails))));
-    while (tails) out.push_back(static_cast<char>(0x80 | ((code >> (6 * --tails)) & 0x3f)));
+    while (tails)
+        out.push_back(static_cast<char>(0x80 | ((code >> (6 * --tails)) & 0x3f)));
 }
 
 std::string wideToUtf8(std::wstring_view text) {
@@ -109,7 +111,8 @@ int64_t parseIsoTimestamp(std::string_view text) {
     size_t pos = 19;
     if (pos < text.size() && text[pos] == '.') {
         const auto first = ++pos;
-        while (pos < text.size() && text[pos] >= '0' && text[pos] <= '9') ++pos;
+        while (pos < text.size() && text[pos] >= '0' && text[pos] <= '9')
+            ++pos;
         if (pos == first) return 0;
     }
     int offset = 0;
@@ -133,44 +136,49 @@ std::string formatIsoTimestamp(int64_t epoch) {
     const year_month_day date{midnight};
     const hh_mm_ss time{instant - midnight};
     char result[sizeof("0000-00-00T00:00:00Z")];
-    std::snprintf(result, sizeof(result), "%04d-%02u-%02uT%02d:%02d:%02dZ",
-                  static_cast<int>(date.year()), static_cast<unsigned>(date.month()),
-                  static_cast<unsigned>(date.day()), static_cast<int>(time.hours().count()),
-                  static_cast<int>(time.minutes().count()), static_cast<int>(time.seconds().count()));
+    std::snprintf(result, sizeof(result), "%04d-%02u-%02uT%02d:%02d:%02dZ", static_cast<int>(date.year()),
+                  static_cast<unsigned>(date.month()), static_cast<unsigned>(date.day()),
+                  static_cast<int>(time.hours().count()), static_cast<int>(time.minutes().count()),
+                  static_cast<int>(time.seconds().count()));
     return result;
 }
 
 namespace {
-bool digit(char c) {
-    return c >= '0' && c <= '9';
+bool digit(char ch) {
+    return ch >= '0' && ch <= '9';
 }
+
 bool numeric(std::string_view id) {
     return !id.empty() && std::ranges::all_of(id, digit);
 }
+
 bool validNumber(std::string_view id) {
     return numeric(id) && (id.size() == 1 || id.front() != '0');
 }
+
 std::string_view take(std::string_view& rest, char separator) {
     const auto end = rest.find(separator);
     const auto head = rest.substr(0, end);
     rest = end == rest.npos ? std::string_view{} : rest.substr(end + 1);
     return head;
 }
+
 bool validList(std::string_view ids, bool prerelease) {
     if (ids.empty() || ids.back() == '.') return false;
     while (!ids.empty()) {
         const auto id = take(ids, '.');
-        if (id.empty() || !std::ranges::all_of(id, [](char c) {
-                return digit(c) || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '-';
+        if (id.empty() || !std::ranges::all_of(id, [](char ch) {
+                return digit(ch) || (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || ch == '-';
             }))
             return false;
         if (prerelease && id.size() > 1 && id.front() == '0' && numeric(id)) return false;
     }
     return true;
 }
-int numberOrder(std::string_view a, std::string_view b) {
-    if (a.size() != b.size()) return a.size() < b.size() ? -1 : 1;
-    return a.compare(b);
+
+int numberOrder(std::string_view leftVersion, std::string_view rightVersion) {
+    if (leftVersion.size() != rightVersion.size()) return leftVersion.size() < rightVersion.size() ? -1 : 1;
+    return leftVersion.compare(rightVersion);
 }
 } // namespace
 
@@ -185,23 +193,25 @@ bool validSemVer(std::string_view version) {
     return validNumber(take(core, '.')) && validNumber(take(core, '.')) && validNumber(core);
 }
 
-int compareSemVer(std::string_view a, std::string_view b) {
-    a = take(a, '+');
-    b = take(b, '+');
-    auto aCore = take(a, '-');
-    auto bCore = take(b, '-');
-    while (!aCore.empty()) {
-        if (const int order = numberOrder(take(aCore, '.'), take(bCore, '.'))) return order;
+int compareSemVer(std::string_view leftVersion, std::string_view rightVersion) {
+    leftVersion = take(leftVersion, '+');
+    rightVersion = take(rightVersion, '+');
+    auto leftCore = take(leftVersion, '-');
+    auto rightCore = take(rightVersion, '-');
+    while (!leftCore.empty()) {
+        if (const int order = numberOrder(take(leftCore, '.'), take(rightCore, '.'))) return order;
     }
-    if (a.empty() || b.empty()) return static_cast<int>(a.empty()) - static_cast<int>(b.empty());
-    while (!a.empty() && !b.empty()) {
-        const auto left = take(a, '.'), right = take(b, '.');
+    if (leftVersion.empty() || rightVersion.empty())
+        return static_cast<int>(leftVersion.empty()) - static_cast<int>(rightVersion.empty());
+    while (!leftVersion.empty() && !rightVersion.empty()) {
+        const auto left = take(leftVersion, '.'), right = take(rightVersion, '.');
         const bool leftNumeric = numeric(left), rightNumeric = numeric(right);
         if (leftNumeric != rightNumeric) return leftNumeric ? -1 : 1;
         if (const int order = leftNumeric ? numberOrder(left, right) : left.compare(right)) return order;
     }
-    return static_cast<int>(b.empty()) - static_cast<int>(a.empty());
+    return static_cast<int>(rightVersion.empty()) - static_cast<int>(leftVersion.empty());
 }
+
 int64_t initialDue(int64_t now, int64_t lastCheck, int64_t retry) {
     if (retry) return std::clamp(retry, now + startupDelay, now + retryInterval);
     if (!lastCheck || lastCheck > now || now - lastCheck >= interval) return now + startupDelay;

@@ -14,8 +14,10 @@
 namespace qg::test {
 namespace {
 using SocketHandle = decltype(socket(AF_INET, SOCK_STREAM, 0));
+
 struct Socket {
     SocketHandle fd = static_cast<SocketHandle>(-1);
+
     ~Socket() {
 #ifdef _WIN32
         if (fd != INVALID_SOCKET) closesocket(fd);
@@ -63,17 +65,20 @@ bool serve(SocketHandle listener, Socket& client, std::string_view method, std::
     if (method.empty()) {
         if (!request.starts_with("GET /fixture ")) return false;
     } else {
-        if (!request.starts_with("POST /exa.language_server_pb.LanguageServerService/" + std::string(method) + " "))
+        if (!request.starts_with("POST /exa.language_server_pb.LanguageServerService/" + std::string(method) +
+                                 " "))
             return false;
         const auto body = request.find("\r\n\r\n") + 4;
         auto headers = request.substr(0, body);
-        std::ranges::transform(headers, headers.begin(), [](char c) {
-            return c >= 'A' && c <= 'Z' ? static_cast<char>(c + ('a' - 'A')) : c;
+        std::ranges::transform(headers, headers.begin(), [](char ch) {
+            return ch >= 'A' && ch <= 'Z' ? static_cast<char>(ch + ('a' - 'A')) : ch;
         });
         constexpr std::string_view csrf = "\r\nx-codeium-csrf-token: ";
         const auto token = headers.find(csrf);
-        if (token == headers.npos || !std::string_view(request).substr(token + csrf.size()).starts_with("synthetic-test\r\n") ||
-            headers.find("\r\nconnect-protocol-version: 1\r\n") == headers.npos) return false;
+        if (token == headers.npos ||
+            !std::string_view(request).substr(token + csrf.size()).starts_with("synthetic-test\r\n") ||
+            headers.find("\r\nconnect-protocol-version: 1\r\n") == headers.npos)
+            return false;
         constexpr std::string_view field = "\r\ncontent-length:";
         const auto length = headers.find(field);
         if (length == headers.npos) return false;
@@ -82,8 +87,9 @@ bool serve(SocketHandle listener, Socket& client, std::string_view method, std::
         while (request.size() < body + bytes)
             if (!readMore()) return false;
     }
-    const auto message = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: " +
-                         std::to_string(response.size()) + "\r\n\r\n" + std::string(response);
+    const auto message =
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: " +
+        std::to_string(response.size()) + "\r\n\r\n" + std::string(response);
     const auto size = static_cast<int>(message.size());
     return send(client.fd, message.data(), size, 0) == size;
 }
@@ -93,7 +99,11 @@ void daemonFetch(const std::wstring& root) {
 #ifdef _WIN32
     WSADATA info{};
     require(WSAStartup(MAKEWORD(2, 2), &info) == 0, "start fixture sockets");
-    struct Cleanup { ~Cleanup() { WSACleanup(); } } cleanup;
+
+    struct Cleanup {
+        ~Cleanup() { WSACleanup(); }
+    } cleanup;
+
     using Length = int;
     const auto pid = GetCurrentProcessId();
     constexpr auto hubPath = L".gemini/antigravity/daemon/hub_fixture.json";
@@ -110,8 +120,9 @@ void daemonFetch(const std::wstring& root) {
     addr.sin_len = sizeof(addr);
 #endif
     Length size = sizeof(addr);
-    require(server.fd != static_cast<SocketHandle>(-1) && bind(server.fd, reinterpret_cast<sockaddr*>(&addr), size) == 0 &&
-                listen(server.fd, 4) == 0 && getsockname(server.fd, reinterpret_cast<sockaddr*>(&addr), &size) == 0,
+    require(server.fd != static_cast<SocketHandle>(-1) &&
+                bind(server.fd, reinterpret_cast<sockaddr*>(&addr), size) == 0 && listen(server.fd, 4) == 0 &&
+                getsockname(server.fd, reinterpret_cast<sockaddr*>(&addr), &size) == 0,
             "listen on ephemeral loopback port");
     const auto port = ntohs(addr.sin_port);
     Json hub = Json::object();
@@ -135,24 +146,26 @@ void daemonFetch(const std::wstring& root) {
         require(served.get(), "authenticated loopback RPC pair");
         return quota;
     };
-    auto q = fetch(R"({"response":{"groups":[{"buckets":[
+    auto daemonQuota =
+        fetch(R"({"response":{"groups":[{"buckets":[
         {"bucketId":"gemini-weekly","remainingFraction":1},
         {"bucketId":"gemini-5h","remainingFraction":0.5,"resetTime":"2030-01-01T00:00:00Z"},
         {"bucketId":"3p-weekly","remainingFraction":0.75},{"bucketId":"3p-5h","remainingFraction":0},
         {"bucketId":"3p-weekly","remainingFraction":0.9}]}]}})",
-        R"({"userStatus":{"email":"demo@example.com","planStatus":{"planInfo":{"planName":"Ultra"}},
+              R"({"userStatus":{"email":"demo@example.com","planStatus":{"planInfo":{"planName":"Ultra"}},
         "cascadeModelConfigData":{"clientModelConfigs":[{"label":"Gemini Pro","quotaInfo":{"remainingFraction":0}}]}}})");
-    require(q.error.empty() && q.tier == "Ultra" && q.email == "demo@example.com" &&
-              q.windows.size() == 4 && q.windows[0].name == "Gemini 5h" && q.windows[0].usedPercent == 50 &&
-              q.windows[0].resetEpoch == 1893456000 && q.windows[1].name == "Gemini Week" &&
-              q.windows[1].usedPercent == 0 && q.windows[2].name == "Claude 5h" &&
-              q.windows[2].usedPercent == 100 && q.windows[3].name == "Claude Week" &&
-              q.windows[3].usedPercent == 25,
-          "daemon RPC pair and dual-pool summary precedence");
-    q = fetch(R"({"groups":[{"buckets":[{"bucketId":"gemini-5h","remainingFraction":0.25}]}]})",
-              R"({"userStatus":{"email":"daemon@example.test"}})");
-    require(q.error.empty() && q.email == "daemon@example.test" && q.windows.size() == 1 &&
-                q.windows[0].name == "Gemini 5h" && q.windows[0].usedPercent == 75,
+    require(daemonQuota.error.empty() && daemonQuota.tier == "Ultra" && daemonQuota.email == "demo@example.com" &&
+                daemonQuota.windows.size() == 4 && daemonQuota.windows[0].name == "Gemini 5h" &&
+                daemonQuota.windows[0].usedPercent == 50 && daemonQuota.windows[0].resetEpoch == 1893456000 &&
+                daemonQuota.windows[1].name == "Gemini Week" && daemonQuota.windows[1].usedPercent == 0 &&
+                daemonQuota.windows[2].name == "Claude 5h" && daemonQuota.windows[2].usedPercent == 100 &&
+                daemonQuota.windows[3].name == "Claude Week" && daemonQuota.windows[3].usedPercent == 25,
+            "daemon RPC pair and dual-pool summary precedence");
+    daemonQuota = fetch(R"({"groups":[{"buckets":[{"bucketId":"gemini-5h","remainingFraction":0.25}]}]})",
+                        R"({"userStatus":{"email":"daemon@example.test"}})");
+    require(daemonQuota.error.empty() && daemonQuota.email == "daemon@example.test" &&
+                daemonQuota.windows.size() == 1 && daemonQuota.windows[0].name == "Gemini 5h" &&
+                daemonQuota.windows[0].usedPercent == 75,
             "refresh Antigravity Desktop from the registered loopback daemon");
 }
 
@@ -181,21 +194,23 @@ void codexResetTests(const std::wstring& home, const AccountSpec& owned, const s
         const auto calls = joinPath(account.profileDir, L"reset-calls");
         const auto before = fileExists(calls) ? readFileBytes(calls) : std::string{};
         writeFileAtomic(joinPath(account.profileDir, L"reset-reply"), reply);
-        WorkerResult work = ConsumeResetTask{account, home, model.config.findAccount(account)->quota.codexAccountId};
+        WorkerResult work =
+            ConsumeResetTask{account, home, model.config.findAccount(account)->quota.codexAccountId};
         executeWorkerTask(work, {});
         require(std::get<ConsumeResetTask>(work).error == status, "Codex consume outcome status");
         const auto effects = model.acceptWorkerResult(work, 10);
         require(model.view.status == utf8ToWide(status), "consume status reaches the view");
         if (status.empty()) {
             require(effects.fetch.size() == 1 && effects.fetch.front() == account && effects.manual,
-                  "redemption schedules an immediate selected-account refresh");
+                    "redemption schedules an immediate selected-account refresh");
             if (account == owned) {
                 WorkerResult fetch = FetchResult{effects.fetch.front(), home, effects.manual, false, {}};
-                executeWorkerTask(fetch, {}); // Synthetic auth omits the access token. Only the mock CLI can respond.
+                executeWorkerTask(fetch,
+                                  {}); // Synthetic auth omits the access token. Only the mock CLI can respond.
                 model.acceptWorkerResult(fetch, 11);
                 require(quota.error.empty() && quota.codexAccountId == "acct_fixture" && quota.savedResets == 1 &&
-                          quota.windows.at(0).usedPercent == 0,
-                      "refresh replaces the redeemed badge and restores the selected row to full quota");
+                            quota.windows.at(0).usedPercent == 0,
+                        "refresh replaces the redeemed badge and restores the selected row to full quota");
             }
         } else {
             require(effects.fetch.empty(), "failed reset keeps quota and never repeats the request");
@@ -203,15 +218,17 @@ void codexResetTests(const std::wstring& home, const AccountSpec& owned, const s
         const auto after = readFileBytes(calls);
         require(after.starts_with(before) && after.size() > before.size(), "request reached the selected profile");
         const auto request = Json::parse(std::string_view(after).substr(before.size()));
-        require(request["id"].number() == 2 && request["method"].stringView() == "account/rateLimitResetCredit/consume",
-              "one consume RPC per confirmation");
+        require(request["id"].number() == 2 &&
+                    request["method"].stringView() == "account/rateLimitResetCredit/consume",
+                "one consume RPC per confirmation");
         const auto key = request["params"]["idempotencyKey"].text();
         require(key.size() == 36 && key[14] == '4' && std::string_view("89abAB").find(key[19]) != key.npos,
-              "v4 UUID version and variant");
+                "v4 UUID version and variant");
         for (size_t i = 0; i < key.size(); ++i) {
             const bool separator = i == 8 || i == 13 || i == 18 || i == 23;
-            require(separator ? key[i] == '-' : std::string_view("0123456789abcdefABCDEF").find(key[i]) != key.npos,
-                  "UUID hexadecimal and hyphen format");
+            require(separator ? key[i] == '-'
+                              : std::string_view("0123456789abcdefABCDEF").find(key[i]) != key.npos,
+                    "UUID hexadecimal and hyphen format");
         }
         require(keys.insert(key).second, "fresh UUID on each confirmation");
     };
@@ -223,43 +240,49 @@ void codexResetTests(const std::wstring& home, const AccountSpec& owned, const s
     consume(owned, R"({"id":2,"error":{"code":-32601,"message":"fixture"}})", unconfirmed);
     consume(owned, R"({"id":2,"result":{"outcome":"unexpected"}})", unconfirmed);
 
-    require(consumeCodexReset(owned, home, quota.codexAccountId, {}, [](ProviderKind) { return std::wstring{}; }) ==
-              "Install codex CLI to use saved resets.", "missing Codex CLI guidance");
+    require(
+        consumeCodexReset(owned, home, quota.codexAccountId, {}, [](ProviderKind) { return std::wstring{}; }) ==
+            "Install codex CLI to use saved resets.",
+        "missing Codex CLI guidance");
     const auto before = readFileBytes(joinPath(owned.profileDir, L"reset-calls"));
     CancelSource cancelled;
     cancelled.requestStop();
     require(consumeCodexReset(owned, home, quota.codexAccountId, cancelled.token()) == "Reset cancelled" &&
-              consumeCodexReset({ProviderKind::Claude, owned.profileDir}, home, quota.codexAccountId, {}) == "Invalid profile" &&
-              consumeCodexReset({ProviderKind::Codex, home}, home, quota.codexAccountId, {}) == "Invalid profile" &&
-              readFileBytes(joinPath(owned.profileDir, L"reset-calls")) == before,
-          "cancelled and invalid requests never reach the CLI");
+                consumeCodexReset({ProviderKind::Claude, owned.profileDir}, home, quota.codexAccountId, {}) ==
+                    "Invalid profile" &&
+                consumeCodexReset({ProviderKind::Codex, home}, home, quota.codexAccountId, {}) ==
+                    "Invalid profile" &&
+                readFileBytes(joinPath(owned.profileDir, L"reset-calls")) == before,
+            "cancelled and invalid requests never reach the CLI");
     constexpr auto changed = "Account changed. Refresh quota before using a reset.";
-    require(consumeCodexReset(owned, home, "", {}) == changed, "cached quotas without a live account ID cannot redeem");
+    require(consumeCodexReset(owned, home, "", {}) == changed,
+            "cached quotas without a live account ID cannot redeem");
     // The mock replaces A with B after reading initialize, before it replies. The profile path stays identical.
     const auto swapped = R"({"tokens":{"account_id":"acct_fixture_switched"}})";
     writeFileAtomic(joinPath(owned.profileDir, L"swap-on-initialize"), swapped);
     WorkerResult pending = ConsumeResetTask{owned, home, quota.codexAccountId};
     executeWorkerTask(pending, {});
-    require(std::get<ConsumeResetTask>(pending).error == changed && model.acceptWorkerResult(pending, 12).fetch.empty() &&
-              readFileBytes(joinPath(owned.profileDir, L"auth.json")) == swapped &&
-              consumeCodexReset(owned, home, quota.codexAccountId, {}) == changed &&
-              readFileBytes(joinPath(owned.profileDir, L"reset-calls")) == before,
-          "account swap during initialize or before spawn sends no consume and schedules no refresh");
+    require(std::get<ConsumeResetTask>(pending).error == changed &&
+                model.acceptWorkerResult(pending, 12).fetch.empty() &&
+                readFileBytes(joinPath(owned.profileDir, L"auth.json")) == swapped &&
+                consumeCodexReset(owned, home, quota.codexAccountId, {}) == changed &&
+                readFileBytes(joinPath(owned.profileDir, L"reset-calls")) == before,
+            "account swap during initialize or before spawn sends no consume and schedules no refresh");
     require(readFileBytes(model.cache).find("acct_fixture") == std::string::npos,
-          "account IDs stay out of the quota cache");
+            "account IDs stay out of the quota cache");
     require(readFileBytes(defaultAuth) == R"({"tokens":{"account_id":"acct_fixture_default"}})",
-          "default profile fixture credentials preserved");
+            "default profile fixture credentials preserved");
 }
 
 void providerParserTests() {
-    auto c = provider::parseUsage(ProviderKind::Codex, Json::parse(R"({
+    auto codex = provider::parseUsage(ProviderKind::Codex, Json::parse(R"({
         "rate_limit":{"primary_window":{"used_percent":0,"limit_window_seconds":18000,"reset_at":2000000000},
                       "secondary_window":{"used_percent":100,"limit_window_seconds":604800}},
         "rate_limit_reset_credits":{"available_count":2}})"));
-    require(c.windows.size() == 2 && c.windows[0].resetEpoch == 2000000000 && c.windows[0].name == "5h" &&
-              c.windows[1].name == "Week" && c.windows[0].usedPercent == 0 && c.windows[1].usedPercent == 100 &&
-              c.savedResets == 2,
-          "Codex quota windows and credits");
+    require(codex.windows.size() == 2 && codex.windows[0].resetEpoch == 2000000000 &&
+                codex.windows[0].name == "5h" && codex.windows[1].name == "Week" &&
+                codex.windows[0].usedPercent == 0 && codex.windows[1].usedPercent == 100 && codex.savedResets == 2,
+            "Codex quota windows and credits");
     // Synthetic JWT payloads share the email and opening chatgpt_plan_type claim.
     // Each suffix encodes its plan value and the closing JSON delimiters.
     const std::string prefix = "x.eyJlbWFpbCI6InF1b3RhQGV4YW1wbGUuY29tIiwiaHR0cHM6Ly9hcGkub3BlbmFp"
@@ -275,8 +298,8 @@ void providerParserTests() {
         Json auth = Json::object(), tokens = Json::object();
         tokens.set("id_token", Json::str(prefix + suffix + ".y"));
         auth.set("tokens", std::move(tokens));
-        provider::readCodexIdentity(auth, c);
-        require(c.email == "quota@example.com" && c.tier == label, "Codex JWT identity and tier");
+        provider::readCodexIdentity(auth, codex);
+        require(codex.email == "quota@example.com" && codex.tier == label, "Codex JWT identity and tier");
     }
     const auto bad = provider::parseUsage(
         ProviderKind::Codex, Json::parse(R"({"rate_limit":{"primary_window":{"used_percent":101}}})"));
@@ -286,7 +309,7 @@ void providerParserTests() {
         {"name":"Gemini Models","buckets":[{"window":"weekly","remaining_fraction":0.125},{"window":"5h","enabled":false,"remaining_fraction":0}]}
     ]}}})"));
     require(ag.windows.size() == 1 && ag.windows[0].name == "Gemini Week" && ag.windows[0].usedPercent == 87.5,
-          "agy grouped quotas");
+            "agy grouped quotas");
     const auto legacy =
         provider::parseDaemon({}, Json::parse(R"({"userStatus":{"cascadeModelConfigData":{"clientModelConfigs":[
         {"label":"Gemini Pro","quotaInfo":{"remainingFraction":0.75}},
@@ -295,9 +318,9 @@ void providerParserTests() {
         {"label":"GPT","quotaInfo":{"remainingFraction":0.2}},
         {"label":"Claude Disabled","disabled":true,"quotaInfo":{"remainingFraction":0}}]}}})"));
     require(legacy.windows.size() == 2 && legacy.windows[0].name == "Gemini" &&
-              legacy.windows[0].usedPercent == 25 && legacy.windows[1].name == "Claude" &&
-              legacy.windows[1].usedPercent == 80,
-          "legacy daemon model pools");
+                legacy.windows[0].usedPercent == 25 && legacy.windows[1].name == "Claude" &&
+                legacy.windows[1].usedPercent == 80,
+            "legacy daemon model pools");
     const auto paid = provider::parseDaemon({}, Json::parse(R"({"userStatus":{
         "planStatus":{"planInfo":{"planName":"Pro"}},
         "userTier":{"id":"g1-ultra-tier","name":"Google AI Ultra"}}})"));
@@ -309,17 +332,17 @@ void providerParserTests() {
         R"({"version":2,"samples":[{"t":9000000,"org":"test","u":{"sd":65}},{"t":8000000,"org":"test","u":{"sd":42}}]})");
     auto desktop = provider::historySample(hist, 9001);
     require(desktop.windows.size() == 1 && desktop.windows[0].usedPercent == 65 && desktop.fetchedEpoch == 9000,
-          "latest desktop history");
+            "latest desktop history");
     require(provider::historySample(hist, 16200).error.empty() &&
-              provider::historySample(hist, 16201).error == "Open Claude Desktop to refresh",
-          "two-hour desktop history boundary");
+                provider::historySample(hist, 16201).error == "Open Claude Desktop to refresh",
+            "two-hour desktop history boundary");
     hist.set("version", Json::num(1));
     require(provider::historySample(hist, 9001).windows.size() == 1, "legacy desktop history v1");
     hist.set("version", Json::num(3));
     require(provider::historySample(hist, 9001).windows.empty(), "unsupported desktop history");
     require(provider::displayTier(
-              Json::parse(R"({"_meta":{"antigravity":{"tier":{"id":"g1-ultra-lite-tier"}}}})")) == "Ultra Lite",
-          "ACP tier");
+                Json::parse(R"({"_meta":{"antigravity":{"tier":{"id":"g1-ultra-lite-tier"}}}})")) == "Ultra Lite",
+            "ACP tier");
 }
 
 } // namespace qg::test

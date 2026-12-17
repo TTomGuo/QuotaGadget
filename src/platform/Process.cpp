@@ -10,19 +10,23 @@ std::wstring childEnvironment(Environment overrides, std::wstring_view batchPath
     if (!overrides.size() && batchPath.empty()) return {};
     wchar_t* all = GetEnvironmentStringsW();
     if (!all) fail("Environment unavailable");
+
     struct Free {
-        wchar_t* p;
-        ~Free() { FreeEnvironmentStringsW(p); }
+        wchar_t* block;
+
+        ~Free() { FreeEnvironmentStringsW(block); }
     } free{all};
+
     std::vector<Environment::value_type> vars;
-    const auto compare = [](std::wstring_view a, std::wstring_view b) {
-        return CompareStringOrdinal(a.data(), static_cast<int>(a.size()), b.data(), static_cast<int>(b.size()),
-                                    TRUE);
+    const auto compare = [](std::wstring_view left, std::wstring_view right) {
+        return CompareStringOrdinal(left.data(), static_cast<int>(left.size()), right.data(),
+                                    static_cast<int>(right.size()), TRUE);
     };
     const auto assign = [&](std::wstring_view key, std::wstring_view value, bool remove) {
-        const auto where = std::lower_bound(vars.begin(), vars.end(), key, [&](const auto& pair, const auto& k) {
-            return compare(pair.first, k) == CSTR_LESS_THAN;
-        });
+        const auto where =
+            std::lower_bound(vars.begin(), vars.end(), key, [&](const auto& pair, const auto& sought) {
+                return compare(pair.first, sought) == CSTR_LESS_THAN;
+            });
         const bool found = where != vars.end() && compare(where->first, key) == CSTR_EQUAL;
         if (remove) {
             if (found) vars.erase(where);
@@ -32,30 +36,34 @@ std::wstring childEnvironment(Environment overrides, std::wstring_view batchPath
             vars.emplace(where, key, value);
         }
     };
-    for (auto p = all; *p; p += wcslen(p) + 1) {
-        const std::wstring_view entry(p);
+    for (auto cursor = all; *cursor; cursor += wcslen(cursor) + 1) {
+        const std::wstring_view entry(cursor);
         const auto split = entry.find(L'=', 1);
         if (split != entry.npos) assign(entry.substr(0, split), entry.substr(split + 1), false);
     }
-    for (const auto& [key, value] : overrides) assign(key, value, value.empty());
+    for (const auto& [key, value] : overrides)
+        assign(key, value, value.empty());
     if (!batchPath.empty()) assign(L"QuotaGadgetCli", batchPath, false);
     std::wstring block;
-    for (const auto& [k, v] : vars) {
-        block += k;
+    for (const auto& [key, value] : vars) {
+        block += key;
         block.push_back(L'=');
-        block += v;
+        block += value;
         block.push_back(0);
     }
     if (block.empty()) block.push_back(0);
     block.push_back(0);
     return block;
 }
+
 struct AttributeList {
     std::string bytes;
     PPROC_THREAD_ATTRIBUTE_LIST list{};
+
     ~AttributeList() {
         if (list) DeleteProcThreadAttributeList(list);
     }
+
     bool setHandles(HANDLE (&handles)[3]) {
         SIZE_T size{};
         InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
@@ -67,6 +75,7 @@ struct AttributeList {
                                          nullptr, nullptr) != FALSE;
     }
 };
+
 bool sendLine(HANDLE pipe, std::string line) {
     line.push_back('\n');
     DWORD sent{};
@@ -79,8 +88,7 @@ bool sendLine(HANDLE pipe, std::string line) {
 std::optional<std::string> runHiddenProcess(const std::wstring& cli, ProcessMode mode, const std::wstring& cwd,
                                             Environment env, const wchar_t* arguments, CancelToken stop,
                                             uint64_t deadline, const RpcHandshake* rpc) {
-    if (cli.empty() || stop.stop_requested() || (deadline != 0 && steadyMillis() >= deadline))
-        return std::nullopt;
+    if (cli.empty() || stop.stop_requested() || (deadline != 0 && steadyMillis() >= deadline)) return std::nullopt;
     auto exe = cli;
     auto cmd = joinText({L"\"", exe, L"\" ", arguments});
     const bool batch = equalPath(fileExtension(cli), L".cmd");

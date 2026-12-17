@@ -6,7 +6,7 @@ inline void require(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
 }
 
-template<class F> void rejects(F operation, const char* message) {
+template <class F> void rejects(F operation, const char* message) {
     try {
         operation();
     } catch (const std::exception&) {

@@ -15,10 +15,12 @@ using namespace qg;
     NSVisualEffectView* cardEffect;
     int64_t nextRefresh;
 }
+
 - (void)setNeedsThemeUpdate {
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(arrange) object:nil];
     [self performSelector:@selector(arrange) withObject:nil afterDelay:0];
 }
+
 - (void)applicationDidFinishLaunching:(NSNotification*)notification {
     (void)notification;
     card = [GadgetView new];
@@ -33,7 +35,8 @@ using namespace qg;
     card.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     cardEffect.autoresizingMask = card.autoresizingMask;
     cardPanel = panel(container, YES);
-    cardPanel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary;
+    cardPanel.collectionBehavior =
+        NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary;
     if (!model->options.noTray) {
         statusItem = [NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];
         NSStatusBarButton* button = statusItem.button;
@@ -45,8 +48,10 @@ using namespace qg;
     [self arrange];
     // Login Items launches the app with an Apple event instead of the --startup argument.
     auto event = NSAppleEventManager.sharedAppleEventManager.currentAppleEvent;
-    const bool startup = model->options.startup || (event.eventID == kAEOpenApplication &&
-        [event paramDescriptorForKeyword:keyAEPropData].enumCodeValue == keyAELaunchedAsLogInItem);
+    const bool startup =
+        model->options.startup ||
+        (event.eventID == kAEOpenApplication &&
+         [event paramDescriptorForKeyword:keyAEPropData].enumCodeValue == keyAELaunchedAsLogInItem);
     if (!(startup && model->config.launchAtStartup && model->config.hidden && statusItem)) {
         if (model->config.hidden && !startup) {
             model->config.hidden = false;
@@ -60,50 +65,58 @@ using namespace qg;
     if (!fileExists(model->options.config) && !model->options.isolated) [self startJob:DiscoverResult{}];
     [self refresh:NO];
     nextRefresh = nowEpochSeconds() + 300;
-    timer = [NSTimer scheduledTimerWithTimeInterval:5 repeats:YES block:^(NSTimer* t) {
-        (void)t;
+    auto refreshIfDue = ^(NSTimer*) {
         if (nowEpochSeconds() >= self->nextRefresh) {
             self->nextRefresh = nowEpochSeconds() + 300;
             [self refresh:NO];
         }
         [self arrange];
-    }];
+    };
+    timer = [NSTimer scheduledTimerWithTimeInterval:5 repeats:YES block:refreshIfDue];
     [self scheduleAppUpdate];
-    [NSWorkspace.sharedWorkspace.notificationCenter addObserver:self selector:@selector(recoverCard:)
-        name:NSWorkspaceDidWakeNotification object:nil];
-    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(recoverCard:)
-        name:NSApplicationDidChangeScreenParametersNotification object:nil];
+    [NSWorkspace.sharedWorkspace.notificationCenter addObserver:self
+                                                       selector:@selector(recoverCard:)
+                                                           name:NSWorkspaceDidWakeNotification
+                                                         object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self
+                                           selector:@selector(recoverCard:)
+                                               name:NSApplicationDidChangeScreenParametersNotification
+                                             object:nil];
 }
+
 - (void)recoverCard:(NSNotification*)notification {
     (void)notification;
     if (closing) return;
     [self arrange];
     if (model->config.alwaysOnTop && cardPanel.visible) [cardPanel orderFrontRegardless];
 }
+
 - (void)animate {
     if (animation) return;
-    animation = [NSTimer timerWithTimeInterval:1./30 repeats:YES block:^(NSTimer* t) {
+    auto advanceFrame = ^(NSTimer* sourceTimer) {
         bool moving = self->model->view.reorder.advance(steadyMillis());
-        bool spinning = self->model->view.resetting || self->model->view.signingIn || self->model->view.updatingApp ||
-            std::ranges::any_of(self->jobs, [](const auto& job) {
-                return std::holds_alternative<FetchResult>(job->result);
-            });
+        bool spinning = self->model->view.resetting || self->model->view.signingIn ||
+                        self->model->view.updatingApp || std::ranges::any_of(self->jobs, [](const auto& job) {
+                            return std::holds_alternative<FetchResult>(job->result);
+                        });
         self->model->view.spin = spinning ? std::fmod(self->model->view.spin + 12.f, 360.f) : 0;
         if (!moving && !spinning) {
-            [t invalidate];
+            [sourceTimer invalidate];
             self->animation = nil;
         }
         [self arrange];
-    }];
+    };
+    animation = [NSTimer timerWithTimeInterval:1.0 / 30 repeats:YES block:advanceFrame];
     [NSRunLoop.mainRunLoop addTimer:animation forMode:NSRunLoopCommonModes];
 }
+
 - (void)updateStatusItem {
     NSStatusBarButton* button = statusItem.button;
     if (!button) return;
     const auto& config = model->config;
     if (config.taskbar && !config.rows.empty()) {
-        const auto appearance = [button.effectiveAppearance bestMatchFromAppearancesWithNames:
-            @[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]];
+        const auto appearance = [button.effectiveAppearance
+            bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]];
         View barView;
         barView.now = nowEpochSeconds();
         barView.light = config.lightTheme([appearance isEqualToString:NSAppearanceNameAqua]);
@@ -122,13 +135,16 @@ using namespace qg;
     NSString* summary = stringValue(formatTraySummary(config.rows, 1024, nowEpochSeconds()));
     if (![button.toolTip isEqualToString:summary]) button.toolTip = summary;
 }
+
 - (void)dismissFlyout {
     if (!model->config.taskbar || (!model->view.barFlyout && model->view.face != Face::Settings) ||
-        model->view.signingIn || card->trackingPress) return;
+        model->view.signingIn || card->trackingPress)
+        return;
     [self hideStatus];
     model->view.barFlyout = false;
     [self activate:{Action::Done, -1, {}}];
 }
+
 - (void)arrange {
     if (!cardPanel || closing) return;
     auto& state = model->view;
@@ -136,15 +152,16 @@ using namespace qg;
     [self updateStatusItem];
     const bool docked = config.taskbar && statusItem;
     const bool anchored = docked && (state.barFlyout || state.face == Face::Settings);
-    cardPanel.level = anchored ? NSStatusWindowLevel : (config.alwaysOnTop ? NSFloatingWindowLevel : NSNormalWindowLevel);
+    cardPanel.level =
+        anchored ? NSStatusWindowLevel : (config.alwaysOnTop ? NSFloatingWindowLevel : NSNormalWindowLevel);
     const bool firstLayout = layout.height == 0;
     auto primary = NSScreen.screens.firstObject;
     auto screen = firstLayout ? primary : (cardPanel.screen ?: primary);
     const NSPoint currentTopLeft = NSMakePoint(NSMinX(cardPanel.frame), NSMaxY(cardPanel.frame));
     NSPoint topLeft = currentTopLeft;
     const bool movedExternally = firstLayout || !placedTopLeft || !anchorTopLeft ||
-        std::abs(currentTopLeft.x - placedTopLeft->x) > 0.5 ||
-        std::abs(currentTopLeft.y - placedTopLeft->y) > 0.5;
+                                 std::abs(currentTopLeft.x - placedTopLeft->x) > 0.5 ||
+                                 std::abs(currentTopLeft.y - placedTopLeft->y) > 0.5;
     if ((firstLayout && config.left && config.top) || (!card->moved && !movedExternally)) {
         topLeft = firstLayout ? NSMakePoint(*config.left, NSMaxY(primary.frame) - *config.top) : *anchorTopLeft;
         for (NSScreen* candidate in NSScreen.screens) {
@@ -159,18 +176,20 @@ using namespace qg;
     state.maxWidth = std::max(95., work.size.width - 32);
     state.maxHeight = std::max(94., work.size.height - 62);
     state.now = nowEpochSeconds();
-    state.refreshing = std::ranges::any_of(jobs, [](const auto& job) {
-        return std::holds_alternative<FetchResult>(job->result);
-    });
-    auto appearance = [NSApp.effectiveAppearance bestMatchFromAppearancesWithNames:
-        @[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]];
+    state.refreshing = std::ranges::any_of(
+        jobs, [](const auto& job) { return std::holds_alternative<FetchResult>(job->result); });
+    auto appearance = [NSApp.effectiveAppearance
+        bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]];
     state.light = config.lightTheme([appearance isEqualToString:NSAppearanceNameAqua]);
-    NSAppearance* appearanceForTheme = [NSAppearance appearanceNamed:state.light ? NSAppearanceNameAqua : NSAppearanceNameDarkAqua];
+    NSAppearance* appearanceForTheme =
+        [NSAppearance appearanceNamed:state.light ? NSAppearanceNameAqua : NSAppearanceNameDarkAqua];
     if (cardPanel.appearance != appearanceForTheme) cardPanel.appearance = appearanceForTheme;
     auto next = cardLayout(config, state);
     const bool changed = firstLayout || layout != next;
     if (changed) layout = std::move(next);
-    cardEffect.alphaValue = state.face == Face::Settings ? 1.0 : std::min(1.0, config.opacity / 88.0);
+    cardEffect.alphaValue = state.face == Face::Settings
+                                ? 1.0
+                                : std::min(1.0, static_cast<double>(config.opacity) / AppConfig::defaultOpacity);
     state.scroll = layout.scroll;
     if (firstLayout && (!config.left || !config.top))
         topLeft = NSMakePoint(NSMaxX(work) - layout.width - 20, NSMaxY(work) - 20);
@@ -178,7 +197,9 @@ using namespace qg;
         NSView* button = statusItem.button;
         NSWindow* window = button.window;
         [window layoutIfNeeded];
-        const NSRect rect = window.screen ? [window convertRectToScreen:[button convertRect:button.bounds toView:nil]] : NSZeroRect;
+        const NSRect rect = window.screen
+                                ? [window convertRectToScreen:[button convertRect:button.bounds toView:nil]]
+                                : NSZeroRect;
         const NSRect screenFrame = screen.frame;
         // A parked status item can still overlap the bottom of the screen.
         if (NSIntersectsRect(rect, screenFrame) && NSMinY(rect) >= NSMinY(screenFrame))
@@ -188,8 +209,10 @@ using namespace qg;
     }
     NSRect frame = NSMakeRect(topLeft.x, topLeft.y - layout.height, layout.width, layout.height);
     if (!card->moved) {
-        frame.origin.x = std::clamp(frame.origin.x, NSMinX(work), std::max(NSMinX(work), NSMaxX(work) - layout.width));
-        frame.origin.y = std::clamp(frame.origin.y, NSMinY(work), std::max(NSMinY(work), NSMaxY(work) - layout.height));
+        frame.origin.x =
+            std::clamp(frame.origin.x, NSMinX(work), std::max(NSMinX(work), NSMaxX(work) - layout.width));
+        frame.origin.y =
+            std::clamp(frame.origin.y, NSMinY(work), std::max(NSMinY(work), NSMaxY(work) - layout.height));
         const NSPoint clampedTopLeft = NSMakePoint(NSMinX(frame), NSMaxY(frame));
         if (movedExternally && !anchored) anchorTopLeft = clampedTopLeft;
         placedTopLeft = clampedTopLeft;
@@ -197,7 +220,8 @@ using namespace qg;
     const bool resized = !NSEqualSizes(frame.size, cardPanel.frame.size);
     if (!NSEqualRects(frame, cardPanel.frame)) [cardPanel setFrame:frame display:YES];
     const BOOL shadow = state.face == Face::Settings || config.opacity > 0;
-    if (resized || cardPanel.contentView.layer.cornerRadius != layout.cornerRadius || cardPanel.hasShadow != shadow) {
+    if (resized || cardPanel.contentView.layer.cornerRadius != layout.cornerRadius ||
+        cardPanel.hasShadow != shadow) {
         cardPanel.contentView.layer.cornerRadius = layout.cornerRadius;
         cardPanel.hasShadow = shadow;
         [cardPanel invalidateShadow];
@@ -209,17 +233,20 @@ using namespace qg;
             [cardPanel orderFrontRegardless];
             [cardPanel makeKeyWindow];
             [cardPanel makeFirstResponder:card];
-        } else if (!anchored && cardPanel.visible) [cardPanel orderOut:nil];
+        } else if (!anchored && cardPanel.visible)
+            [cardPanel orderOut:nil];
     }
     [self monitorClicks:anchored || menuPanel.visible];
     [self updatePointerAt:NSEvent.mouseLocation];
 }
+
 - (void)setCardVisible:(BOOL)visible {
     if (model->config.taskbar && statusItem) {
         if (visible) {
             model->view.barFlyout = true;
             [self arrange];
-        } else [self dismissFlyout];
+        } else
+            [self dismissFlyout];
         return;
     }
     const bool hidden = !visible;
@@ -247,36 +274,51 @@ using namespace qg;
     [cardPanel orderOut:nil];
     if (!statusItem) [NSApp terminate:nil];
 }
+
 - (void)statusClick:(id)sender {
     (void)sender;
     NSEvent* event = NSApp.currentEvent;
     if (event.type == NSEventTypeRightMouseUp || (event.modifierFlags & NSEventModifierFlagControl)) {
         [self quickMenu:event inView:statusItem.button];
-    } else [self setCardVisible:!cardPanel.visible];
+    } else
+        [self setCardVisible:!cardPanel.visible];
 }
+
 - (void)applicationDidResignActive:(NSNotification*)notification {
     (void)notification;
     [self hideStatus];
     [self hideQuickMenu];
     [self dismissFlyout];
 }
+
 - (void)activate:(Hit)hit {
     switch (hit.action) {
-    case Action::UseReset: [self showResetConfirmation]; return;
+    case Action::UseReset:
+        [self showResetConfirmation];
+        return;
     case Action::ConfirmReset: {
         model->view.now = nowEpochSeconds();
         if (auto task = model->prepareReset([self fetchingRow:model->selectedResetRow()]))
             [self startJob:std::move(*task)];
-        else [self showStatus:model->view.status];
+        else
+            [self showStatus:model->view.status];
         return;
     }
     case Action::Freshness:
         [self showStatus:freshnessDetail(model->config.rows, model->view)];
         return;
-    case Action::Refresh: [self refresh:YES]; break;
-    case Action::AddCodex: [self add:ProviderKind::Codex]; break;
-    case Action::AddClaude: [self add:ProviderKind::Claude]; break;
-    case Action::AddAntigravity: [self add:ProviderKind::Antigravity]; break;
+    case Action::Refresh:
+        [self refresh:YES];
+        break;
+    case Action::AddCodex:
+        [self add:ProviderKind::Codex];
+        break;
+    case Action::AddClaude:
+        [self add:ProviderKind::Claude];
+        break;
+    case Action::AddAntigravity:
+        [self add:ProviderKind::Antigravity];
+        break;
     case Action::Cancel:
         for (const auto& j : jobs)
             if (std::holds_alternative<AddAccountResult>(j->result)) j->cancel.requestStop();
@@ -285,10 +327,18 @@ using namespace qg;
     case Action::ToggleStartup:
         model->toggleStartup(setLaunchAtStartup, L"Check Login Items in System Settings.");
         break;
-    case Action::UpdateApp: [self checkAppUpdate:YES]; break;
-    case Action::Hide: [self setCardVisible:NO]; return;
-    case Action::Show: [self setCardVisible:YES]; return;
-    case Action::Quit: [NSApp terminate:nil]; return;
+    case Action::UpdateApp:
+        [self checkAppUpdate:YES];
+        break;
+    case Action::Hide:
+        [self setCardVisible:NO];
+        return;
+    case Action::Show:
+        [self setCardVisible:YES];
+        return;
+    case Action::Quit:
+        [NSApp terminate:nil];
+        return;
     default: {
         const auto effects = model->applyAction(hit, statusItem != nil, true);
         if (!effects.handled) return;
@@ -302,6 +352,7 @@ using namespace qg;
     }
     [self arrange];
 }
+
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication*)sender {
     (void)sender;
     closing = true;
@@ -309,42 +360,54 @@ using namespace qg;
     [timer invalidate];
     [appUpdateTimer invalidate];
     [animation invalidate];
-    for (const auto& job : jobs) job->cancel.requestStop();
+    for (const auto& job : jobs)
+        job->cancel.requestStop();
     return jobs.empty() ? NSTerminateNow : NSTerminateLater;
 }
+
 - (void)applicationWillTerminate:(NSNotification*)notification {
     [self monitorClicks:NO];
     (void)notification;
-    [NSWorkspace.sharedWorkspace.notificationCenter removeObserver:self name:NSWorkspaceDidWakeNotification object:nil];
-    [NSNotificationCenter.defaultCenter removeObserver:self name:NSApplicationDidChangeScreenParametersNotification object:nil];
+    [NSWorkspace.sharedWorkspace.notificationCenter removeObserver:self
+                                                              name:NSWorkspaceDidWakeNotification
+                                                            object:nil];
+    [NSNotificationCenter.defaultCenter removeObserver:self
+                                                  name:NSApplicationDidChangeScreenParametersNotification
+                                                object:nil];
 }
+
 - (void)fetch:(const AccountSpec&)account manual:(BOOL)manual {
     if (model->options.isolated || closing || model->view.resetting == account) return;
     for (const auto& job : jobs)
         if (mergeRefresh(job->result, account, manual)) return;
     [self startJob:FetchResult{account, model->home, static_cast<bool>(manual), false, {}}];
 }
+
 - (void)refresh:(BOOL)manual {
-    for (const auto& row : model->config.rows) [self fetch:row.account manual:manual];
+    for (const auto& row : model->config.rows)
+        [self fetch:row.account manual:manual];
 }
+
 - (void)add:(ProviderKind)provider {
-    if (auto task = model->prepareAddAccount(provider))
-        [self startJob:std::move(*task)];
+    if (auto task = model->prepareAddAccount(provider)) [self startJob:std::move(*task)];
 }
+
 - (void)scheduleAppUpdate {
     [appUpdateTimer invalidate];
     appUpdateTimer = nil;
     if (model->options.isolated || !model->config.autoUpdateApp || model->view.updatingApp) return;
     const auto delay = std::max<int64_t>(1, model->appDue - nowEpochSeconds());
-    appUpdateTimer = [NSTimer scheduledTimerWithTimeInterval:delay repeats:NO block:^(NSTimer*) {
+    auto checkForUpdate = ^(NSTimer*) {
         [self checkAppUpdate:NO];
-    }];
+    };
+    appUpdateTimer = [NSTimer scheduledTimerWithTimeInterval:delay repeats:NO block:checkForUpdate];
 }
+
 - (void)checkAppUpdate:(BOOL)manual {
-    if (auto task = model->prepareAppUpdate(manual, nowEpochSeconds()))
-        [self startJob:std::move(*task)];
+    if (auto task = model->prepareAppUpdate(manual, nowEpochSeconds())) [self startJob:std::move(*task)];
     [self scheduleAppUpdate];
 }
+
 - (void)finish:(const std::shared_ptr<MacJob>&)job {
     std::erase(jobs, job);
     if (closing) {
@@ -378,10 +441,12 @@ using namespace qg;
         model->view.appUpdateStatus = L"Updated · Reopen app";
     }
     if (std::holds_alternative<AppUpdateTaskResult>(job->result)) [self scheduleAppUpdate];
-    for (const auto& account : effects.fetch) [self fetch:account manual:effects.manual];
+    for (const auto& account : effects.fetch)
+        [self fetch:account manual:effects.manual];
     [self arrange];
     if (std::holds_alternative<ConsumeResetTask>(job->result)) [self showStatus:model->view.status];
 }
+
 - (void)startJob:(WorkerResult)work {
     auto job = std::make_shared<MacJob>(std::move(work));
     jobs.push_back(job);
@@ -393,8 +458,11 @@ using namespace qg;
                 // Each task's initial result represents failure.
             }
         }
-        dispatch_async(dispatch_get_main_queue(), ^{ [self finish:job]; });
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self finish:job];
+        });
     });
     [self animate];
 }
+
 @end

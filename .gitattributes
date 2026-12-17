@@ -1,2 +1,10 @@
+* text=auto eol=lf
+
+*.png binary
+*.ico binary
+*.icns binary
+*.exe binary
+*.dmg binary
+
 /install.ps1 text eol=lf
 /install.sh text eol=lf

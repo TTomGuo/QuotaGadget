@@ -94,7 +94,8 @@ WorkerQueue::WorkerQueue() = default;
 
 WorkerQueue::~WorkerQueue() {
     cancelAll();
-    for (const auto& job : jobs) WaitForSingleObject(job.thread.value, INFINITE);
+    for (const auto& job : jobs)
+        WaitForSingleObject(job.thread.value, INFINITE);
 }
 
 void WorkerQueue::start(HWND window, WorkerResult task) {
@@ -126,7 +127,7 @@ bool WorkerQueue::mergeRefresh(const AccountSpec& account, bool manual) {
 
 bool WorkerQueue::fetching() const {
     return std::ranges::any_of(jobs,
-                       [](const auto& job) { return std::holds_alternative<FetchResult>(job.payload); });
+                               [](const auto& job) { return std::holds_alternative<FetchResult>(job.payload); });
 }
 
 bool WorkerQueue::fetching(const AccountSpec& account) const {
@@ -140,13 +141,13 @@ void WorkerQueue::cancelSignIn() noexcept {
 }
 
 void WorkerQueue::cancelAll() noexcept {
-    for (auto& job : jobs) job.cancellation.requestStop();
+    for (auto& job : jobs)
+        job.cancellation.requestStop();
 }
 
 std::optional<WorkerResult> WorkerQueue::finish(LPARAM message) {
-    const auto job = std::ranges::find_if(jobs, [&](const auto& candidate) {
-        return &candidate == reinterpret_cast<Job*>(message);
-    });
+    const auto job = std::ranges::find_if(
+        jobs, [&](const auto& candidate) { return &candidate == reinterpret_cast<Job*>(message); });
     if (job == jobs.end()) return std::nullopt;
     WaitForSingleObject(job->thread.value, INFINITE);
     if (auto* add = std::get_if<AddAccountResult>(&job->payload))

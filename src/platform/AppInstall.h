@@ -17,6 +17,7 @@ bool sha256(std::string_view bytes, unsigned char (&digest)[32]);
 // Owns only files created by this update attempt, never a pre-existing staging file.
 struct AppInstall {
     explicit AppInstall(const std::wstring& path) : target(path) {}
+
     AppInstall(const AppInstall&) = delete;
     ~AppInstall();
     bool prepare();
@@ -32,4 +33,4 @@ private:
     std::wstring staged;
 #endif
 };
-}
+} // namespace qg

@@ -12,15 +12,15 @@ namespace qg::test {
 
 namespace {
 const Item& textItem(const Layout& layout, std::wstring_view value) {
-    auto it = std::ranges::find_if(layout.items,
-                           [&](const Item& e) { return e.mark == Mark::Text && e.text == value; });
+    auto it = std::ranges::find_if(
+        layout.items, [&](const Item& item) { return item.mark == Mark::Text && item.text == value; });
     if (it == layout.items.end()) throw std::runtime_error("missing Radial text: " + wideToUtf8(value));
     return *it;
 }
 
 Layout arcScene(bool light) {
     AppConfig config;
-    config.rows = {{{ProviderKind::Codex, {}}, {}}, {{ProviderKind::Antigravity, {}}, {}},
+    config.rows = {{{ProviderKind::Codex, {}}, {}},  {{ProviderKind::Antigravity, {}}, {}},
                    {{ProviderKind::Claude, {}}, {}}, {{ProviderKind::Codex, {}}, {}},
                    {{ProviderKind::Claude, {}}, {}}, {{ProviderKind::Antigravity, {}}, {}}};
     config.rows[0].quota.windows = {{"Week", 0, 0}};
@@ -44,8 +44,7 @@ Rgba opaque(uint32_t rgb) {
     return {static_cast<uint8_t>(rgb >> 16), static_cast<uint8_t>(rgb >> 8), static_cast<uint8_t>(rgb), 255};
 }
 
-template<class Sample>
-void checkArcPixels(const Layout& scene, Sample sample) {
+template <class Sample> void checkArcPixels(const Layout& scene, Sample sample) {
     const Rgba track = scene.light ? Rgba{2, 3, 5, 31} : Rgba{46, 48, 54, 255}; // Premultiplied.
     const auto check = [&](const Item& arc, double degrees, Rgba expected, const char* reason) {
         const double radians = degrees * std::numbers::pi / 180;
@@ -58,7 +57,8 @@ void checkArcPixels(const Layout& scene, Sample sample) {
     const auto active = [&](const Item& arc, double start, double sweep, float fraction) {
         const auto color = opaque(quotaGradient(scene.light, fraction, true));
         for (double t : {0.0, .5, 1.0})
-            check(arc, start + sweep * fraction * t, color, "arc start, midpoint and tip must all use the pool health color");
+            check(arc, start + sweep * fraction * t, color,
+                  "arc start, midpoint and tip must all use the pool health color");
         if (fraction < 1)
             check(arc, start + sweep * (1 + fraction) / 2, track, "unspent arc length exposes the recessed track");
     };
@@ -85,34 +85,40 @@ double luminance(uint32_t rgb) {
     };
     return .2126 * linear(16) + .7152 * linear(8) + .0722 * linear(0);
 }
+
 double contrast(uint32_t first, uint32_t second) {
     const auto [dark, light] = std::minmax({luminance(first), luminance(second)});
     return (light + .05) / (dark + .05);
 }
 
 void mixedWindowTests() {
-    AppConfig cfg;
-    auto& quota = cfg.rows.emplace_back().quota;
+    AppConfig config;
+    auto& quota = config.rows.emplace_back().quota;
     View view;
     view.now = quota.fetchedEpoch = 1000;
     for (const auto name : {"5h", "Week"}) {
         quota.windows = {{name, 20, view.now + 3600}, {"Day", 80, view.now + 7200}};
-        const auto daily = makeLayout(cfg, view);
+        const auto daily = makeLayout(config, view);
         const auto& value = textItem(daily, L"20%");
-        require(textItem(daily, L"Day").rect.y < value.rect.y && textItem(daily, L"2h00m").rect.y == value.rect.y &&
-                    std::ranges::none_of(daily.items, [&](const Item& item) {
-                        return item.rect.y == value.rect.y && (item.text == L"5h" || item.text == L"Wk");
-                    }), "a limiting Day window keeps its own name, percentage and countdown");
+        require(textItem(daily, L"Day").rect.y < value.rect.y &&
+                    textItem(daily, L"2h00m").rect.y == value.rect.y &&
+                    std::ranges::none_of(
+                        daily.items,
+                        [&](const Item& item) {
+                            return item.rect.y == value.rect.y && (item.text == L"5h" || item.text == L"Wk");
+                        }),
+                "a limiting Day window keeps its own name, percentage and countdown");
         quota.windows.back().usedPercent = 10;
-        const auto standard = makeLayout(cfg, view);
+        const auto standard = makeLayout(config, view);
         const auto& label = textItem(standard, std::string_view(name) == "5h" ? L"5h" : L"Wk");
-        require(label.rect.y == textItem(standard, L"80%").rect.y && label.rect.y == textItem(standard, L"1h00m").rect.y,
+        require(label.rect.y == textItem(standard, L"80%").rect.y &&
+                    label.rect.y == textItem(standard, L"1h00m").rect.y,
                 "a limiting standard window shows its own value and countdown");
     }
 }
 
 void savedResetExpiryTests() {
-    AppConfig cfg;
+    AppConfig config;
     View view;
     std::tm date{};
     date.tm_year = 126;
@@ -122,87 +128,89 @@ void savedResetExpiryTests() {
     date.tm_isdst = -1;
     const auto expiry = static_cast<int64_t>(std::mktime(&date));
     view.now = expiry - 86400;
-    auto& row = cfg.rows.emplace_back();
+    auto& row = config.rows.emplace_back();
     row.account.provider = ProviderKind::Codex;
-    auto& q = row.quota;
-    q.windows = {{"5h", 15, 0}, {"Week", 0, 0}};
-    q.fetchedEpoch = view.now;
+    auto& quota = row.quota;
+    quota.windows = {{"5h", 15, 0}, {"Week", 0, 0}};
+    quota.fetchedEpoch = view.now;
     for (bool light : {false, true}) {
         view.light = light;
-        q.savedResets = 2;
-        q.resetExpiries = {-1, 0, expiry + 86400, expiry};
-        const auto normal = makeLayout(cfg, view);
+        quota.savedResets = 2;
+        quota.resetExpiries = {-1, 0, expiry + 86400, expiry};
+        const auto normal = makeLayout(config, view);
         const auto& count = textItem(normal, L"2 resets");
         const auto& detail = textItem(normal, L"exp. Dec 20");
         const auto icon = std::ranges::find(normal.items, Mark::Reset, &Item::mark);
-        require(icon != normal.items.end() && icon->rect == Rect{55, 99, 10, 10} &&
-                    count.rect.y == 97 && count.rect.h == 14 && count.size == 9.5f && count.ink == Ink::SecondaryText &&
+        require(icon != normal.items.end() && icon->rect == Rect{55, 99, 10, 10} && count.rect.y == 97 &&
+                    count.rect.h == 14 && count.size == 9.5f && count.ink == Ink::SecondaryText &&
                     detail.rect.y == count.rect.y && detail.rect.x + detail.rect.w == normal.width - 12 &&
                     detail.size == 9.5f && detail.mono && detail.align == Align::Right && !detail.bold &&
-                    !detail.rgb && detail.ink == Ink::SecondaryText && normal.hit(160, 103).action == Action::Detail,
+                    !detail.rgb && detail.ink == Ink::SecondaryText &&
+                    normal.hit(160, 103).action == Action::Detail,
                 "at 24 hours the quiet reset row shows the earliest local date on the metric rails");
         for (bool full : {false, true}) {
-            q.windows.front().usedPercent = full ? 0 : 15;
+            quota.windows.front().usedPercent = full ? 0 : 15;
             const auto items = buildWidgetContextMenu(false, &row, false, false, view.now);
             const auto& first = items.front();
             const auto popup = buildPopupMenuLayout(items, light, 2);
             const auto& label = textItem(popup, full ? L"At 100% (2)" : L"Use Reset (2)");
             const auto& dateLabel = textItem(popup, L"exp. Dec 20");
             require(!first.warning && first.detail == dateLabel.text && dateLabel.mono && !dateLabel.bold &&
-                        dateLabel.align == Align::Right && dateLabel.rect.x + dateLabel.rect.w == popup.width - 14 &&
+                        dateLabel.align == Align::Right &&
+                        dateLabel.rect.x + dateLabel.rect.w == popup.width - 14 &&
                         label.rect.x + label.rect.w + 14 <= dateLabel.rect.x &&
                         popup.hit(dateLabel.rect.x, 20).action == (full ? Action::Surface : Action::UseReset),
                     "enabled and full menus expose the same expiry inside the correct hit target");
         }
-        q.windows.front().usedPercent = 15;
-        q.resetExpiries = {view.now, 0, -1, view.now + 14 * 3600 + 5 * 60};
-        const auto soon = makeLayout(cfg, view);
+        quota.windows.front().usedPercent = 15;
+        quota.resetExpiries = {view.now, 0, -1, view.now + 14 * 3600 + 5 * 60};
+        const auto soon = makeLayout(config, view);
         const auto& warning = textItem(soon, L"exp. 14h05m");
         const auto items = buildWidgetContextMenu(false, &row, false, false, view.now);
         const auto menu = buildPopupMenuLayout(items, light, 2);
         const auto& menuWarning = textItem(menu, warning.text);
         require(textItem(soon, L"1").bold && textItem(soon, L"1 reset").size == 9.5f &&
-                    items.front().label == L"Use Reset (1)" && items.front().warning &&
-                    warning.bold && warning.mono && warning.rgb && menuWarning.rgb == warning.rgb && menuWarning.bold &&
+                    items.front().label == L"Use Reset (1)" && items.front().warning && warning.bold &&
+                    warning.mono && warning.rgb && menuWarning.rgb == warning.rgb && menuWarning.bold &&
                     (light ? contrast(0xdcdddf, *warning.rgb) >= 4.5 : *warning.rgb == 0xfbbf24) &&
                     buildResetConfirmation(row, view.now).at(1).label == L"Reset to 100%? · exp. 14h05m",
                 "a partial expiry updates the badge, singular label, warning, menu and confirmation together");
-        q.savedResets = 123456;
-        q.resetExpiries = {view.now + 540};
-        const auto large = makeLayout(cfg, view);
+        quota.savedResets = 123456;
+        quota.resetExpiries = {view.now + 540};
+        const auto large = makeLayout(config, view);
         const auto& many = textItem(large, L"123456 resets");
         const auto& shortExpiry = textItem(large, L"exp. 9m");
         require(measureGadgetText(many).width <= many.rect.w &&
                     many.rect.x + many.rect.w + 4 <= shortExpiry.rect.x &&
                     shortExpiry.rect.x + shortExpiry.rect.w == large.width - 12,
                 "a large count uses the space before a short right-aligned expiry");
-        q.savedResets = 2;
-        q.resetExpiries = {view.now - 1, view.now, expiry};
+        quota.savedResets = 2;
+        quota.resetExpiries = {view.now - 1, view.now, expiry};
         require(buildWidgetContextMenu(false, &row, false, false, view.now) == buildWidgetContextMenu(false),
                 "expired credits remove the reset action and its separator even with surplus dates");
         for (auto style : {DisplayStyle::Normal, DisplayStyle::Compact, DisplayStyle::Taskbar}) {
-            cfg.setDisplayStyle(style);
+            config.setDisplayStyle(style);
             view.barFlyout = style == DisplayStyle::Taskbar;
-            q.savedResets = 2;
-            const auto expired = makeLayout(cfg, view);
-            q.savedResets = 0;
-            require(expired == makeLayout(cfg, view), "expired and zero credits have identical geometry and paint");
+            quota.savedResets = 2;
+            const auto expired = makeLayout(config, view);
+            quota.savedResets = 0;
+            require(expired == makeLayout(config, view),
+                    "expired and zero credits have identical geometry and paint");
         }
-        cfg.setDisplayStyle(DisplayStyle::Normal);
+        config.setDisplayStyle(DisplayStyle::Normal);
         view.barFlyout = false;
     }
     for (auto provider : {ProviderKind::Claude, ProviderKind::Antigravity}) {
         row.account.provider = provider;
-        q.savedResets = 0;
-        const auto empty = makeLayout(cfg, view);
-        q.savedResets = 3;
-        q.resetExpiries = {expiry};
-        require(empty == makeLayout(cfg, view), "non-Codex reset metadata never changes a layout");
+        quota.savedResets = 0;
+        const auto empty = makeLayout(config, view);
+        quota.savedResets = 3;
+        quota.resetExpiries = {expiry};
+        require(empty == makeLayout(config, view), "non-Codex reset metadata never changes a layout");
     }
 }
 
-template<class Render>
-void checkTogglePillContrast(bool light, Render render) {
+template <class Render> void checkTogglePillContrast(bool light, Render render) {
     AppConfig config;
     config.alwaysOnTop = config.launchAtStartup = config.autoUpdateApp = true;
     View view;
@@ -243,9 +251,11 @@ void checkTogglePillContrast(bool light, Render render) {
 void renderedInkContrast(bool light) {
     const auto result = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     require(SUCCEEDED(result), "initialize COM for Radial contrast");
+
     struct Uninitialize {
         ~Uninitialize() { CoUninitialize(); }
     } uninitialize;
+
     const auto arcs = arcScene(light);
     PreviewBitmap image(320, std::max(400.f, arcs.height), 192);
     auto& target = image.target;
@@ -270,7 +280,8 @@ void renderedInkContrast(bool light) {
     const auto narrowMetrics = renderer.measureText(probe, 50);
     require(narrowMetrics.height > renderer.measureText(probe, 300).height, "measurement tracks wrap width");
     probe.wrap = false;
-    require(narrowMetrics.height > renderer.measureText(probe, 50).height, "wrap flag invalidates same-width text");
+    require(narrowMetrics.height > renderer.measureText(probe, 50).height,
+            "wrap flag invalidates same-width text");
     probe.wrap = true;
     for (int i = 1; i <= 512; ++i) {
         probe.size = static_cast<float>(8 + i % 80);
@@ -279,7 +290,8 @@ void renderedInkContrast(bool light) {
     }
     probe.text = L"wide label repeated twice";
     probe.size = 12;
-    require(narrowMetrics.height == renderer.measureText(probe, 50).height, "measurement survives font and layout churn");
+    require(narrowMetrics.height == renderer.measureText(probe, 50).height,
+            "measurement survives font and layout churn");
     auto sample = [&](int x, int y) {
         const WICRect rect{x, y, 1, 1};
         std::array<BYTE, 4> bgra{};
@@ -289,7 +301,8 @@ void renderedInkContrast(bool light) {
     target->BeginDraw();
     target->Clear(D2D1::ColorF(0, 0.f));
     const auto arcsDrawn = renderer.draw(target.Get(), arcs);
-    require(SUCCEEDED(target->EndDraw()) && SUCCEEDED(arcsDrawn), "draw Direct2D gauge arcs to the 192-DPI bitmap");
+    require(SUCCEEDED(target->EndDraw()) && SUCCEEDED(arcsDrawn),
+            "draw Direct2D gauge arcs to the 192-DPI bitmap");
     checkArcPixels(arcs, [&](int x, int y) {
         const auto bgra = sample(x, y);
         return Rgba{bgra[2], bgra[1], bgra[0], bgra[3]};
@@ -336,9 +349,12 @@ void renderedInkContrast(bool light) {
             if (face == Face::Settings) continue;
             if (opacity == 0 || opacity == 100)
                 require(glass[3] == expectedAlpha, "hit-testable transparent glass and fully opaque endpoints");
-            require(surface.cards.empty() && std::ranges::none_of(surface.regions, [](const Region& region) {
-                        return region.hit.action == Action::ReorderAccount;
-                    }), "both gadget modes leave account reordering to Settings");
+            require(surface.cards.empty() && std::ranges::none_of(surface.regions,
+                                                                  [](const Region& region) {
+                                                                      return region.hit.action ==
+                                                                             Action::ReorderAccount;
+                                                                  }),
+                    "both gadget modes leave account reordering to Settings");
             for (const auto& item : surface.items) {
                 if (item.mark == Mark::Box && item.ink == Ink::Glass)
                     require(item.opacity == static_cast<float>(opacity) / 100, "badge halo fades with the glass");
@@ -357,7 +373,8 @@ void renderedInkContrast(bool light) {
                                static_cast<int>(2 * label.w), static_cast<int>(2 * label.h)};
             std::vector<Rgba> glyphs(crop.Width * crop.Height);
             require(SUCCEEDED(bitmap->CopyPixels(&crop, crop.Width * 4, static_cast<UINT>(glyphs.size() * 4),
-                                                 reinterpret_cast<BYTE*>(glyphs.data()))), "read percentage glyphs");
+                                                 reinterpret_cast<BYTE*>(glyphs.data()))),
+                    "read percentage glyphs");
             auto ink = opaque(textItem(surface, L"100%").rgb.value());
             std::swap(ink[0], ink[2]);
             require(std::ranges::find(glyphs, ink) != glyphs.end(), "percentage retains fully opaque ink");
@@ -381,8 +398,8 @@ void renderedInkContrast(bool light) {
     };
     const auto glass = pixel(116);
     require(contrast(glass, pixel(176)) >= 4.5, "composited secondary ink meets 4.5:1 on preview glass");
-    for (int p = 0; p <= 100; ++p)
-        require(contrast(glass, quotaGradient(light, static_cast<float>(p) / 100)) >= 4.5,
+    for (int percent = 0; percent <= 100; ++percent)
+        require(contrast(glass, quotaGradient(light, static_cast<float>(percent) / 100)) >= 4.5,
                 "percentage ink meets 4.5:1 on composited preview glass");
 
     checkTogglePillContrast(light, [&](const Layout& settings, uint32_t backdrop) {
@@ -415,8 +432,8 @@ void renderedInkContrast(bool light) {
                 require(SUCCEEDED(target->EndDraw()) && SUCCEEDED(hr), "render dimmed strip percentage");
                 const int x = static_cast<int>(2 * ink.rect.x);
                 const auto rgb = [&](int px) {
-                    auto b = sample(px, 30);
-                    return (uint32_t(b[2]) << 16) | (uint32_t(b[1]) << 8) | b[0];
+                    auto channels = sample(px, 30);
+                    return (uint32_t(channels[2]) << 16) | (uint32_t(channels[1]) << 8) | channels[0];
                 };
                 require(contrast(rgb(x + 4), rgb(x + 16)) >= 4.5, "dimmed Light value retains 4.5:1 contrast");
             }
@@ -485,86 +502,88 @@ void renderedMacArcs(bool light) {
     const auto pixels = renderCard(scene);
     checkArcPixels(scene, [&](int x, int y) { return pixels.at(y * width + x); });
     checkTogglePillContrast(light, [](const Layout& layout, uint32_t backdrop) {
-        return [pixels = renderCard(layout, opaque(backdrop)), stride = static_cast<int>(layout.width * 2)](int x, int y) {
+        return [pixels = renderCard(layout, opaque(backdrop)),
+                stride = static_cast<int>(layout.width * 2)](int x, int y) {
             const auto rgba = pixels.at(y * stride + x);
             return (uint32_t(rgba[0]) << 16) | (uint32_t(rgba[1]) << 8) | rgba[2];
         };
     });
 }
 #endif
-template<class Measure>
-void requireLayoutTextFit(Measure measure) {
-    AppConfig cfg;
+template <class Measure> void requireLayoutTextFit(Measure measure) {
+    AppConfig config;
     View view;
     view.now = 1000;
     std::string overflow;
     const auto checkedLayout = [&] {
-        auto layout = makeLayout(cfg, view);
+        auto layout = makeLayout(config, view);
         for (const auto& item : layout.items) {
             if (item.mark != Mark::Text || item.text.empty()) continue;
             if (item.text == L"first.middle.last@gmail.com") continue; // Intentionally ellipsized stress identity.
             const float width = measure(item);
             if (!(width > 0 && width <= item.rect.w)) {
-                overflow += wideToUtf8(item.text) + " measured " + std::to_string(width) +
-                            " DIP in a " + std::to_string(item.rect.w) + " DIP box\n";
+                overflow += wideToUtf8(item.text) + " measured " + std::to_string(width) + " DIP in a " +
+                            std::to_string(item.rect.w) + " DIP box\n";
             }
         }
         return layout;
     };
     for (bool compact : {false, true}) {
-        cfg.compact = compact;
+        config.compact = compact;
         checkedLayout();
     }
-    populatePreviewSample(cfg, view);
+    populatePreviewSample(config, view);
     checkedLayout();
-    cfg.compact = false;
+    config.compact = false;
     checkedLayout();
     view.refreshing = true;
     checkedLayout();
     view.refreshing = false;
-    cfg.rows.back().quota.fetchedEpoch -= 900;
+    config.rows.back().quota.fetchedEpoch -= 900;
     checkedLayout();
-    cfg.rows.back().quota.fetchedEpoch -= 1;
+    config.rows.back().quota.fetchedEpoch -= 1;
     checkedLayout();
-    cfg.rows.back().quota.error = "Offline";
+    config.rows.back().quota.error = "Offline";
     checkedLayout();
-    cfg.rows = {{{ProviderKind::Codex, {}}, {}}, {{ProviderKind::Antigravity, {}}, {}},
-                {{ProviderKind::Codex, {}}, {}}, {{ProviderKind::Claude, {}}, {}}};
-    auto& codex = cfg.rows[0].quota;
+    config.rows = {{{ProviderKind::Codex, {}}, {}},
+                   {{ProviderKind::Antigravity, {}}, {}},
+                   {{ProviderKind::Codex, {}}, {}},
+                   {{ProviderKind::Claude, {}}, {}}};
+    auto& codex = config.rows[0].quota;
     const auto reset = view.now + 6 * 86400 + 23 * 3600;
     codex.windows = {{"5h", 0, reset}, {"Week", 0, reset}};
     codex.savedResets = 12;
-    codex.email = cfg.rows[1].quota.email = "first.middle.last@gmail.com";
-    auto& ag = cfg.rows[1].quota;
-    ag.windows = {{"Gemini 5h", 0, reset}, {"Gemini Week", 0, reset}, {"Claude 5h", 100, reset},
-                  {"Claude Week", 0, reset}};
-    cfg.rows[2].quota.email = "alex@example.com";
-    cfg.rows[3].quota.email = "alex@work.dev";
-    cfg.rows[3].quota.error = "Unavailable";
-    cfg.compact = false;
+    codex.email = config.rows[1].quota.email = "first.middle.last@gmail.com";
+    auto& ag = config.rows[1].quota;
+    ag.windows = {
+        {"Gemini 5h", 0, reset}, {"Gemini Week", 0, reset}, {"Claude 5h", 100, reset}, {"Claude Week", 0, reset}};
+    config.rows[2].quota.email = "alex@example.com";
+    config.rows[3].quota.email = "alex@work.dev";
+    config.rows[3].quota.error = "Unavailable";
+    config.compact = false;
     auto normal = checkedLayout();
     const auto& normalValue = textItem(normal, L"100%");
     const auto& timer = textItem(normal, L"6d23h");
     require(normalValue.rect.x == 74 && normalValue.rect.w == 34 && normalValue.align == Align::Right &&
                 timer.mono && timer.align == Align::Right && timer.rect.x == 128 && timer.rect.w == 64 &&
-                textItem(normal, L"9+").mono, "normal percentage, countdown and badge fit their columns");
+                textItem(normal, L"9+").mono,
+            "normal percentage, countdown and badge fit their columns");
 
-    cfg.compact = true;
+    config.compact = true;
     view.setPointer({Action::Detail, 0, {}});
     const auto compact = checkedLayout();
     const auto& value = textItem(compact, L"100%");
-    const auto pill = std::ranges::find_if(compact.items,
-                                   [](const Item& i) { return i.mark == Mark::Box && i.ink == Ink::Tonal; });
-    const auto nextRing = std::ranges::find_if(compact.items, [&](const Item& i) {
-        return i.mark == Mark::Arc && i.rect.x > value.rect.x;
-    });
-    const auto& r = value.rect;
+    const auto pill = std::ranges::find_if(
+        compact.items, [](const Item& i) { return i.mark == Mark::Box && i.ink == Ink::Tonal; });
+    const auto nextRing = std::ranges::find_if(
+        compact.items, [&](const Item& i) { return i.mark == Mark::Arc && i.rect.x > value.rect.x; });
+    const auto& rect = value.rect;
     require(textItem(compact, L"9+").mono && pill != compact.items.end() && nextRing != compact.items.end() &&
-                r.x > pill->rect.x && r.x + r.w < pill->rect.x + pill->rect.w &&
-                r.h == 30 && r.w == 27 && value.align == Align::Left && nextRing->rect.x - (r.x + r.w) == 8,
+                rect.x > pill->rect.x && rect.x + rect.w < pill->rect.x + pill->rect.w && rect.h == 30 &&
+                rect.w == 27 && value.align == Align::Left && nextRing->rect.x - (rect.x + rect.w) == 8,
             "compact 100% fits its hover pill and clears the next ring");
 
-    cfg.compact = false;
+    config.compact = false;
     ag.windows = {{"Gemini", 0, reset}};
     textItem(checkedLayout(), L"Gemini");
     ag.windows = {{"Claude", 0, reset}};
@@ -576,40 +595,48 @@ void requireLayoutTextFit(Measure measure) {
     textItem(settings, L"alex@example.com");
     textItem(settings, L"alex@work.dev");
     require(std::ranges::count_if(settings.items,
-                          [](const Item& item) { return item.text == L"first.middle.last"; }) == 2,
+                                  [](const Item& item) { return item.text == L"first.middle.last"; }) == 2,
             "both providers display the shared local part");
     view.signingIn = false;
     for (bool light : {true, false}) {
         view.light = light;
         for (unsigned toggles = 0; toggles < 8; ++toggles) {
-            cfg.alwaysOnTop = (toggles & 1) != 0;
-            cfg.launchAtStartup = (toggles & 2) != 0;
-            cfg.autoUpdateApp = (toggles & 4) != 0;
+            config.alwaysOnTop = (toggles & 1) != 0;
+            config.launchAtStartup = (toggles & 2) != 0;
+            config.autoUpdateApp = (toggles & 4) != 0;
             const auto toggled = checkedLayout();
-            const auto& startup = textItem(toggled, cfg.launchAtStartup ? L"✓ Launch at login" : L"Launch at login");
-            require(toggled.hit(startup.rect.x, startup.rect.y + startup.rect.h / 2).action == Action::ToggleStartup,
+            const auto& startup =
+                textItem(toggled, config.launchAtStartup ? L"✓ Launch at login" : L"Launch at login");
+            require(toggled.hit(startup.rect.x, startup.rect.y + startup.rect.h / 2).action ==
+                        Action::ToggleStartup,
                     "Launch at login identifies the startup toggle in both themes and states");
-            textItem(toggled, cfg.alwaysOnTop ? L"✓ Always on top" : L"Always on top");
-            require(std::ranges::any_of(toggled.items, [&](const Item& item) {
-                return item.mark == Mark::Text && item.text == (cfg.autoUpdateApp ? L"✓ Auto-update" : L"Auto-update") &&
-                       toggled.hit(item.rect.x, item.rect.y + item.rect.h / 2).action == Action::AutoUpdateApp;
-            }), "footer Auto-update is distinct from System in both themes and states");
+            textItem(toggled, config.alwaysOnTop ? L"✓ Always on top" : L"Always on top");
+            require(std::ranges::any_of(
+                        toggled.items,
+                        [&](const Item& item) {
+                            return item.mark == Mark::Text &&
+                                   item.text == (config.autoUpdateApp ? L"✓ Auto-update" : L"Auto-update") &&
+                                   toggled.hit(item.rect.x, item.rect.y + item.rect.h / 2).action ==
+                                       Action::AutoUpdateApp;
+                        }),
+                    "footer Auto-update is distinct from System in both themes and states");
         }
     }
     const float checkSize = textItem(checkedLayout(), L"Check").size;
     view.appUpdateStatus = L"Move to Applications to update";
-    require(textItem(checkedLayout(), L"Check").size == checkSize, "background guidance keeps the idle Check label size");
+    require(textItem(checkedLayout(), L"Check").size == checkSize,
+            "background guidance keeps the idle Check label size");
     view.updatingApp = true;
     textItem(checkedLayout(), L"Check");
     view.manualUpdateFeedback = true;
     textItem(checkedLayout(), L"Checking…");
     view.updatingApp = false;
-    for (const auto& [status, label] : {std::pair{L"Up to date", L"✓ Up to date"},
-                                       std::pair{L"Updated · Restarting…", L"✓ Updated"},
-                                       std::pair{L"Updated · Reopen app", L"✓ Updated"},
-                                       std::pair{L"Run installer to update", L"Installer needed"},
-                                       std::pair{L"Move to Applications to update", L"Installer needed"},
-                                       std::pair{L"App check failed", L"Retry"}}) {
+    for (const auto& [status, label] :
+         {std::pair{L"Up to date", L"✓ Up to date"}, std::pair{L"Updated · Restarting…", L"✓ Updated"},
+          std::pair{L"Updated · Reopen app", L"✓ Updated"},
+          std::pair{L"Run installer to update", L"Installer needed"},
+          std::pair{L"Move to Applications to update", L"Installer needed"},
+          std::pair{L"App check failed", L"Retry"}}) {
         view.appUpdateStatus = status;
         textItem(checkedLayout(), label);
     }
@@ -619,155 +646,182 @@ void requireLayoutTextFit(Measure measure) {
 
 void freshnessTests() {
     for (bool light : {false, true}) {
-        AppConfig cfg;
+        AppConfig config;
         View view;
-        populatePreviewSample(cfg, view);
+        populatePreviewSample(config, view);
         view.light = light;
-        const auto normal = makeLayout(cfg, view);
+        const auto normal = makeLayout(config, view);
         const auto& live = textItem(normal, L"Updated now");
         require(live.rect.x == 12 && live.ink == Ink::SecondaryText && !live.rgb &&
-                normal.regions[1].rect == Rect{130, 4, 20, 20} && normal.regions[2].rect == Rect{152, 4, 20, 20} &&
-                normal.regions[3].rect == Rect{174, 4, 20, 20}, "plain freshness label and right-aligned toolbar");
+                    normal.regions[1].rect == Rect{130, 4, 20, 20} &&
+                    normal.regions[2].rect == Rect{152, 4, 20, 20} &&
+                    normal.regions[3].rect == Rect{174, 4, 20, 20},
+                "plain freshness label and right-aligned toolbar");
         const auto warning = [&](const Layout& layout, std::wstring_view value) {
             const auto& label = textItem(layout, value);
-            require(label.rgb && label.rect.x == 22 && std::ranges::any_of(layout.items, [&](const Item& i) {
-                return i.mark == Mark::Box && i.rect == Rect{12, 11.5f, 5, 5} && i.rgb == label.rgb;
-            }), "warning has a matching dot and tinted text");
-            if (light) require(contrast(0xdcdddf, *label.rgb) >= 4.5, "Light warning reads on default glass over black");
+            require(label.rgb && label.rect.x == 22 &&
+                        std::ranges::any_of(layout.items,
+                                            [&](const Item& i) {
+                                                return i.mark == Mark::Box && i.rect == Rect{12, 11.5f, 5, 5} &&
+                                                       i.rgb == label.rgb;
+                                            }),
+                    "warning has a matching dot and tinted text");
+            if (light)
+                require(contrast(0xdcdddf, *label.rgb) >= 4.5, "Light warning reads on default glass over black");
         };
         const auto stableControls = [&](const Layout& other) {
-            const auto r = other.regions.front().rect;
-            return r.x + r.w + 8 <= other.regions.at(1).rect.x && normal.regions == other.regions;
+            const auto rect = other.regions.front().rect;
+            return rect.x + rect.w + 8 <= other.regions.at(1).rect.x && normal.regions == other.regions;
         };
         view.refreshing = true;
         view.spin = 72;
-        const auto busy = makeLayout(cfg, view);
+        const auto busy = makeLayout(config, view);
         textItem(busy, L"Refreshing…");
         require(stableControls(busy), "busy label stays inside the toolbar");
-        require(std::ranges::any_of(busy.items, [](const Item& i) {
-            return i.mark == Mark::Refresh && i.angle == 72 && i.rect.x == 130;
-        }), "the Refresh button spins during sync");
+        require(std::ranges::any_of(
+                    busy.items,
+                    [](const Item& i) { return i.mark == Mark::Refresh && i.angle == 72 && i.rect.x == 130; }),
+                "the Refresh button spins during sync");
         view.refreshing = false;
-        auto& q = cfg.rows.back().quota;
+        auto& quota = config.rows.back().quota;
         const auto fetched = view.now;
         for (const int age : {0, 30, 240, 899, 900, 901}) {
-            q.fetchedEpoch = fetched - age;
-            q.error = "Network offline";
-            const auto failed = makeLayout(cfg, view);
+            quota.fetchedEpoch = fetched - age;
+            quota.error = "Network offline";
+            const auto failed = makeLayout(config, view);
             warning(failed, L"Sync failed");
             require(stableControls(failed) && failed.height == normal.height &&
-                    formatTraySummary(cfg.rows, 127, view.now).starts_with(L"Sync failed"), "failure is immediate and stable");
-            const auto detail = freshnessDetail(cfg.rows, view);
+                        formatTraySummary(config.rows, 127, view.now).starts_with(L"Sync failed"),
+                    "failure is immediate and stable");
+            const auto detail = freshnessDetail(config.rows, view);
             for (auto token : {L"Network offline", L"Last success", L"retry"})
-                require(detail.find(token) != detail.npos, "failure detail includes last success, cause and retry");
+                require(detail.find(token) != detail.npos,
+                        "failure detail includes last success, cause and retry");
             for (bool taskbar : {false, true}) {
-                cfg.setDisplayStyle(taskbar ? DisplayStyle::Taskbar : DisplayStyle::Compact);
-                const auto strip = makeTaskbarLayout(cfg, view);
+                config.setDisplayStyle(taskbar ? DisplayStyle::Taskbar : DisplayStyle::Compact);
+                const auto strip = makeTaskbarLayout(config, view);
                 require(textItem(strip, L"74%").opacity < 1 && textItem(strip, L"66%").opacity == 1 &&
-                        std::ranges::any_of(strip.items, [&](const Item& i) {
-                            return i.mark == Mark::Box && i.rect.w == 5 && i.rgb == (light ? 0xc81e40u : 0xf38ba8u);
-                        }), "failed strip has a rose dot and dims only the affected value");
+                            std::ranges::any_of(
+                                strip.items,
+                                [&](const Item& i) {
+                                    return i.mark == Mark::Box && i.rect.w == 5 &&
+                                           i.rgb == (light ? 0xc81e40u : 0xf38ba8u);
+                                }),
+                        "failed strip has a rose dot and dims only the affected value");
                 if (taskbar) {
                     const auto dot = strip.items.back().rect;
                     require(dot.x >= strip.viewport.x + strip.viewport.w - 1 && dot.x + 5 <= strip.width - 4 &&
-                            dot.y == 12.5f && dot.w == 5 && dot.h == 5, "resting status clears slots and rim");
+                                dot.y == 12.5f && dot.w == 5 && dot.h == 5,
+                            "resting status clears slots and rim");
                     view.hovered = true;
-                    const auto expanded = makeTaskbarLayout(cfg, view);
+                    const auto expanded = makeTaskbarLayout(config, view);
                     require(strip.viewport == expanded.viewport && strip.width < expanded.width,
                             "status cannot move hover targets");
                     view.hovered = false;
                 }
-                q.error.clear();
-                const auto recovered = makeTaskbarLayout(cfg, view);
-                require(recovered.regions == strip.regions && (!taskbar || recovered.width == strip.width - (age > 900 ? 0 : 6)) &&
-                        (textItem(recovered, L"74%").opacity < 1) == (age > 900), "stale threshold stays independent");
-                q.error = "Network offline";
+                quota.error.clear();
+                const auto recovered = makeTaskbarLayout(config, view);
+                require(recovered.regions == strip.regions &&
+                            (!taskbar || recovered.width == strip.width - (age > 900 ? 0 : 6)) &&
+                            (textItem(recovered, L"74%").opacity < 1) == (age > 900),
+                        "stale threshold stays independent");
+                quota.error = "Network offline";
             }
-            cfg.setDisplayStyle(DisplayStyle::Normal);
-            q.error.clear();
-            const auto recovered = makeLayout(cfg, view);
+            config.setDisplayStyle(DisplayStyle::Normal);
+            quota.error.clear();
+            const auto recovered = makeLayout(config, view);
             require(recovered.height == normal.height && stableControls(recovered),
                     "stale age and recovery cannot move accounts");
             if (age == 240) textItem(recovered, L"Updated 4m");
             if (age > 900) {
                 warning(recovered, L"Stale · 15m");
                 view.refreshing = true;
-                warning(makeLayout(cfg, view), L"Stale · 15m");
+                warning(makeLayout(config, view), L"Stale · 15m");
                 view.refreshing = false;
-                require(formatTraySummary(cfg.rows, 127, fetched).starts_with(L"Stale"), "tray marks age-only staleness");
+                require(formatTraySummary(config.rows, 127, fetched).starts_with(L"Stale"),
+                        "tray marks age-only staleness");
             }
         }
-        q = {};
-        textItem(makeLayout(cfg, view), L"Loading…");
-        cfg.compact = true;
-        textItem(makeLayout(cfg, view), L"…");
-        q.error = "offline";
-        textItem(makeLayout(cfg, view), L"!");
-        cfg.compact = false;
-        textItem(makeLayout(cfg, view), L"Quota unavailable");
+        quota = {};
+        textItem(makeLayout(config, view), L"Loading…");
+        config.compact = true;
+        textItem(makeLayout(config, view), L"…");
+        quota.error = "offline";
+        textItem(makeLayout(config, view), L"!");
+        config.compact = false;
+        textItem(makeLayout(config, view), L"Quota unavailable");
     }
 }
 
 void compactLimitTests() {
     mixedWindowTests();
     savedResetExpiryTests();
-    AppConfig cfg;
+    AppConfig config;
     View view;
-    populatePreviewSample(cfg, view);
+    populatePreviewSample(config, view);
     View touchpad;
-    for (int i = 0; i < 4; ++i) touchpad.scrollBy(13.f, true, 104.f);
+    for (int i = 0; i < 4; ++i)
+        touchpad.scrollBy(13.f, true, 104.f);
     require(touchpad.scroll == 52, "four fractional wheel events move one account");
     touchpad.scrollBy(-156.f, true, 104.f);
     require(touchpad.scroll == 0, "scroll clamps at the first account");
-    const auto normal = makeLayout(cfg, view);
+    const auto normal = makeLayout(config, view);
     require(normal.width == 204 && normal.height == 311 && normal.cornerRadius == 14 &&
-            std::ranges::count(normal.items, Mark::Hairline, &Item::mark) == 4, "flat glass sections");
+                std::ranges::count(normal.items, Mark::Hairline, &Item::mark) == 4,
+            "flat glass sections");
     for (const auto& item : normal.items) {
         require(item.mark != Mark::Outline && (item.mark != Mark::Box || item.rect.w <= 15) &&
-                !item.text.starts_with(L"Low · "), "no inner card, pill or tier background");
+                    !item.text.starts_with(L"Low · "),
+                "no inner card, pill or tier background");
         if (item.mark == Mark::Arc)
             require(item.sweep == 360 && item.rect.h == item.rect.w &&
-                    ((item.rect.x == 12 && item.rect.w == 32 && item.size == 3) ||
-                     (item.rect.x == 17 && item.rect.w == 22 && item.size == 2.4f)),
+                        ((item.rect.x == 12 && item.rect.w == 32 && item.size == 3) ||
+                         (item.rect.x == 17 && item.rect.w == 22 && item.size == 2.4f)),
                     "primary and secondary rings share a center line");
         if (item.text == L"5h" || item.text == L"Wk")
             require(item.mono && item.rect.x == 55 && item.rect.w == 18, "quota labels align across all pools");
         if (item.align == Align::Right && !item.text.ends_with(L'%'))
             require(item.rect.x + item.rect.w == 192, "tier and countdown share the right rail");
     }
-    require(std::ranges::count_if(normal.items, [](const Item& i) {
-                return i.mark == Mark::Arc && i.rect.w == 32;
-            }) == 3 && std::ranges::count_if(normal.items, [](const Item& i) {
-                return i.mark == Mark::Claude && i.rect.w == 9 && i.rect.x == 23.5f;
-            }) == 1 && textItem(normal, L"74%").rect.y < textItem(normal, L"6%").rect.y &&
-            textItem(normal, L"6%").rect.x == textItem(normal, L"74%").rect.x &&
-            textItem(normal, L"orbit@example.com").size == 9.5f, "Antigravity has one nested Claude mini-row");
+    require(std::ranges::count_if(normal.items,
+                                  [](const Item& i) { return i.mark == Mark::Arc && i.rect.w == 32; }) == 3 &&
+                std::ranges::count_if(normal.items,
+                                      [](const Item& i) {
+                                          return i.mark == Mark::Claude && i.rect.w == 9 && i.rect.x == 23.5f;
+                                      }) == 1 &&
+                textItem(normal, L"74%").rect.y < textItem(normal, L"6%").rect.y &&
+                textItem(normal, L"6%").rect.x == textItem(normal, L"74%").rect.x &&
+                textItem(normal, L"orbit@example.com").size == 9.5f,
+            "Antigravity has one nested Claude mini-row");
     auto focusView = view;
     focusView.focus = {Action::Detail, 2, {}};
-    const auto keyboard = makeLayout(cfg, focusView);
+    const auto keyboard = makeLayout(config, focusView);
     const auto outline = std::ranges::find(keyboard.items, Mark::Outline, &Item::mark);
     require(outline != keyboard.items.end() &&
-            outline->rect.y + outline->rect.h + outline->size / 2 <= keyboard.viewport.y + keyboard.viewport.h,
+                outline->rect.y + outline->rect.h + outline->size / 2 <= keyboard.viewport.y + keyboard.viewport.h,
             "the last account's keyboard outline clears the bottom clip");
     auto lightView = view;
     lightView.light = true;
-    const auto lightLayout = makeLayout(cfg, lightView);
+    const auto lightLayout = makeLayout(config, lightView);
     for (auto tier : {L"Pro", L"Max 5×", L"Ultra"}) {
         const auto& label = textItem(lightLayout, tier);
         require(label.align == Align::Right && label.rgb && contrast(0xdcdddf, *label.rgb) >= 4.5,
                 "plain Light tier reads on default glass over black");
     }
-    cfg.compact = true;
-    const auto compact = makeLayout(cfg, view);
+    config.compact = true;
+    const auto compact = makeLayout(config, view);
     require(compact.width == 210 && compact.height == 30 && compact.cornerRadius == 15 &&
-            compact.hit(177, 15).action == Action::Refresh && compact.hit(197, 15).action == Action::ModeTaskbar &&
-            !compact.togglesOnDoubleClick(177, 15, Face::Gadget), "three compact slots plus two fixed controls");
-    cfg.setDisplayStyle(DisplayStyle::Taskbar);
-    const auto rest = makeTaskbarLayout(cfg, view);
+                compact.hit(177, 15).action == Action::Refresh &&
+                compact.hit(197, 15).action == Action::ModeTaskbar &&
+                !compact.togglesOnDoubleClick(177, 15, Face::Gadget),
+            "three compact slots plus two fixed controls");
+    config.setDisplayStyle(DisplayStyle::Taskbar);
+    const auto rest = makeTaskbarLayout(config, view);
     view.hovered = true;
-    const auto expanded = makeTaskbarLayout(cfg, view);
-    require(rest.width == 158 && expanded.width == 208 && rest.height == 30 && expanded.viewport == rest.viewport &&
-            expanded.hit(195, 15).action == Action::ModeNormal, "hover adds Float and Refresh without reflow");
+    const auto expanded = makeTaskbarLayout(config, view);
+    require(rest.width == 158 && expanded.width == 208 && rest.height == 30 &&
+                expanded.viewport == rest.viewport && expanded.hit(195, 15).action == Action::ModeNormal,
+            "hover adds Float and Refresh without reflow");
     for (auto strip : {&compact, &expanded}) {
         const auto& last = textItem(*strip, L"74%").rect;
         const auto divider = std::ranges::find(strip->items, Ink::Divider, &Item::ink);
@@ -775,9 +829,10 @@ void compactLimitTests() {
         const auto& mode = strip->regions.at(4).rect;
         require(divider != strip->items.end() && divider->rect.x == last.x + last.w + 6 &&
                     refresh.x == divider->rect.x + divider->rect.w + 5 && mode.x == refresh.x + refresh.w + 2 &&
-                    strip->width == mode.x + mode.w + 6, "inline controls have balanced gaps");
+                    strip->width == mode.x + mode.w + 6,
+                "inline controls have balanced gaps");
     }
-    const auto menu = makeMenuBarLayout(cfg, view);
+    const auto menu = makeMenuBarLayout(config, view);
     require(menu.width == 148 && menu.height == 22 && !menu.glass && makeMenuBarLayout({}, view).width == 0,
             "macOS sizes each account to its limiting value");
     {
@@ -791,41 +846,43 @@ void compactLimitTests() {
         narrow.maxWidth = 144; // Two one-digit slots, or just one wider value.
         narrow.hovered = true;
         const auto first = makeTaskbarLayout(mixed, narrow);
-        require(first.width == 144 && textItem(first, L"9%").rect.w == 14 && first.hit(91, 15).index == 1 && first.hit(92, 15).action != Action::Detail,
+        require(first.width == 144 && textItem(first, L"9%").rect.w == 14 && first.hit(91, 15).index == 1 &&
+                    first.hit(92, 15).action != Action::Detail,
                 "two one-digit accounts fit exactly");
         narrow.focus = {Action::Detail, 2, {}};
         const auto focused = makeTaskbarLayout(mixed, narrow);
         require(focused.scroll == 92 && focused.hit(10, 15).index == 2 && textItem(focused, L"100%").rect.w == 27,
                 "keyboard focus reveals the entire wider slot");
     }
-    cfg.rows.back().quota.windows = {{"Gemini Week", 100, 0}};
+    config.rows.back().quota.windows = {{"Gemini Week", 100, 0}};
     for (float width : {110.f, 160.f, 190.f}) {
         view.maxWidth = width;
         view.scroll = 9999;
         view.hovered = false;
-        const auto narrow = makeTaskbarLayout(cfg, view);
+        const auto narrow = makeTaskbarLayout(config, view);
         view.hovered = true;
-        const auto over = makeTaskbarLayout(cfg, view);
+        const auto over = makeTaskbarLayout(config, view);
         require(over.width <= width && narrow.viewport == over.viewport && narrow.width + 50 == over.width &&
-                narrow.scroll == over.maxScroll && narrow.hit(narrow.viewport.w - 1, 15).index == 2 && narrow.regions.at(2).rect.w == 46,
+                    narrow.scroll == over.maxScroll && narrow.hit(narrow.viewport.w - 1, 15).index == 2 &&
+                    narrow.regions.at(2).rect.w == 46,
                 "overflow preserves complete slots and the hover reserve");
     }
 }
 
 void geminiCompactTests() {
-    AppConfig cfg;
+    AppConfig config;
     View view;
-    populatePreviewSample(cfg, view);
-    auto& ag = cfg.rows.back();
+    populatePreviewSample(config, view);
+    auto& ag = config.rows.back();
     const auto checkStrips = [&](std::wstring_view label, float fraction, int claude) {
-        cfg.setDisplayStyle(DisplayStyle::Compact);
-        const auto compact = makeLayout(cfg, view);
-        cfg.setDisplayStyle(DisplayStyle::Taskbar);
-        const auto rest = makeTaskbarLayout(cfg, view);
+        config.setDisplayStyle(DisplayStyle::Compact);
+        const auto compact = makeLayout(config, view);
+        config.setDisplayStyle(DisplayStyle::Taskbar);
+        const auto rest = makeTaskbarLayout(config, view);
         view.hovered = true;
-        const auto expanded = makeTaskbarLayout(cfg, view);
+        const auto expanded = makeTaskbarLayout(config, view);
         view.hovered = false;
-        const auto menu = makeMenuBarLayout(cfg, view);
+        const auto menu = makeMenuBarLayout(config, view);
         for (auto strip : {&compact, &rest, &expanded, &menu}) {
             const bool mac = strip == &menu;
             const float diameter = mac ? 16.f : 20.f;
@@ -839,34 +896,46 @@ void geminiCompactTests() {
             const float x = claudeAccount.rect.x + claudeAccount.rect.w + 8;
             const float y = (strip->height - diameter) / 2;
             require(claudeAccount.rect.x == codex.rect.x + codex.rect.w + 8 + diameter + 4 &&
-                    value.rect.x == x + diameter + 4 && value.align == Align::Left &&
-                    value.rect.w == (label == L"100%" ? 27 : label.size() < 3 ? 14 : 20),
+                        value.rect.x == x + diameter + 4 && value.align == Align::Left &&
+                        value.rect.w == (label == L"100%"   ? 27
+                                         : label.size() < 3 ? 14
+                                                            : 20),
                     "the displayed primary determines strip spacing and digit width");
-            require(std::ranges::count(strip->items, Mark::Antigravity, &Item::mark) == 1 &&
+            require(
+                std::ranges::count(strip->items, Mark::Antigravity, &Item::mark) == 1 &&
                     std::ranges::count(strip->items, Mark::Arc, &Item::mark) == (label == L"!" ? 2 : 3) &&
                     std::ranges::count_if(strip->items, [](const Item& i) { return i.text.ends_with(L'%'); }) ==
-                        (label == L"!" ? 2 : 3), "only primary quotas have percentages and arcs");
+                        (label == L"!" ? 2 : 3),
+                "only primary quotas have percentages and arcs");
             if (label != L"!") {
                 const auto gradient = quotaGradient(view.light, fraction);
-                const bool readable = view.light && strip != &compact ? contrast(0xdfe5eb, value.rgb.value()) >= 4.5
-                                                                     : value.rgb == gradient;
+                const bool readable = view.light && strip != &compact
+                                          ? contrast(0xdfe5eb, value.rgb.value()) >= 4.5
+                                          : value.rgb == gradient;
                 require(readable && value.mono && value.size == 11 && value.bold &&
-                        std::ranges::any_of(strip->items, [&](const Item& i) {
-                            return i.mark == Mark::Arc && i.size == (mac ? 2.f : 2.2f) && i.fraction == fraction &&
-                                   i.rect == Rect{x, y, diameter, diameter};
-                        }), "Gemini drives the Antigravity ring and percentage color");
+                            std::ranges::any_of(strip->items,
+                                                [&](const Item& i) {
+                                                    return i.mark == Mark::Arc && i.size == (mac ? 2.f : 2.2f) &&
+                                                           i.fraction == fraction &&
+                                                           i.rect == Rect{x, y, diameter, diameter};
+                                                }),
+                        "Gemini drives the Antigravity ring and percentage color");
             }
-            const auto dot = std::ranges::find_if(strip->items, [](const Item& i) {
-                return i.mark == Mark::Box && i.rect.w == 5 && i.rect.h == 5;
-            });
-            require((dot != strip->items.end()) == (claude <= 20), "Claude warning includes 20% and clears at 21%");
+            const auto dot = std::ranges::find_if(
+                strip->items, [](const Item& i) { return i.mark == Mark::Box && i.rect.w == 5 && i.rect.h == 5; });
+            require((dot != strip->items.end()) == (claude <= 20),
+                    "Claude warning includes 20% and clears at 21%");
             if (dot != strip->items.end()) {
                 require(dot->rect == Rect{x + diameter - 5, y, 5, 5} &&
-                        dot->rgb == quotaGradient(view.light, claude / 100.f) &&
-                        std::ranges::any_of(strip->items, [&](const Item& i) {
-                            return i.mark == Mark::Box && i.rect == Rect{dot->rect.x - 1, y - 1, 7, 7} &&
-                                   i.ink == (view.light ? Ink::LightTaskbar : Ink::DarkTaskbar);
-                        }), "the low Claude dot has a contrasting halo on the top-right edge");
+                            dot->rgb == quotaGradient(view.light, claude / 100.f) &&
+                            std::ranges::any_of(strip->items,
+                                                [&](const Item& i) {
+                                                    return i.mark == Mark::Box &&
+                                                           i.rect == Rect{dot->rect.x - 1, y - 1, 7, 7} &&
+                                                           i.ink ==
+                                                               (view.light ? Ink::LightTaskbar : Ink::DarkTaskbar);
+                                                }),
+                        "the low Claude dot has a contrasting halo on the top-right edge");
             }
         }
     };
@@ -874,7 +943,7 @@ void geminiCompactTests() {
         view.light = light;
         checkStrips(L"74%", .74f, 6);
         view.barFlyout = true;
-        const auto flyout = makeLayout(cfg, view);
+        const auto flyout = makeLayout(config, view);
         for (auto label : {L"92%", L"74%", L"17%", L"6%"})
             textItem(flyout, label);
         view.barFlyout = false;
@@ -891,17 +960,17 @@ void geminiCompactTests() {
         ag.quota.windows = {{"Gemini Week", 0, 0}, {"Claude/GPT 5h", 100. - left, 0}, {"Gemini 5h", 0, 0}};
         checkStrips(L"100%", 1.f, left);
     }
-    for (int p = 0; p <= 100; ++p) {
-        ag.quota.windows = {{"Claude Week", 100, 0}, {"Gemini 5h", 100. - p, 0}, {"Gemini Week", 0, 0}};
+    for (int percent = 0; percent <= 100; ++percent) {
+        ag.quota.windows = {{"Claude Week", 100, 0}, {"Gemini 5h", 100. - percent, 0}, {"Gemini Week", 0, 0}};
         for (int order = 0; order < 2; ++order) {
-            checkStrips(std::to_wstring(p) + L"%", p / 100.f, 0);
+            checkStrips(std::to_wstring(percent) + L"%", percent / 100.f, 0);
             std::ranges::reverse(ag.quota.windows);
         }
     }
     ag.quota.windows = {{"Claude Week", 100, 0}};
     checkStrips(L"!", 0, 0);
     view.barFlyout = true;
-    const auto missing = makeLayout(cfg, view);
+    const auto missing = makeLayout(config, view);
     textItem(missing, L"Gemini unavailable");
     textItem(missing, L"0%");
 }

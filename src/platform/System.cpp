@@ -12,6 +12,7 @@ namespace qg {
 
 namespace {
 constexpr auto runKey = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+
 bool writeStartupValue(bool enable, const std::wstring& path) {
     RegKeyHandle key;
     if (RegCreateKeyExW(HKEY_CURRENT_USER, runKey, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &key.value, nullptr) !=
@@ -26,7 +27,7 @@ bool writeStartupValue(bool enable, const std::wstring& path) {
     return RegSetValueExW(key.value, L"QuotaGadget", 0, REG_SZ, reinterpret_cast<const BYTE*>(command.c_str()),
                           static_cast<DWORD>((command.size() + 1) * sizeof(wchar_t))) == ERROR_SUCCESS;
 }
-}
+} // namespace
 
 bool setLaunchAtStartup(bool enable) {
     return !environment(L"QUOTAGADGET_INSTALL_DIR").empty() || writeStartupValue(enable, installedAppPath());
@@ -34,7 +35,8 @@ bool setLaunchAtStartup(bool enable) {
 
 void updateInstallShortcuts(const std::wstring& target) {
     if (environment(L"QUOTAGADGET_INSTALL_DIR").empty() &&
-        RegGetValueW(HKEY_CURRENT_USER, runKey, L"QuotaGadget", RRF_RT_ANY, nullptr, nullptr, nullptr) == ERROR_SUCCESS)
+        RegGetValueW(HKEY_CURRENT_USER, runKey, L"QuotaGadget", RRF_RT_ANY, nullptr, nullptr, nullptr) ==
+            ERROR_SUCCESS)
         writeStartupValue(true, target);
 
     const auto roaming = environment(L"APPDATA");
@@ -48,8 +50,8 @@ void updateInstallShortcuts(const std::wstring& target) {
     Microsoft::WRL::ComPtr<IShellLinkW> link;
     Microsoft::WRL::ComPtr<IPersistFile> file;
     if (SUCCEEDED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&link))) &&
-        SUCCEEDED(link->SetPath(target.c_str())) && SUCCEEDED(link->SetWorkingDirectory(parentPath(target).c_str())) &&
-        SUCCEEDED(link.As(&file)))
+        SUCCEEDED(link->SetPath(target.c_str())) &&
+        SUCCEEDED(link->SetWorkingDirectory(parentPath(target).c_str())) && SUCCEEDED(link.As(&file)))
         file->Save(joinPath(programs, L"QuotaGadget.lnk").c_str(), TRUE);
 }
 
@@ -99,6 +101,7 @@ int windowMessageLoop() {
 SrwLockGuard::SrwLockGuard(SrwLock& lock) noexcept : owner(&lock) {
     AcquireSRWLockExclusive(&lock.lock);
 }
+
 SrwLockGuard::SrwLockGuard(SrwLock& lock, CancelToken stop) noexcept {
     while (!stop.stop_requested()) {
         if (TryAcquireSRWLockExclusive(&lock.lock)) {
@@ -108,6 +111,7 @@ SrwLockGuard::SrwLockGuard(SrwLock& lock, CancelToken stop) noexcept {
         if (stop.wait(25)) break;
     }
 }
+
 SrwLockGuard::~SrwLockGuard() {
     if (owner) ReleaseSRWLockExclusive(&owner->lock);
 }

@@ -21,10 +21,12 @@ void addPercent(AccountQuota&, std::string_view, const Json&, int64_t reset);
 std::string_view normalizePlan(std::string_view);
 Json readJsonFile(const std::wstring& path);
 std::wstring under(const wchar_t*, std::wstring_view);
+
 struct RelativeToEnvironment {
     const wchar_t* variable;
     const wchar_t* path;
 };
+
 void parseCodexUsage(AccountQuota&, const Json&);
 void parseAntigravityUsage(AccountQuota&, const Json&);
 void readCodexIdentity(const Json&, AccountQuota&);
@@ -36,9 +38,11 @@ bool signInCodex(const std::wstring& cli, const std::wstring& profile, CancelTok
 using OAuthRequest = decltype(&httpsRequest);
 std::optional<AccountQuota> fetchCodexCli(const AccountSpec&, const std::wstring& home, CancelToken);
 std::string localCodexEmail(const AccountSpec&, const std::wstring& home);
-inline char lowerAscii(char c) noexcept {
-    return c >= 'A' && c <= 'Z' ? static_cast<char>(c + ('a' - 'A')) : c;
+
+inline char lowerAscii(char ch) noexcept {
+    return ch >= 'A' && ch <= 'Z' ? static_cast<char>(ch + ('a' - 'A')) : ch;
 }
+
 AccountQuota fetchOAuth(const AccountSpec&, const std::wstring& home, CancelToken, OAuthRequest = httpsRequest);
 AccountQuota failed(const char* reason);
 AccountQuota fetchAntigravity(bool manual, CancelToken, int64_t (*epoch)() = nowEpochSeconds);
@@ -51,8 +55,8 @@ std::string agyCommand(const std::wstring& cli, bool tier, CancelToken);
 } // namespace provider
 
 // An empty status means the worker should refresh this account immediately.
-std::string consumeCodexReset(const AccountSpec&, const std::wstring& home, std::string_view expectedAccountId, CancelToken,
-                              decltype(&provider::findProviderCli) = provider::findProviderCli);
+std::string consumeCodexReset(const AccountSpec&, const std::wstring& home, std::string_view expectedAccountId,
+                              CancelToken, decltype(&provider::findProviderCli) = provider::findProviderCli);
 SrwLock& providerGate(ProviderKind provider);
 
 } // namespace qg

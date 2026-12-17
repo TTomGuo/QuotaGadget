@@ -15,6 +15,7 @@ struct TaskbarBounds {
     bool visible = true;
 
     bool vertical() const { return bar.bottom - bar.top > bar.right - bar.left; }
+
     RECT placementBounds() const { return vertical() ? monitor : bar; }
 };
 
@@ -22,8 +23,8 @@ inline constexpr int taskbarLeftMargin = 4;
 
 TaskbarBounds getTaskbarBounds();
 bool isTaskbarVisibleOnMonitor(RECT bar, RECT monitor);
-POINT resolveTaskbarPosition(const TaskbarBounds& tb, LONG widthPx, LONG heightPx, bool parentRelative = false,
-                             std::optional<double> offsetDip = std::nullopt);
+POINT resolveTaskbarPosition(const TaskbarBounds& taskbar, LONG widthPx, LONG heightPx,
+                             bool parentRelative = false, std::optional<double> offsetDip = std::nullopt);
 RECT placeTaskbarPopupRect(RECT work, RECT anchor, SIZE size, LONG gap);
 bool isWindowCloaked(HWND hwnd);
 bool isIgnoredShellClass(std::wstring_view cls);

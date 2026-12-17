@@ -28,14 +28,16 @@ std::wstring cliSearchPath() {
     add(L"/usr/local/bin");
     const auto home = environment(L"HOME");
     if (home.starts_with(L'/')) {
-        for (const auto sub : {L".local/bin", L".npm-global/bin", L".volta/bin"}) add(joinPath(home, sub));
+        for (const auto sub : {L".local/bin", L".npm-global/bin", L".volta/bin"})
+            add(joinPath(home, sub));
         const auto versions = joinPath(home, L".nvm/versions/node");
         std::vector<std::wstring> bins;
         visitDirectory(versions, [&](const DirectoryEntry& item) {
             if (item.directory) bins.push_back(joinPath(joinPath(versions, item.name), L"bin"));
         });
         std::sort(bins.rbegin(), bins.rend());
-        for (const auto& bin : bins) add(bin);
+        for (const auto& bin : bins)
+            add(bin);
     }
     add(L"/usr/bin");
     add(L"/bin");
@@ -57,44 +59,65 @@ std::vector<std::string> childEnvironment(Environment overrides) {
     }
     variables["PATH"] = wideToUtf8(cliSearchPath());
     for (const auto& [key, value] : overrides) {
-        if (value.empty()) variables.erase(wideToUtf8(key));
-        else variables[wideToUtf8(key)] = wideToUtf8(value);
+        if (value.empty())
+            variables.erase(wideToUtf8(key));
+        else
+            variables[wideToUtf8(key)] = wideToUtf8(value);
     }
     std::vector<std::string> result;
-    for (const auto& [key, value] : variables) result.push_back(key + "=" + value);
+    for (const auto& [key, value] : variables)
+        result.push_back(key + "=" + value);
     return result;
 }
+
 std::vector<char*> pointers(std::vector<std::string>& strings) {
     std::vector<char*> result;
-    for (auto& value : strings) result.push_back(value.data());
+    for (auto& value : strings)
+        result.push_back(value.data());
     result.push_back(nullptr);
     return result;
 }
+
 struct Pipe {
     int end[2]{-1, -1};
+
     bool open() { return pipe(end) == 0; }
-    void closeEnd(int i) { if (end[i] >= 0) close(std::exchange(end[i], -1)); }
-    ~Pipe() { closeEnd(0); closeEnd(1); }
+
+    void closeEnd(int i) {
+        if (end[i] >= 0) close(std::exchange(end[i], -1));
+    }
+
+    ~Pipe() {
+        closeEnd(0);
+        closeEnd(1);
+    }
 };
+
 struct Spawn {
     posix_spawnattr_t attrs{};
     posix_spawn_file_actions_t actions{};
     bool hasAttrs = posix_spawnattr_init(&attrs) == 0;
     bool hasActions = posix_spawn_file_actions_init(&actions) == 0;
+
     ~Spawn() {
         if (hasActions) posix_spawn_file_actions_destroy(&actions);
         if (hasAttrs) posix_spawnattr_destroy(&attrs);
     }
 };
+
 struct Child {
     pid_t pid{};
     bool reaped{};
+
     ~Child() {
         if (!pid) return;
         kill(-pid, SIGKILL);
-        if (!reaped) while (waitpid(pid, nullptr, 0) < 0 && errno == EINTR) {}
+        if (!reaped)
+            while (waitpid(pid, nullptr, 0) < 0 && errno == EINTR) {
+            }
     }
 };
+
 bool nonblocking(int fd) {
     const int flags = fcntl(fd, F_GETFL);
     return flags != -1 && fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0;
@@ -111,7 +134,8 @@ std::optional<std::string> runHiddenProcess(const std::wstring& cli, ProcessMode
     // Callers pass fixed, whitespace-separated switches. The executable path and cwd are always separate.
     constexpr auto spaces = L" \t\n\r\f\v";
     std::wstring_view words(arguments);
-    for (auto start = words.find_first_not_of(spaces); start != words.npos; start = words.find_first_not_of(spaces)) {
+    for (auto start = words.find_first_not_of(spaces); start != words.npos;
+         start = words.find_first_not_of(spaces)) {
         words.remove_prefix(start);
         const auto end = words.find_first_of(spaces);
         args.push_back(wideToUtf8(words.substr(0, end)));
@@ -123,14 +147,14 @@ std::optional<std::string> runHiddenProcess(const std::wstring& cli, ProcessMode
     auto envp = pointers(variables);
     Pipe input, output;
     Spawn spawn;
-    if (!spawn.hasActions || !spawn.hasAttrs || !input.open() || !output.open() ||
-        !nonblocking(input.end[1]) || !nonblocking(output.end[0]) ||
-        fcntl(input.end[1], F_SETNOSIGPIPE, 1) == -1 ||
+    if (!spawn.hasActions || !spawn.hasAttrs || !input.open() || !output.open() || !nonblocking(input.end[1]) ||
+        !nonblocking(output.end[0]) || fcntl(input.end[1], F_SETNOSIGPIPE, 1) == -1 ||
         posix_spawnattr_setflags(&spawn.attrs, POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT) ||
         posix_spawnattr_setpgroup(&spawn.attrs, 0) ||
         posix_spawn_file_actions_adddup2(&spawn.actions, input.end[0], STDIN_FILENO) ||
         posix_spawn_file_actions_adddup2(&spawn.actions, output.end[1], STDOUT_FILENO) ||
-        posix_spawn_file_actions_addopen(&spawn.actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0)) return {};
+        posix_spawn_file_actions_addopen(&spawn.actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0))
+        return {};
     if (!cwd.empty() && posix_spawn_file_actions_addchdir_np(&spawn.actions, wideToUtf8(cwd).c_str())) return {};
     Child child;
     pid_t pid;
@@ -143,12 +167,14 @@ std::optional<std::string> runHiddenProcess(const std::wstring& cli, ProcessMode
         if (rpc->initial.size() >= 65536) return {};
         outgoing = rpc->initial;
         outgoing += '\n';
-    } else input.closeEnd(1);
+    } else
+        input.closeEnd(1);
     int expected = 1, status{};
     while (!stop.stop_requested()) {
         const auto now = steadyMillis();
         if (now >= deadline) return {};
-        pollfd fds[]{{output.end[0], POLLIN, 0}, {outgoing.empty() ? -1 : input.end[1], POLLOUT, 0},
+        pollfd fds[]{{output.end[0], POLLIN, 0},
+                     {outgoing.empty() ? -1 : input.end[1], POLLOUT, 0},
                      {stop.event(), POLLIN, 0}};
         const auto wait = static_cast<int>(std::min<uint64_t>(deadline - now, 25));
         if (poll(fds, 3, wait) < 0) {
@@ -158,8 +184,10 @@ std::optional<std::string> runHiddenProcess(const std::wstring& cli, ProcessMode
         if (stop.stop_requested()) return {};
         if (fds[1].revents) {
             const auto n = write(input.end[1], outgoing.data(), outgoing.size());
-            if (n > 0) outgoing.erase(0, static_cast<size_t>(n));
-            else if (errno != EINTR && errno != EAGAIN) return {};
+            if (n > 0)
+                outgoing.erase(0, static_cast<size_t>(n));
+            else if (errno != EINTR && errno != EAGAIN)
+                return {};
         }
         if (fds[0].revents) {
             char chunk[8192];

@@ -8,21 +8,24 @@ namespace qg {
 
 namespace {
 using namespace provider;
-bool enabled(const Json& j) {
-    return !j["disabled"].flag() && j["enabled"].flag(true);
+
+bool enabled(const Json& record) {
+    return !record["disabled"].flag() && record["enabled"].flag(true);
 }
-void addFraction(AccountQuota& q, std::string_view name, const Json& bucket, bool desktop) {
-    const double n = bucket[desktop ? "remainingFraction" : "remaining_fraction"].number(-1);
-    if (name.empty() || !enabled(bucket) || !(n >= 0 && n <= 1)) return;
-    QuotaWindow w{name, 100 * (1 - n),
-                  parseIsoTimestamp(bucket[desktop ? "resetTime" : "reset_time"].stringView())};
-    auto it = std::ranges::find(q.windows, name, &QuotaWindow::name);
-    if (it == q.windows.end())
-        q.windows.push_back(std::move(w));
-    else if (it->usedPercent < w.usedPercent || (it->usedPercent == w.usedPercent && !it->resetEpoch))
-        *it = std::move(w);
+
+void addFraction(AccountQuota& quota, std::string_view name, const Json& bucket, bool desktop) {
+    const double remainingFraction = bucket[desktop ? "remainingFraction" : "remaining_fraction"].number(-1);
+    if (name.empty() || !enabled(bucket) || !(remainingFraction >= 0 && remainingFraction <= 1)) return;
+    QuotaWindow window{name, 100 * (1 - remainingFraction),
+                       parseIsoTimestamp(bucket[desktop ? "resetTime" : "reset_time"].stringView())};
+    auto it = std::ranges::find(quota.windows, name, &QuotaWindow::name);
+    if (it == quota.windows.end())
+        quota.windows.push_back(std::move(window));
+    else if (it->usedPercent < window.usedPercent || (it->usedPercent == window.usedPercent && !it->resetEpoch))
+        *it = std::move(window);
 }
-void groups(AccountQuota& q, const Json& data, bool desktop) {
+
+void groups(AccountQuota& quota, const Json& data, bool desktop) {
     for (const auto& group : data.items()) {
         auto pool = group[desktop ? "displayName" : "name"].stringView();
         if (pool == "Gemini Models")
@@ -31,29 +34,34 @@ void groups(AccountQuota& q, const Json& data, bool desktop) {
             pool = "Claude";
         else if (desktop || !plainText(pool))
             pool = {};
-        for (const auto& b : group["buckets"].items()) {
-            struct Bucket { std::string_view id, name; };
-            static constexpr Bucket labels[]{
-                {"gemini-5h", "Gemini 5h"}, {"gemini-weekly", "Gemini Week"},
-                {"3p-5h", "Claude 5h"}, {"3p-weekly", "Claude Week"}};
+        for (const auto& bucket : group["buckets"].items()) {
+            struct Bucket {
+                std::string_view id, name;
+            };
+
+            static constexpr Bucket labels[]{{"gemini-5h", "Gemini 5h"},
+                                             {"gemini-weekly", "Gemini Week"},
+                                             {"3p-5h", "Claude 5h"},
+                                             {"3p-weekly", "Claude Week"}};
             if (desktop) {
-                const auto known = std::ranges::find(labels, b["bucketId"].stringView(), &Bucket::id);
+                const auto known = std::ranges::find(labels, bucket["bucketId"].stringView(), &Bucket::id);
                 if (known != std::end(labels)) {
-                    addFraction(q, known->name, b, true);
+                    addFraction(quota, known->name, bucket, true);
                     continue;
                 }
             }
-            const auto period = b["window"].stringView();
-            if (!pool.empty() && (period == "5h" || period == "weekly" ||
-                                       (!desktop && !period.empty() && plainText(period)))) {
+            const auto period = bucket["window"].stringView();
+            if (!pool.empty() &&
+                (period == "5h" || period == "weekly" || (!desktop && !period.empty() && plainText(period)))) {
                 std::string qualified(pool);
                 qualified += ' ';
                 qualified += period == "weekly" ? "Week" : period;
-                addFraction(q, qualified, b, desktop);
+                addFraction(quota, qualified, bucket, desktop);
             }
         }
     }
 }
+
 std::string formatTier(const Json& tier) {
     auto id = tier["id"].stringView();
     if (id.size() > 8 && id.starts_with("g1-") && id.ends_with("-tier")) {
@@ -68,10 +76,12 @@ std::string formatTier(const Json& tier) {
     if (name == "Ultra (20x)") return "Ultra 20×";
     return name;
 }
+
 struct HubFile {
     uint64_t modified{};
     std::wstring path;
 };
+
 std::array<HubFile, 10> hubs() {
     std::array<HubFile, 10> matches;
 #ifdef __APPLE__
@@ -102,20 +112,22 @@ std::array<HubFile, 10> hubs() {
     }
     return matches;
 }
+
 Json liveHub(const std::wstring& path) {
     try {
         if (!isSafeIsolatedPath(path) || fileSize(path) > 65536) return {};
-        auto j = readJsonFile(path);
-        auto pid = integer(j["pid"], UINT32_MAX);
-        if (pid <= 0 || !visibleAscii(j["csrfToken"].stringView()) ||
-            (integer(j["httpPort"], 65535) <= 0 && integer(j["httpsPort"], 65535) <= 0))
+        auto record = readJsonFile(path);
+        auto pid = integer(record["pid"], UINT32_MAX);
+        if (pid <= 0 || !visibleAscii(record["csrfToken"].stringView()) ||
+            (integer(record["httpPort"], 65535) <= 0 && integer(record["httpsPort"], 65535) <= 0))
             return {};
-        if (liveProcess(pid)) return j;
+        if (liveProcess(pid)) return record;
     } catch (const std::exception&) {
     }
     return {};
 }
 } // namespace
+
 void provider::parseAntigravityUsage(AccountQuota& quota, const Json& json) {
     if (json["status"].stringView() != "SUCCESS" || json["command"]["name"].stringView() != "usage") return;
     const auto& data = json["command"]["data"];
@@ -124,62 +136,65 @@ void provider::parseAntigravityUsage(AccountQuota& quota, const Json& json) {
 }
 
 AccountQuota provider::parseDaemon(const Json& summary, const Json& data) {
-    AccountQuota q;
+    AccountQuota quota;
     const auto& nested = summary["response"]["groups"];
-    groups(q, nested.kind == Json::Array ? nested : summary["groups"], true);
+    groups(quota, nested.kind == Json::Array ? nested : summary["groups"], true);
     const auto& status = data["userStatus"];
-    q.email = address(status["email"]);
-    q.tier = formatTier(status["userTier"]);
-    if (q.tier.empty()) {
+    quota.email = address(status["email"]);
+    quota.tier = formatTier(status["userTier"]);
+    if (quota.tier.empty()) {
         auto plan = status["planStatus"]["planInfo"]["planName"].text();
-        if (plainText(plan)) q.tier = std::move(plan);
+        if (plainText(plan)) quota.tier = std::move(plan);
     }
-    if (q.windows.empty()) {
-        for (const auto& m : status["cascadeModelConfigData"]["clientModelConfigs"].items()) {
-            if (!enabled(m)) continue;
-            auto label = m["label"].text();
+    if (quota.windows.empty()) {
+        for (const auto& model : status["cascadeModelConfigData"]["clientModelConfigs"].items()) {
+            if (!enabled(model)) continue;
+            auto label = model["label"].text();
             std::ranges::transform(label, label.begin(), lowerAscii);
             if (label.starts_with("gemini") && label.find("argon") == label.npos)
-                addFraction(q, "Gemini", m["quotaInfo"], true);
+                addFraction(quota, "Gemini", model["quotaInfo"], true);
             if (label.starts_with("claude") || label.starts_with("gpt"))
-                addFraction(q, "Claude", m["quotaInfo"], true);
+                addFraction(quota, "Claude", model["quotaInfo"], true);
         }
     }
-    orderQuotaWindows(q);
-    if (q.windows.empty()) q.error = "Quota unavailable";
-    return q;
+    orderQuotaWindows(quota);
+    if (quota.windows.empty()) quota.error = "Quota unavailable";
+    return quota;
 }
+
 std::string provider::displayTier(const Json& data) {
     return formatTier(data["_meta"]["antigravity"]["tier"]);
 }
+
 namespace {
 std::optional<AccountQuota> daemonQuota(CancelToken stop) {
     const auto deadline = steadyMillis() + 14000;
-    for (const auto& f : hubs()) {
-        if (f.path.empty() || stop.stop_requested() || steadyMillis() >= deadline) break;
-        const auto j = liveHub(f.path);
-        if (j.kind != Json::Object) continue;
+    for (const auto& hub : hubs()) {
+        if (hub.path.empty() || stop.stop_requested() || steadyMillis() >= deadline) break;
+        const auto record = liveHub(hub.path);
+        if (record.kind != Json::Object) continue;
         auto headers =
             joinText({L"Content-Type: application/json\r\nConnect-Protocol-Version: 1\r\nX-Codeium-Csrf-Token: ",
-                      utf8ToWide(j["csrfToken"].stringView())});
+                      utf8ToWide(record["csrfToken"].stringView())});
         for (bool tls : {false, true}) {
-            const auto port = integer(j[tls ? "httpsPort" : "httpPort"], 65535);
+            const auto port = integer(record[tls ? "httpsPort" : "httpPort"], 65535);
             if (port < 1 || stop.stop_requested() || steadyMillis() >= deadline) continue;
             auto rpc = [&](const wchar_t* method) {
-                return loopbackRequest(
-                           static_cast<unsigned short>(port), tls,
-                           joinText({L"/exa.language_server_pb.LanguageServerService/", method}), headers,
-                           R"({"metadata":{"ideName":"antigravity","extensionName":"quota-gadget","locale":"en"}})",
-                           stop)
+                return loopbackRequest(static_cast<unsigned short>(port), tls,
+                                       joinText({L"/exa.language_server_pb.LanguageServerService/", method}),
+                                       headers,
+                                       R"({"metadata":{"ideName":"antigravity",)"
+                                       R"("extensionName":"quota-gadget","locale":"en"}})",
+                                       stop)
                     .data;
             };
             auto summary = rpc(L"RetrieveUserQuotaSummary");
             auto status = rpc(L"GetUserStatus");
-            auto q = provider::parseDaemon(summary, status);
+            auto quota = provider::parseDaemon(summary, status);
             // Recognized daemon replies stay authoritative even when this account has no quota windows.
             if (status["userStatus"].kind == Json::Object || summary["groups"].kind == Json::Array ||
                 summary["response"]["groups"].kind == Json::Array)
-                return q;
+                return quota;
         }
     }
     return {};
@@ -192,15 +207,17 @@ bool provider::hasAntigravityDesktop() {
     if (isSafeIsolatedPath(app) && directoryExists(app)) return true;
     const auto home = environment(L"HOME");
     constexpr auto systemApp = L"/Applications/Antigravity.app";
-    if (home.starts_with(L"/Users/") && isSafeIsolatedPath(home) &&
-        isSafeIsolatedPath(systemApp) && directoryExists(systemApp)) return true;
-    constexpr RelativeToEnvironment markers[]{{L"HOME", L"Library/Application Support/Antigravity/app_storage.json"},
-                                               {L"HOME", L".gemini/antigravity/antigravity_state.pbtxt"}};
+    if (home.starts_with(L"/Users/") && isSafeIsolatedPath(home) && isSafeIsolatedPath(systemApp) &&
+        directoryExists(systemApp))
+        return true;
+    constexpr RelativeToEnvironment markers[]{
+        {L"HOME", L"Library/Application Support/Antigravity/app_storage.json"},
+        {L"HOME", L".gemini/antigravity/antigravity_state.pbtxt"}};
 #else
     constexpr RelativeToEnvironment markers[]{{L"LOCALAPPDATA", L"Programs/Antigravity/Antigravity.exe"},
-                                               {L"APPDATA", L"Antigravity/app_storage.json"},
-                                               {L"LOCALAPPDATA", L"Antigravity/app_storage.json"},
-                                               {L"USERPROFILE", L".gemini/antigravity/antigravity_state.pbtxt"}};
+                                              {L"APPDATA", L"Antigravity/app_storage.json"},
+                                              {L"LOCALAPPDATA", L"Antigravity/app_storage.json"},
+                                              {L"USERPROFILE", L".gemini/antigravity/antigravity_state.pbtxt"}};
 #endif
     for (const auto& marker : markers) {
         const auto path = under(marker.variable, marker.path);
@@ -251,52 +268,55 @@ struct TierCache {
     std::string email;
     std::string tier;
 };
+
 TierCache tierCache;
 } // namespace
 
 bool provider::authenticateAntigravity(const std::wstring& cli, const std::wstring& home, CancelToken stop) {
     if (!isSafeIsolatedPath(home)) return false;
     createDirectories(home);
-    return runHiddenProcess(cli, ProcessMode::Login, home, {}, acpArgs, stop,
-                            steadyMillis() + 600000, &authHandshake)
+    return runHiddenProcess(cli, ProcessMode::Login, home, {}, acpArgs, stop, steadyMillis() + 600000,
+                            &authHandshake)
         .has_value();
 }
 
 std::string provider::agyCommand(const std::wstring& cli, bool tier, CancelToken stop) {
     if (!tier)
-        return runHiddenProcess(cli, ProcessMode::Usage, temporaryDirectory(), {}, usageArgs, stop)
-            .value_or("");
+        return runHiddenProcess(cli, ProcessMode::Usage, temporaryDirectory(), {}, usageArgs, stop).value_or("");
     auto dir = joinPath(temporaryDirectory(), joinText({L"QuotaGadget-", randomPathId()}));
     if (!createNewDirectory(dir)) return {};
+
     struct Cleanup {
         const std::wstring& dir;
+
         ~Cleanup() { removeTemporaryTree(dir); }
     } cleanup{dir};
+
     return runHiddenProcess(
                cli, ProcessMode::Usage, dir,
                {{homeVariable, dir}, {L"ANTIGRAVITY_GEMINI_DIR", L""}, {L"ANTIGRAVITY_APP_DATA_DIR", L""}},
-               tierArgs, stop,
-               steadyMillis() + 15000, &tierHandshake)
+               tierArgs, stop, steadyMillis() + 15000, &tierHandshake)
         .value_or("");
 }
+
 AccountQuota provider::fetchAntigravity(bool manual, CancelToken stop, int64_t (*epoch)()) {
-    if (auto q = daemonQuota(stop)) return std::move(*q);
+    if (auto quota = daemonQuota(stop)) return std::move(*quota);
     if (stop.stop_requested()) return failed("Refresh cancelled");
     const auto cli = findProviderCli(ProviderKind::Antigravity);
     if (cli.empty()) return failed("Open Antigravity Desktop to refresh");
     const auto usage = agyCommand(cli, false, stop);
     if (usage.empty()) return failed("Check agy login or connection");
-    auto q = provider::parseUsage(ProviderKind::Antigravity, Json::parse(usage));
-    const auto& email = q.email;
-    if (!q.error.empty()) return q;
+    auto quota = provider::parseUsage(ProviderKind::Antigravity, Json::parse(usage));
+    const auto& email = quota.email;
+    if (!quota.error.empty()) return quota;
     if (email.empty() || email != tierCache.email) {
         tierCache.email = email;
         tierCache.tier.clear();
         tierCache.next = 0;
     }
     if (!manual && epoch() < tierCache.next) {
-        q.tier = tierCache.tier;
-        return q;
+        quota.tier = tierCache.tier;
+        return quota;
     }
     std::optional<std::string> tier;
     try {
@@ -309,8 +329,8 @@ AccountQuota provider::fetchAntigravity(bool manual, CancelToken stop, int64_t (
     }
     tierCache.next = tier ? epoch() + 21600 : 0;
     if (tier) tierCache.tier = std::move(*tier);
-    q.tier = tierCache.tier;
-    return q;
+    quota.tier = tierCache.tier;
+    return quota;
 }
 
 } // namespace qg

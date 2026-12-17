@@ -6,8 +6,8 @@
 namespace qg::test {
 
 namespace {
-bool hasAction(const Layout& l, Action a) {
-    return std::ranges::any_of(l.regions, [&](const Region& r) { return r.hit.action == a; });
+bool hasAction(const Layout& layout, Action action) {
+    return std::ranges::any_of(layout.regions, [&](const Region& region) { return region.hit.action == action; });
 }
 
 void contextMenuTests() {
@@ -70,29 +70,31 @@ void contextMenuTests() {
             const auto menu = buildPopupMenuLayout(items, false, 1, -1, measure);
             const auto& label = menu.items.at(2).rect;
             const auto& detail = menu.items.at(3).rect;
-            require(menu.width <= 440 && label.w > 0 && detail.w > 0 &&
-                        label.x + label.w + 14 <= detail.x && detail.x + detail.w == menu.width - 14 &&
+            require(menu.width <= 440 && label.w > 0 && detail.w > 0 && label.x + label.w + 14 <= detail.x &&
+                        detail.x + detail.w == menu.width - 14 &&
                         menu.hit(detail.x, 20).action == Action::UseReset,
                     "capped menu keeps both text columns inside the action with a clear gap");
         }
     }
     const auto model = buildResetConfirmation(row, 0);
     require(model.size() == 5 && model[0].icon == Mark::Box && model[1].icon == Mark::Box &&
-                model[2].label.empty() && model[2].icon == Mark::Box &&
-                model[3].action == Action::ConfirmReset && model[3].icon == Mark::Check && model[3].label == L"Confirm Reset" &&
-                model[4].action == Action::CancelReset && model[4].icon == Mark::Close && model[4].label == L"Cancel",
+                model[2].label.empty() && model[2].icon == Mark::Box && model[3].action == Action::ConfirmReset &&
+                model[3].icon == Mark::Check && model[3].label == L"Confirm Reset" &&
+                model[4].action == Action::CancelReset && model[4].icon == Mark::Close &&
+                model[4].label == L"Cancel",
             "confirmation uses two plain headers, a divider, a check and a close icon");
     for (bool light : {false, true}) {
         const auto layout = buildPopupMenuLayout(model, light, 1, -1, measure);
         const auto& title = layout.items.at(1);
         const auto& summary = layout.items.at(2);
         const auto& divider = layout.items.at(3);
-        require(layout.items.size() == 8 && layout.height == 117 && title.mark == Mark::Text && summary.mark == Mark::Text &&
-                    title.bold && !summary.bold && title.ink == Ink::Primary && summary.ink == Ink::SecondaryText &&
-                    title.size == 12 && summary.size == 12 && title.rect.x == 13 && summary.rect.x == 13 &&
-                    title.rect.h == 21 && summary.rect.h == 21 && title.rect.w == layout.width - 26 &&
-                    layout.width == std::ceil(measure(title, 0).width) + 26 && divider.ink == Ink::Divider &&
-                    layout.hit(20, 19).action == Action::Surface && layout.hit(20, 37).action == Action::Surface,
+        require(layout.items.size() == 8 && layout.height == 117 && title.mark == Mark::Text &&
+                    summary.mark == Mark::Text && title.bold && !summary.bold && title.ink == Ink::Primary &&
+                    summary.ink == Ink::SecondaryText && title.size == 12 && summary.size == 12 &&
+                    title.rect.x == 13 && summary.rect.x == 13 && title.rect.h == 21 && summary.rect.h == 21 &&
+                    title.rect.w == layout.width - 26 && layout.width == std::ceil(measure(title, 0).width) + 26 &&
+                    divider.ink == Ink::Divider && layout.hit(20, 19).action == Action::Surface &&
+                    layout.hit(20, 37).action == Action::Surface,
                 "confirmation headers use the full width and absorb clicks over the original reset row");
         const auto glass = paletteColor(layout.glassInk, light);
         const ColorF expectedGlass(light ? 0xfbfcfe : 0x181a20, light ? .97f : .96f);
@@ -104,17 +106,20 @@ void contextMenuTests() {
         const auto& close = layout.items.at(6);
         const auto& cancel = layout.items.at(7);
         require(check.mark == Mark::Check && check.ink == Ink::Accent && confirm.ink == Ink::Accent &&
-                    check.rgb == confirm.rgb && check.rgb == (light ? std::optional<uint32_t>{0x1d4ed8} : std::nullopt) &&
+                    check.rgb == confirm.rgb &&
+                    check.rgb == (light ? std::optional<uint32_t>{0x1d4ed8} : std::nullopt) &&
                     close.mark == Mark::Close && close.ink == Ink::Secondary && cancel.ink == Ink::Primary &&
                     !close.rgb && !cancel.rgb && layout.hit(20, 70).action == Action::ConfirmReset,
                 "confirmation actions have a blue check and a neutral cancel glyph below the divider");
         for (bool busy : {false, true}) {
-            const auto reset = buildPopupMenuLayout(buildWidgetContextMenu(false, &row, busy), light, 1, -1, measure);
+            const auto reset =
+                buildPopupMenuLayout(buildWidgetContextMenu(false, &row, busy), light, 1, -1, measure);
             const auto& glyph = reset.items.at(1);
             const auto& label = reset.items.at(2);
             require(glyph.mark == Mark::Reset && glyph.ink == (busy ? Ink::Secondary : Ink::Accent) &&
                         label.ink == (busy ? Ink::SecondaryText : Ink::Accent) && glyph.rgb == label.rgb &&
-                        glyph.rgb == (busy ? std::nullopt : check.rgb) && label.size == 13.5f && label.rect.h == 28,
+                        glyph.rgb == (busy ? std::nullopt : check.rgb) && label.size == 13.5f &&
+                        label.rect.h == 28,
                     "reset icon and text show availability in both themes");
         }
     }
@@ -122,26 +127,26 @@ void contextMenuTests() {
 
 void savedResetBoundaryTests() {
     AccountRow row;
-    auto& q = row.quota;
+    auto& quota = row.quota;
     constexpr int64_t now = 100000;
-    q.savedResets = 3;
-    q.resetExpiries = {now + 86400, now, 0, now + 86399, -1, now};
+    quota.savedResets = 3;
+    quota.resetExpiries = {now + 86400, now, 0, now + 86399, -1, now};
     for (int i = 0; i < 6; ++i) {
         const auto active = activeSavedResets(row, now);
         require(active.count == 1 && active.earliestExpiry == now + 86399 && active.expiringSoon,
                 "each duplicate expires independently, regardless of order");
-        std::rotate(q.resetExpiries.begin(), q.resetExpiries.begin() + 1, q.resetExpiries.end());
+        std::rotate(quota.resetExpiries.begin(), quota.resetExpiries.begin() + 1, quota.resetExpiries.end());
     }
     for (int64_t unknown : {-1, 0}) {
         const auto active = activeSavedResets(row, unknown);
         require(active.count == 3 && active.earliestExpiry == now && !active.expiringSoon,
                 "unknown clock ignores invalid timestamps and suppresses urgency");
     }
-    q.savedResets = 1;
+    quota.savedResets = 1;
     const auto exhausted = activeSavedResets(row, now);
     require(!exhausted.count && !exhausted.earliestExpiry && !exhausted.expiringSoon,
             "surplus expired credits clear both count and date");
-    q.resetExpiries = {parseIsoTimestamp("9999-12-31T23:59:59Z")};
+    quota.resetExpiries = {parseIsoTimestamp("9999-12-31T23:59:59Z")};
     const auto detail = activeSavedResets(row, now).expiryText(now);
     require(detail.starts_with(L"exp. ") && detail.size() > 5,
             "the last provider timestamp retains a date outside the Windows local calendar");
@@ -160,17 +165,22 @@ void savedResetBadgeTests() {
         config.compact = compact;
         for (bool light : {false, true}) {
             view.light = light;
-            for (auto& row : config.rows) row.quota.savedResets = -1;
+            for (auto& row : config.rows)
+                row.quota.savedResets = -1;
             const auto unknown = makeLayout(config, view);
-            for (auto& row : config.rows) row.quota.savedResets = 0;
+            for (auto& row : config.rows)
+                row.quota.savedResets = 0;
             const auto empty = makeLayout(config, view);
-            require(empty == unknown &&
-                        std::ranges::none_of(empty.items, [](const Item& item) {
-                            return item.ink == Ink::Glass || item.ink == Ink::Accent || item.text == L"0";
-                        }),
+            require(empty == unknown && std::ranges::none_of(empty.items,
+                                                             [](const Item& item) {
+                                                                 return item.ink == Ink::Glass ||
+                                                                        item.ink == Ink::Accent ||
+                                                                        item.text == L"0";
+                                                             }),
                     "zero and unknown reset counts leave the rings bare");
             for (int count : {2, 12}) {
-                for (auto& row : config.rows) row.quota.savedResets = count;
+                for (auto& row : config.rows)
+                    row.quota.savedResets = count;
                 const auto layout = makeLayout(config, view);
                 require(layout.width == empty.width && layout.height == empty.height + (compact ? 0 : 20) &&
                             (compact ? layout.viewport == empty.viewport : layout.width == normalCardWidth) &&
@@ -204,9 +214,10 @@ void savedResetBadgeTests() {
                                 bottom + 1.5f < icon.rect.y + (compact ? 26.5f : 32.0f),
                             "badges clear the text column, viewport edges and the normal row divider");
                 }
-                require(std::ranges::count_if(layout.items, [](const Item& item) {
-                            return item.mark == Mark::Box && item.ink == Ink::Accent;
-                        }) == 1,
+                require(std::ranges::count_if(layout.items,
+                                              [](const Item& item) {
+                                                  return item.mark == Mark::Box && item.ink == Ink::Accent;
+                                              }) == 1,
                         "Only Codex has a badge in both modes");
             }
         }
@@ -214,36 +225,34 @@ void savedResetBadgeTests() {
     view.maxWidth = 95;
     view.scroll = 52;
     const auto partial = makeLayout(config, view);
-    require(std::ranges::none_of(partial.items, [](const Item& item) {
-                return item.ink == Ink::Accent;
-            }),
+    require(std::ranges::none_of(partial.items, [](const Item& item) { return item.ink == Ink::Accent; }),
             "offscreen badges are hidden");
     view.scroll = 9999;
     const auto end = makeLayout(config, view);
-    require(std::ranges::count_if(end.items, [](const Item& item) {
-                return item.ink == Ink::Accent;
-            }) == 0 && end.hit(25, 21).index == 2,
+    require(std::ranges::count_if(end.items, [](const Item& item) { return item.ink == Ink::Accent; }) == 0 &&
+                end.hit(25, 21).index == 2,
             "the last compact account has no Codex badge at the scroll limit");
 }
 
 void pinnedHeaderTests() {
     for (bool flyout : {false, true}) {
-        View v;
-        v.barFlyout = flyout;
-        v.maxHeight = 150;
-        AppConfig cfg;
-        cfg.rows.resize(6);
-        const auto idle = makeLayout(cfg, v);
-        v.scroll = idle.maxScroll;
-        v.setPointer({Action::Refresh, -1, {}}, {Action::Refresh, -1, {}});
-        const auto end = makeLayout(cfg, v);
+        View view;
+        view.barFlyout = flyout;
+        view.maxHeight = 150;
+        AppConfig config;
+        config.rows.resize(6);
+        const auto idle = makeLayout(config, view);
+        view.scroll = idle.maxScroll;
+        view.setPointer({Action::Refresh, -1, {}}, {Action::Refresh, -1, {}});
+        const auto end = makeLayout(config, view);
         require(end.width == 204 && end.viewport.y == 29 && end.maxScroll > 0 &&
-                end.hit(22, 16).action == Action::Freshness && end.hit(146, 15).action == Action::Refresh &&
-                end.hit(171, 15).action == (flyout ? Action::ModeNormal : Action::ModeCompact) &&
-                end.hit(184, 15).action == Action::Settings, "header controls remain pinned through overflow");
-        require(std::ranges::equal(idle.regions.begin(), idle.regions.begin() + 4,
-                                   end.regions.begin(), end.regions.begin() + 4) &&
-                std::ranges::any_of(end.items, [](const Item& i) { return i.rect.w == 3 && !i.clipped; }),
+                    end.hit(22, 16).action == Action::Freshness && end.hit(146, 15).action == Action::Refresh &&
+                    end.hit(171, 15).action == (flyout ? Action::ModeNormal : Action::ModeCompact) &&
+                    end.hit(184, 15).action == Action::Settings,
+                "header controls remain pinned through overflow");
+        require(std::ranges::equal(idle.regions.begin(), idle.regions.begin() + 4, end.regions.begin(),
+                                   end.regions.begin() + 4) &&
+                    std::ranges::any_of(end.items, [](const Item& i) { return i.rect.w == 3 && !i.clipped; }),
                 "scroll thumb accompanies a fixed header");
     }
 }
@@ -256,38 +265,49 @@ void retryColorTests() {
     for (bool light : {false, true}) {
         view.light = light;
         const auto layout = makeSettingsLayout(config, view);
-        const auto label = std::ranges::find_if(layout.items,
-                                        [](const Item& i) { return i.text == L"Retry"; });
-        const auto glyph = std::ranges::find_if(layout.items,
-                                        [](const Item& i) { return i.mark == Mark::Refresh; });
+        const auto label = std::ranges::find_if(layout.items, [](const Item& i) { return i.text == L"Retry"; });
+        const auto glyph =
+            std::ranges::find_if(layout.items, [](const Item& i) { return i.mark == Mark::Refresh; });
         require(label != layout.items.end() && glyph != layout.items.end() &&
                     label->rgb == (light ? 0x92400eu : 0xfbbf24u) && glyph->rgb == label->rgb,
                 "the Retry glyph and its label use the same amber foreground in both themes");
     }
 }
 } // namespace
+
 void layoutTests() {
-    AppConfig cfg;
-    AccountQuota q;
-    q.email = "studio@example.com";
-    q.tier = "Pro";
-    q.windows = {{"5h", 78, 36000}, {"Week", 12, 86400}};
-    q.savedResets = 2;
-    q.resetExpiries = {86700};
-    q.fetchedEpoch = 35000;
-    cfg.rows.push_back({{ProviderKind::Codex, {}}, q});
-    AccountQuota ag;
-    ag.windows = {{"Gemini 5h", 10, 37000}, {"Claude/GPT Week", 88, 86400}};
-    ag.fetchedEpoch = 35000;
-    cfg.rows.push_back({{ProviderKind::Antigravity, {}}, ag});
+    for (uint32_t channel = 0; channel <= 255; ++channel) {
+        const uint32_t green = 255 - channel;
+        const uint32_t blue = (channel + 127) % 256;
+        const auto expected = [](uint32_t value) { return (7 * value + 7) / 8; };
+        const auto rgb = (channel << 16) | (green << 8) | blue;
+        const auto scaled = (expected(channel) << 16) | (expected(green) << 8) | expected(blue);
+        require(colors::scaleRgbSevenEighths(rgb) == scaled,
+                "Light ink rounds each sRGB channel up independently");
+    }
+
+    AppConfig config;
+    AccountQuota quota;
+    quota.email = "studio@example.com";
+    quota.tier = "Pro";
+    quota.windows = {{"5h", 78, 36000}, {"Week", 12, 86400}};
+    quota.savedResets = 2;
+    quota.resetExpiries = {86700};
+    quota.fetchedEpoch = 35000;
+    config.rows.push_back({{ProviderKind::Codex, {}}, quota});
+    AccountQuota antigravity;
+    antigravity.windows = {{"Gemini 5h", 10, 37000}, {"Claude/GPT Week", 88, 86400}};
+    antigravity.fetchedEpoch = 35000;
+    config.rows.push_back({{ProviderKind::Antigravity, {}}, antigravity});
     View view;
     view.now = 35000;
     view.face = Face::Settings;
-    auto layout = makeLayout(cfg, view);
+    auto layout = makeLayout(config, view);
     require(layout.width == 286, "Settings retains its 286 DIP width");
     require(layout.cards.size() == 2 && layout.cards[0].y == 50, "account list starts below the header");
     const float first = layout.cards[0].y + 16, second = layout.cards[1].y + 16;
-    require(layout.hit(250, first).action == Action::Remove && layout.hit(27, first).action == Action::ReorderAccount,
+    require(layout.hit(250, first).action == Action::Remove &&
+                layout.hit(27, first).action == Action::ReorderAccount,
             "remove precedes row hit");
     require(layout.hit(27, first).index == 0 && layout.hit(27, second).index == 1 &&
                 second - first == ReorderState::pitch,
@@ -296,93 +316,105 @@ void layoutTests() {
                 hasAction(layout, Action::ToggleStartup) && hasAction(layout, Action::ThemeAuto) &&
                 hasAction(layout, Action::ThemeDark) && hasAction(layout, Action::ThemeLight),
             "Settings prefers distinct control hit regions");
-    require(std::ranges::none_of(layout.items,
+    require(std::ranges::none_of(
+                layout.items,
                 [](const Item& i) { return i.text == L"Skin" || i.text == L"Card" || i.text == L"Radial"; }) &&
                 !hasAction(layout, Action::ModeCompact),
             "Settings shows only current preferences");
     require(!layout.togglesOnDoubleClick(40, 21, view.face), "Settings ignores gadget double-click");
     require(!hasAction(layout, Action::AddAntigravity) && hasAction(layout, Action::AddClaude),
             "singleton add availability");
-    cfg.rows.push_back({{ProviderKind::Claude, {}}, {}});
-    const auto withClaude = makeLayout(cfg, view);
+    config.rows.push_back({{ProviderKind::Claude, {}}, {}});
+    const auto withClaude = makeLayout(config, view);
     for (std::wstring_view label : {L"✓ Claude", L"✓ Antigravity", L"+ Codex"}) {
         const bool enabled = label == L"+ Codex";
         const auto item = std::ranges::find(withClaude.items, label, &Item::text);
         require(item != withClaude.items.end() && item->bold == enabled &&
                     item->ink == (enabled ? Ink::Primary : Ink::SecondaryText) &&
-                    std::ranges::any_of(withClaude.items, [&](const Item& bg) {
-                        return bg.mark == Mark::Box && bg.rect == item->rect &&
-                               bg.ink == Ink::Tonal && bg.opacity == (enabled ? 1.f : .45f);
-                    }) && withClaude.hit(item->rect.x + 5, item->rect.y + 10).action ==
-                              (enabled ? Action::AddCodex : Action::Disabled),
+                    std::ranges::any_of(withClaude.items,
+                                        [&](const Item& bg) {
+                                            return bg.mark == Mark::Box && bg.rect == item->rect &&
+                                                   bg.ink == Ink::Tonal && bg.opacity == (enabled ? 1.f : .45f);
+                                        }) &&
+                    withClaude.hit(item->rect.x + 5, item->rect.y + 10).action ==
+                        (enabled ? Action::AddCodex : Action::Disabled),
                 "only the enabled add pill has strong ink and an action");
     }
     const auto idleAdd = std::ranges::find(withClaude.items, L"+ Codex", &Item::text);
     const auto idleTheme = std::ranges::find(withClaude.items, L"Theme", &Item::text);
     require(!hasAction(withClaude, Action::UndoRemove) && !hasAction(withClaude, Action::Status) &&
-            idleTheme != withClaude.items.end() && idleTheme->rect.y == idleAdd->rect.y + idleAdd->rect.h + 6,
+                idleTheme != withClaude.items.end() && idleTheme->rect.y == idleAdd->rect.y + idleAdd->rect.h + 6,
             "idle Settings goes directly from Add to preferences");
     view.undoCount = 1;
     view.status = L"Removed example.";
-    const auto undoLayout = makeLayout(cfg, view);
+    const auto undoLayout = makeLayout(config, view);
     const auto undo = std::ranges::find(undoLayout.items, L"Undo", &Item::text);
     const auto status = std::ranges::find(undoLayout.items, view.status, &Item::text);
     require(undo != undoLayout.items.end() && status != undoLayout.items.end() &&
-                undo->rect == Rect{210, status->rect.y + 2, 58, 24} && status->rect.w == 184 && status->rect.h == 28 &&
-                undoLayout.hit(239, undo->rect.y + 12).action == Action::UndoRemove,
+                undo->rect == Rect{210, status->rect.y + 2, 58, 24} && status->rect.w == 184 &&
+                status->rect.h == 28 && undoLayout.hit(239, undo->rect.y + 12).action == Action::UndoRemove,
             "Undo has its own hit target beside the removal message");
     const auto add = std::ranges::find(undoLayout.items, L"+ Codex", &Item::text);
     const auto theme = std::ranges::find(undoLayout.items, L"Theme", &Item::text);
     require(add != undoLayout.items.end() && theme != undoLayout.items.end() &&
-            status->rect.y == add->rect.y + add->rect.h + 6 &&
-            theme->rect.y == status->rect.y + status->rect.h + 6 && undoLayout.height == withClaude.height + 34,
+                status->rect.y == add->rect.y + add->rect.h + 6 &&
+                theme->rect.y == status->rect.y + status->rect.h + 6 &&
+                undoLayout.height == withClaude.height + 34,
             "an active status adds only its row and one six DIP gap");
     view.undoCount = 0;
     view.status = L"Sign-in failed.";
-    require(makeLayout(cfg, view).height == undoLayout.height, "error uses the same compact status row");
+    require(makeLayout(config, view).height == undoLayout.height, "error uses the same compact status row");
     view.status.clear();
     view.signingIn = true;
-    require(makeLayout(cfg, view).height == undoLayout.height, "sign-in uses the same compact status row");
+    require(makeLayout(config, view).height == undoLayout.height, "sign-in uses the same compact status row");
     view.signingIn = false;
-    cfg.rows.pop_back();
+    config.rows.pop_back();
     {
-        auto removed = cfg.rows.back();
-        cfg.rows.pop_back();
+        auto removed = config.rows.back();
+        config.rows.pop_back();
         view.undoCount = 1;
         view.focus = {Action::UndoRemove, -1, {}};
-        const auto after = makeLayout(cfg, view);
+        const auto after = makeLayout(config, view);
         View idleView;
         idleView.face = Face::Settings;
-        const auto idle = makeLayout(cfg, idleView);
+        const auto idle = makeLayout(config, idleView);
         const auto& last = after.cards.back();
-        for (const auto& r : idle.regions) {
-            if (r.hit.action == Action::Quit || r.hit.action == Action::UpdateApp ||
-                r.hit.action == Action::ThemeAuto || r.hit.action == Action::AddCodex) {
-                auto expected = r;
-                if (r.hit.action != Action::AddCodex) expected.rect.y += 34;
-                require(std::ranges::find(after.regions, expected) != after.regions.end(), "Undo shifts only controls below Add");
+        for (const auto& region : idle.regions) {
+            if (region.hit.action == Action::Quit || region.hit.action == Action::UpdateApp ||
+                region.hit.action == Action::ThemeAuto || region.hit.action == Action::AddCodex) {
+                auto expected = region;
+                if (region.hit.action != Action::AddCodex) expected.rect.y += 34;
+                require(std::ranges::find(after.regions, expected) != after.regions.end(),
+                        "Undo shifts only controls below Add");
             }
-            if (r.hit.action == Action::AddCodex)
-                require(r.rect.y == last.y + last.h + 6, "Add follows the last remaining account");
+            if (region.hit.action == Action::AddCodex)
+                require(region.rect.y == last.y + last.h + 6, "Add follows the last remaining account");
         }
         require(after.height == layout.height - ReorderState::pitch + 34 && after.height == idle.height + 34 &&
-                std::ranges::any_of(after.items, [](const Item& i) {
-            return i.mark == Mark::Outline && i.ink == Ink::Accent && i.size >= 1.5f && i.size <= 2 && i.clipped;
-        }), "keyboard focus is visible in the resized Settings viewport");
+                    std::ranges::any_of(after.items,
+                                        [](const Item& i) {
+                                            return i.mark == Mark::Outline && i.ink == Ink::Accent &&
+                                                   i.size >= 1.5f && i.size <= 2 && i.clipped;
+                                        }),
+                "keyboard focus is visible in the resized Settings viewport");
         view.focus = {};
         view.undoCount = 0;
-        cfg.rows.push_back(std::move(removed));
+        config.rows.push_back(std::move(removed));
     }
     const Hit back = layout.hit(28, 24);
-    require(back.action == Action::Done && back.tip == L"Back" && !hasAction(layout, Action::Hide), "Back header and quiet footer");
+    require(back.action == Action::Done && back.tip == L"Back" && !hasAction(layout, Action::Hide),
+            "Back header and quiet footer");
     const auto hasItem = [&](auto predicate) { return std::ranges::any_of(layout.items, predicate); };
-    require(hasItem([](const Item& i) { return i.radius == 10 && i.ink == Ink::Tonal && i.rect.x == 14 &&
-                                              i.rect.w == 258 && i.rect.h == 108; }), "three compact preference rows");
+    require(hasItem([](const Item& i) {
+                return i.radius == 10 && i.ink == Ink::Tonal && i.rect.x == 14 && i.rect.w == 258 &&
+                       i.rect.h == 108;
+            }),
+            "three compact preference rows");
     require(!hasAction(layout, Action::ModeNormal) && !hasAction(layout, Action::ModeCompact) &&
                 !hasAction(layout, Action::ModeTaskbar),
             "Settings omits display style toggles in favor of panel buttons and context menus");
-    const auto slider = std::ranges::find_if(layout.regions,
-                                     [](const Region& r) { return r.hit.action == Action::SetOpacity; });
+    const auto slider = std::ranges::find_if(
+        layout.regions, [](const Region& region) { return region.hit.action == Action::SetOpacity; });
     require(slider != layout.regions.end(), "Settings exposes the opacity slider");
     const float sliderY = slider->rect.y + 17;
     require(slider->rect == Rect{94, sliderY - 17, 140, 34} &&
@@ -393,32 +425,34 @@ void layoutTests() {
             "the slider has thumb-sized hit margins immediately below Theme");
     require(hasItem([](const Item& i) { return i.text == L"88%" && i.mono && i.align == Align::Right; }),
             "Settings shows the current opacity as a tabular percentage");
-    const auto savedAlwaysOnTop = cfg.alwaysOnTop;
+    const auto savedAlwaysOnTop = config.alwaysOnTop;
     for (bool enabled : {false, true}) {
-        cfg.alwaysOnTop = enabled;
-        layout = makeLayout(cfg, view);
-        require(hasItem([&](const Item& i) { return i.text == (enabled ? L"✓ Always on top" : L"Always on top") &&
-                layout.hit(i.rect.x + 1, i.rect.y + i.rect.h / 2).action == Action::AlwaysOnTop; }),
+        config.alwaysOnTop = enabled;
+        layout = makeLayout(config, view);
+        require(hasItem([&](const Item& i) {
+                    return i.text == (enabled ? L"✓ Always on top" : L"Always on top") &&
+                           layout.hit(i.rect.x + 1, i.rect.y + i.rect.h / 2).action == Action::AlwaysOnTop;
+                }),
                 "full Always on top label toggles the setting in either state");
     }
-    cfg.alwaysOnTop = savedAlwaysOnTop;
+    config.alwaysOnTop = savedAlwaysOnTop;
     const Hit remove = layout.hit(250, first);
     view.setPointer(remove);
-    layout = makeLayout(cfg, view);
+    layout = makeLayout(config, view);
     require(hasItem([](const Item& i) { return i.rgb == 0xef4444u && i.opacity == .14f; }), "remove hover");
     view.setPointer(remove, remove);
-    layout = makeLayout(cfg, view);
+    layout = makeLayout(config, view);
     require(hasItem([](const Item& i) { return i.rgb == 0xef4444u && i.opacity == .24f; }), "remove press");
     view.setPointer(layout.hit(250, second), remove);
-    require(view.pressedAction == Action::Surface && view.hoveredIndex == 1, "same action on another row is not pressed");
+    require(view.pressedAction == Action::Surface && view.hoveredIndex == 1,
+            "same action on another row is not pressed");
     view.setPointer({});
-    view.reorder.begin(cfg.rows.size(), 0);
+    view.reorder.begin(config.rows.size(), 0);
     view.reorder.move(53, 17, 1000);
-    layout = makeLayout(cfg, view);
-    const auto lifted = std::ranges::find_if(layout.items,
-                                     [](const Item& i) { return i.mark == Mark::Shadow; });
-    const auto sibling = std::ranges::find_if(layout.items,
-                                      [](const Item& i) { return i.mark == Mark::Antigravity; });
+    layout = makeLayout(config, view);
+    const auto lifted = std::ranges::find_if(layout.items, [](const Item& i) { return i.mark == Mark::Shadow; });
+    const auto sibling =
+        std::ranges::find_if(layout.items, [](const Item& i) { return i.mark == Mark::Antigravity; });
     require(lifted != layout.items.end() && sibling < lifted && lifted->rect.y == layout.cards[0].y + 36 &&
                 layout.hit(27, layout.cards[1].y + 8).index == 0,
             "lifted row follows pointer and paints and hits above its sibling");
@@ -427,7 +461,7 @@ void layoutTests() {
     view.signingIn = true;
     view.maxHeight = 190;
     view.scroll = 9999;
-    layout = makeLayout(cfg, view);
+    layout = makeLayout(config, view);
     require(layout.height == 190 && layout.scroll == layout.maxScroll && layout.maxScroll > 0, "scroll bound");
     require(hasAction(layout, Action::Cancel) && !hasAction(layout, Action::AddCodex),
             "sign-in cancellation target");
@@ -436,13 +470,13 @@ void layoutTests() {
             "scrolled viewport keeps header and footer accessible");
     view.face = Face::Gadget;
     view.now += 901;
-    cfg.rows[0].quota.email = "あおい・ソフトウェア開発チーム・国際アカウント@example.com";
+    config.rows[0].quota.email = "あおい・ソフトウェア開発チーム・国際アカウント@example.com";
     view.scroll = 0;
     view.maxHeight = 960;
-    layout = makeLayout(cfg, view);
+    layout = makeLayout(config, view);
     const auto account = layout.hit(25, 46);
     require(account.index == 0 && account.action == Action::Detail, "hover targets the first account");
-    require(std::ranges::count(layout.items, utf8ToWide(cfg.rows[0].quota.email), &Item::text) == 1 &&
+    require(std::ranges::count(layout.items, utf8ToWide(config.rows[0].quota.email), &Item::text) == 1 &&
                 std::ranges::count(layout.items, L"Pro", &Item::text) == 1,
             "account row retains full Unicode identity and tier");
     savedResetBoundaryTests();
