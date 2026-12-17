@@ -28,10 +28,12 @@ protected:
     // The registered procedure type must match the complete object passed through lpCreateParams.
     template <class Popup> static LRESULT CALLBACK proc(HWND, UINT, WPARAM, LPARAM) noexcept;
 
-    bool repaint() { return !showing || surface.restoreFrame(window); }
+    bool repaint() { return !showing || surface.paint(window, layout, dpi, surface.isLayered()); }
 
     HWND window{};
     Surface surface;
+    Layout layout;
+    UINT dpi = 96;
     bool showing = false;
 };
 
@@ -39,7 +41,8 @@ protected:
 class StatusWindow : public PopupHost {
 public:
     // Borrow text during layout. Use target DPI for dimensions and clamp to its monitor work area.
-    void show(HWND owner, HWND target, UINT dpi, bool light, bool compact, std::wstring_view text);
+    void show(HWND owner, HWND target, UINT targetDpi, bool light, bool compact, std::wstring_view text);
+    void refreshTheme(bool light);
     void hide();
 
 private:
@@ -70,6 +73,7 @@ public:
     void show(HWND owner, POINT anchor, bool tray, bool light, const MenuItems&, std::optional<RECT> card = {});
     // Swap in confirmation rows while the menu remains visible. Clear the old press and selection.
     void replace(const MenuItems&);
+    void refreshTheme(bool light);
     void hide();
 
 private:
@@ -78,13 +82,9 @@ private:
     friend void test::popupMouseActions();
     friend void test::resetMenuFixture(const std::wstring&, const AccountSpec&);
 
-    bool repaint() { return !showing || surface.paint(window, layout, dpi, surface.isLayered()); }
-
-    Layout layout;
     MenuItems items{};
     HWND owner{};
     std::optional<RECT> compactCard;
-    UINT dpi = 96;
     // -1 means no actionable row. Mouse and keyboard focus share the active index.
     int active = -1, pressed = -1;
     bool mouseActive = false, tracking = false;

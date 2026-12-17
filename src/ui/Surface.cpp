@@ -124,14 +124,6 @@ Surface::~Surface() {
     releaseDevice();
 }
 
-bool Surface::restoreFrame(HWND hwnd) {
-    if (!lastLayout || (!layered && generation == renderer.graphics->generation)) return true;
-    // Buffer recreation may discard the snapshot during paint.
-    Layout frame = std::move(*lastLayout);
-    lastLayout.reset();
-    return paint(hwnd, frame, lastDpi, true);
-}
-
 bool Surface::paint(HWND hwnd, const Layout& layout, UINT dpi, bool commit) {
     auto& graphics = *renderer.graphics;
     if (FAILED(graphics.initFactory())) return false;

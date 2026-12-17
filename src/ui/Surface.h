@@ -51,8 +51,6 @@ public:
         layered = fixedLayered;
     }
 
-    // Repaint a retained layered or invalidated frame after exposure. No snapshot is a successful no-op.
-    bool restoreFrame(HWND);
     // A commit bypasses frame reuse and commits the composition tree. One retry permits device recovery.
     bool paint(HWND, const Layout&, UINT dpi, bool commit = false);
 };

@@ -88,7 +88,8 @@ LRESULT StatusWindow::message(UINT msg, WPARAM wParam, LPARAM lParam) {
     return DefWindowProcW(window, msg, wParam, lParam);
 }
 
-void StatusWindow::show(HWND owner, HWND target, UINT dpi, bool light, bool compact, std::wstring_view text) {
+void StatusWindow::show(HWND owner, HWND target, UINT targetDpi, bool light, bool compact,
+                        std::wstring_view text) {
     RECT bounds, work;
     if (!windowArea(target, bounds, work)) return;
     if (!window) {
@@ -96,9 +97,9 @@ void StatusWindow::show(HWND owner, HWND target, UINT dpi, bool light, bool comp
                                       WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT, {0, 0, 1, 1}, this);
         if (!window) return;
     }
+    dpi = targetDpi;
     const auto scale = static_cast<float>(dpi) / 96.0f;
-    const auto layout =
-        buildStatusLayout(text, light, (work.right - work.left) / scale, (work.bottom - work.top) / scale);
+    layout = buildStatusLayout(text, light, (work.right - work.left) / scale, (work.bottom - work.top) / scale);
     const SIZE size{pixels(layout.width, dpi), pixels(layout.height, dpi)};
     const auto origin = placeStatusOrigin(edges(bounds), edges(work), size.cx, size.cy, pixels(8, dpi), compact);
     applyFramelessChrome(window, light);
@@ -109,6 +110,14 @@ void StatusWindow::show(HWND owner, HWND target, UINT dpi, bool light, bool comp
     }
     ShowWindow(window, SW_SHOWNOACTIVATE);
     showing = true;
+}
+
+void StatusWindow::refreshTheme(bool light) {
+    if (!showing || layout.light == light) return;
+    // Banner text uses only semantic inks, so its measured geometry and message stay intact.
+    layout.light = light;
+    applyFramelessChrome(window, light);
+    if (!repaint()) hide();
 }
 
 void StatusWindow::hide() {
@@ -179,6 +188,14 @@ void PopupMenuWindow::show(HWND parent, POINT anchor, bool tray, bool light, con
     ShowWindow(window, SW_SHOW);
     SetForegroundWindow(window);
     if (showing) SetCapture(window);
+}
+
+void PopupMenuWindow::refreshTheme(bool light) {
+    if (!showing || layout.light == light) return;
+    // The selection fill and packed action colors depend on the palette. Keep the current confirmation stage.
+    layout = buildPopupMenuLayout(items, light, dpi / 96.f, active);
+    applyFramelessChrome(window, light);
+    if (!repaint()) hide();
 }
 
 void PopupMenuWindow::hide() {

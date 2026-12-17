@@ -91,7 +91,7 @@ void GadgetWindow::prepareTaskbarLayout(const TaskbarBounds& taskbar) {
     const RECT bounds = taskbar.placementBounds();
     stripView.maxWidth =
         std::max(140.0f, (bounds.right - bounds.left) * 96.f / taskbar.dpi - 2 * taskbarLeftMargin);
-    stripView.light = model.config.lightTheme(lightTray);
+    stripView.light = lightTray;
     stripView.now = model.view.now;
     stripView.refreshing = model.view.refreshing;
     stripView.spin = model.view.spin;
@@ -298,9 +298,10 @@ void GadgetWindow::rebuildLayout() {
 
 void GadgetWindow::theme() {
     lightTray = readTheme(L"SystemUsesLightTheme");
-    const bool systemLight = model.config.taskbar ? lightTray : readTheme(L"AppsUseLightTheme");
-    model.view.light = model.config.lightTheme(systemLight);
+    model.view.light = model.config.lightTheme(readTheme(L"AppsUseLightTheme"));
     applyFramelessChrome(hwnd, model.view.light);
+    menu.refreshTheme(model.view.light);
+    statusWindow.refreshTheme(model.view.light);
 }
 
 void GadgetWindow::updateTray() {
@@ -337,7 +338,7 @@ void GadgetWindow::trayMenu() {
     clearFeedback();
     POINT point{};
     if (GetCursorPos(&point))
-        menu.show(hwnd, point, true, model.config.theme == "auto" ? lightTray : model.view.light,
+        menu.show(hwnd, point, true, model.view.light,
                   buildTrayContextMenu(widgetVisible(), model.config.compact, model.config.taskbar));
 }
 
@@ -729,10 +730,8 @@ void GadgetWindow::activate(const Hit& button) {
         if (effects.themeChanged) theme();
         if (effects.autoUpdateEnabled.has_value()) scheduleAppUpdate();
     }
-    if (config.taskbar != (previousStyle == DisplayStyle::Taskbar)) {
+    if (config.taskbar != (previousStyle == DisplayStyle::Taskbar))
         view.hovered = false; // The pointer was over a different window.
-        theme();
-    }
     arrange(view.face != previousFace || config.displayStyle() != previousStyle || effects.themeChanged);
     updateTray();
 }
