@@ -1,3 +1,6 @@
+// mac — Render the shared display list with Core Graphics and measure it with Core Text.
+// Main thread. The drawing context is already flipped to top-left points and scaled for its backing store.
+
 #include "RendererMac.h"
 #import <AppKit/AppKit.h>
 #import <CoreText/CoreText.h>
@@ -286,6 +289,7 @@ float macTextWidth(const Item& item) {
 }
 
 CGPoint macStatusOrigin(CGRect owner, CGRect visibleFrame, CGSize size, bool compact) {
+    // Mirror screen edges into the shared downward axis. Convert the returned top edge back to a bottom origin.
     const auto edges = [](CGRect rect) -> ScreenEdges<CGFloat> {
         return {CGRectGetMinX(rect), -CGRectGetMaxY(rect), CGRectGetMaxX(rect), -CGRectGetMinY(rect)};
     };

@@ -1,3 +1,6 @@
+// platform — Enforce configuration, cache and profile path policy at the filesystem boundary.
+// Synchronous on the calling thread. Absolute paths and native file identity take precedence over display names.
+
 #include "FileSystem.h"
 #include "core/Core.h"
 #include "Handles.h"
@@ -219,6 +222,8 @@ std::string readFileBytes(const std::wstring& path) {
 void writeFileAtomic(const std::wstring& path, std::string_view data) {
     if (!isSafeIsolatedPath(path) || data.size() > MAXDWORD) invalidPath();
     createDirectories(parentPath(path));
+    // accounts.json and cache.json each publish a complete sibling. A short write or failed flush
+    // must leave the old file readable and remove only the scratch file created by this call.
     const auto temp = joinText({path, randomPathId(), L".tmp"});
     KernelHandle file(
         CreateFileW(temp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr));
@@ -272,6 +277,7 @@ AppConfig loadConfigFile(const std::wstring& path) {
                 : !isDefaultProfile(account) && !ownedProfilePath(home, account.profileDir))
             invalidPath();
         if (account.provider == ProviderKind::Claude) {
+            // Claude Desktop has one history. Collapse legacy profiles to avoid duplicate samples.
             if (hasClaude) {
                 row = config.rows.erase(row);
                 continue;
@@ -321,11 +327,13 @@ AppOptions parseAppOptions(int argc, wchar_t* argv[]) {
         else
             fail("Invalid arguments");
     }
+    // A custom config changes the writable root, so it is valid only with the isolated execution policy.
     if (options.isolated == options.config.empty()) fail("Isolated mode requires a config path");
 #ifndef _WIN32
     if (options.noTray && !options.isolated) fail("No-tray mode requires isolated mode");
 #endif
     if (options.isolated) {
+        // Reject protected ancestors too. A nested test folder could otherwise replace real provider state.
         const std::wstring protectedDirs[]{gadgetHomeDir(), defaultProfileDir(ProviderKind::Codex),
                                            defaultProfileDir(ProviderKind::Claude)};
         if (!isSafeIsolatedPath(options.config) ||

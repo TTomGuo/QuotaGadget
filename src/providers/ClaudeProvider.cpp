@@ -1,3 +1,6 @@
+// providers — Read the newest usable sample written by Claude Desktop on this machine.
+// Worker thread. History timestamps are milliseconds, while returned fetch times are Unix seconds.
+
 #include "ProviderCommon.h"
 #include <exception>
 
@@ -15,6 +18,7 @@ AccountQuota historySample(const Json& history, int64_t now) {
                 sample = &candidate;
             }
         }
+    // Desktop timestamps are milliseconds. Allow 60 seconds of positive clock skew and require an organization.
     if (!sample || newest / 1000 > static_cast<double>(now + 60) || (*sample)["org"].stringView().empty())
         return failed("Quota unavailable");
     AccountQuota quota;
@@ -22,6 +26,7 @@ AccountQuota historySample(const Json& history, int64_t now) {
     addPercent(quota, "Week", (*sample)["u"]["sd"], 0);
     if (quota.windows.empty()) return failed("Quota unavailable");
     quota.fetchedEpoch = static_cast<int64_t>(newest / 1000);
+    // After two hours Desktop must supply a new observation. This cutoff is separate from the UI stale badge.
     if (now - quota.fetchedEpoch > 7200) {
         quota.windows.clear();
         quota.error = "Open Claude Desktop to refresh";
@@ -73,6 +78,7 @@ AccountQuota claudeDesktopHistory(CancelToken stop) {
     auto best = failed("Open Claude Desktop to refresh");
     for (const auto& dir : claudeDesktopDirs()) {
         if (stop.stop_requested()) break;
+        // This local history is the only quota source. No network, OAuth or Keychain fallback is permitted.
         const auto path = joinPath(dir, L"plan-usage-history.json");
         try {
             if (!isSafeIsolatedPath(path) || !fileExists(path) || fileSize(path) > 4 * 1024 * 1024) continue;

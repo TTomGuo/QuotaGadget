@@ -1,3 +1,6 @@
+// mac — Implement POSIX file, cancellation and startup primitives for the shared platform API.
+// File and lock operations are synchronous. Login registration belongs to the main thread.
+
 #include "platform/FileSystem.h"
 #include "platform/Handles.h"
 #include "platform/System.h"
@@ -115,6 +118,7 @@ CancelSource::~CancelSource() {
 }
 
 void CancelSource::requestStop() noexcept {
+    // Wake every poller with one byte. No reader drains the pipe, so later waits observe the same stop.
     if (!cancelled.exchange(true, std::memory_order_release))
         while (write(signal[1], "x", 1) < 0 && errno == EINTR) {
         }
@@ -261,6 +265,8 @@ void writeFileAtomic(const std::wstring& path, std::string_view data) {
     if (!validParts(target) || name.empty()) invalidPath();
     auto parent = openDirectory(target.parent_path(), true);
     if (!writableLeaf(parent.fd, name.c_str())) invalidPath();
+    // Publish settings and cache independently. openat, renameat and unlinkat share the held parent so
+    // an intervening path substitution cannot redirect the temp file or its final rename.
     const auto scratch = native(randomPathId()) + ".tmp";
     File file(openat(parent.fd, scratch.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600));
     if (file.fd < 0) invalidPath();

@@ -224,7 +224,7 @@ void windowChrome() {
         ShowWindow(popup.hwnd, SW_HIDE);
     }
 
-    // A non-default Claude profile fails locally, so the native click can launch a real worker without credentials.
+    // An invalid Claude profile keeps the real worker on the local error path and away from credentials.
     auto& row = card.model.config.rows.front();
     row.account = {ProviderKind::Claude, joinPath(fixture.home, L"invalid-claude-profile")};
     card.model.config.compact = true;
@@ -371,7 +371,6 @@ void windowChrome() {
     require(card.model.view.face == Face::Gadget && !card.model.view.undoCount && card.model.view.status.empty(),
             "leaving Settings via Compact forgets Undo");
 
-    // Taskbar geometry, horizontal offset clamping, fullscreen shell filters, dragging and mode switching.
     {
         const TaskbarBounds bar4k{{0, 2064, 3840, 2160}, {0, 0, 3840, 2160}, 192};
         const POINT screenPos = resolveTaskbarPosition(bar4k, 680, 80, false);
@@ -400,7 +399,7 @@ void windowChrome() {
                     (GetWindowLongPtrW(card.taskbarHwnd, GWL_EXSTYLE) & WS_EX_TOPMOST),
                 "a vertical tray does not clip the horizontal pill inside a narrow child window");
         card.destroyTaskbarWindow();
-        // SetLayeredWindowAttributes prevents UpdateLayeredWindow on this child, not on the fallback popup.
+        // SetLayeredWindowAttributes blocks UpdateLayeredWindow only on this child, forcing popup fallback.
         static HWND rejectedChild{};
         const auto originalClass = card.taskbarClassName;
         WNDCLASSW wc{};
@@ -446,7 +445,7 @@ void windowChrome() {
                     isIgnoredShellClass(L"Progman") && !isIgnoredShellClass(L"Chrome_WidgetWin_1"),
                 "taskbar visibility and fullscreen checks ignore Windows shell flyouts");
 
-        // Place the floating window at the top-right before switching to Taskbar.
+        // A wider Settings panel must not displace the preferred floating corner after undocking.
         const int floatingX = monitor.rcWork.right - card.pixels(normalCardWidth);
         const int floatingY = monitor.rcWork.top + 10;
         SetWindowPos(popup.hwnd, nullptr, floatingX, floatingY, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
@@ -577,7 +576,7 @@ void windowChrome() {
                     card.taskbarLayout.glassOpacity == 0,
                 "releasing Float outside the strip returns to rest without undocking");
 
-        // Drag the taskbar pill right while applying vertical pointer delta: X moves and saves, Y stays centered.
+        // Only horizontal drag persists. The tray fixes the vertical center.
         RECT tbBefore{}, tbMoved{}, tbAfter{};
         require(GetWindowRect(card.taskbarHwnd, &tbBefore) != FALSE, "read initial taskbar pill frame");
         const int dragPx = card.pixels(80);
@@ -771,7 +770,7 @@ void windowChrome() {
                     IsWindowVisible(popup.hwnd),
                 "the explicit Compact command still undocks to floating Compact");
 
-        // Opening Settings from Taskbar and switching directly to Compact also restores the original floating corner.
+        // Taskbar to Settings to Compact must preserve the floating corner.
         card.activate({Action::ModeTaskbar, -1, {}});
         card.activate({Action::Settings, -1, {}});
         card.activate({Action::ModeCompact, -1, {}});

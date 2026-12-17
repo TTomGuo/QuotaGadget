@@ -1,3 +1,6 @@
+// ui — Measure and paint retained items with device-aware Direct2D caches.
+// UI apartment only. Shapes use DIPs until a physical-pixel hairline or bitmap is required.
+
 #include "Renderer.h"
 #include "platform/Handles.h"
 #include <wincodec.h>

@@ -1,3 +1,6 @@
+// mac — Coordinate status-item placement, panel visibility, timers and worker completions.
+// AppKit and the model stay on the main thread. Screen-space origins use bottom-left points.
+
 #import "MacApp.h"
 #include "RendererMac.h"
 #import <CoreServices/CoreServices.h>
@@ -237,6 +240,7 @@ using namespace qg;
             [cardPanel orderOut:nil];
     }
     [self monitorClicks:anchored || menuPanel.visible];
+    // Recheck hover without hideStatus. Preserve feedback across animation ticks and worker completions.
     [self updatePointerAt:NSEvent.mouseLocation];
 }
 
@@ -362,6 +366,7 @@ using namespace qg;
     [animation invalidate];
     for (const auto& job : jobs)
         job->cancel.requestStop();
+    // Defer AppKit teardown until the last main-queue completion replies to the termination request.
     return jobs.empty() ? NSTerminateNow : NSTerminateLater;
 }
 
@@ -448,6 +453,7 @@ using namespace qg;
 }
 
 - (void)startJob:(WorkerResult)work {
+    // Both blocks retain the job. Only dispatch to the main queue after completing all result writes.
     auto job = std::make_shared<MacJob>(std::move(work));
     jobs.push_back(job);
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{

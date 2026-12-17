@@ -1,3 +1,6 @@
+// core — Validate encoding and calendar fields before producing portable values.
+// Any thread. UTC arithmetic is independent of the host's time zone and local calendar range.
+
 #include "Core.h"
 #include <algorithm>
 #include <charconv>
@@ -33,6 +36,7 @@ unsigned readUtf8Scalar(std::string_view text, size_t& offset) {
         if ((byte & 0xc0) != 0x80) invalidEncoding();
         code = (code << 6) | (byte & 0x3f);
     }
+    // Reject overlong encodings and non-scalars before they reach native wide strings.
     if ((tails == 2 && code < 0x800) || (tails == 3 && code < 0x10000) || (code >= 0xd800 && code <= 0xdfff) ||
         code > 0x10ffff)
         invalidEncoding();
@@ -130,6 +134,7 @@ int64_t parseIsoTimestamp(std::string_view text) {
 
 std::string formatIsoTimestamp(int64_t epoch) {
     using namespace std::chrono;
+    // Check bounds before the chrono conversion. An arbitrary cached epoch can exceed the calendar range.
     if (epoch < -11644473600LL || epoch > 253402300799LL) return {};
     const sys_seconds instant{seconds(epoch)};
     const auto midnight = floor<days>(instant);
@@ -176,6 +181,7 @@ bool validList(std::string_view ids, bool prerelease) {
     return true;
 }
 
+// Validated numeric identifiers have no leading zeroes. Length and byte order avoid integer overflow.
 int numberOrder(std::string_view leftVersion, std::string_view rightVersion) {
     if (leftVersion.size() != rightVersion.size()) return leftVersion.size() < rightVersion.size() ? -1 : 1;
     return leftVersion.compare(rightVersion);

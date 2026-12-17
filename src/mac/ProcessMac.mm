@@ -1,3 +1,6 @@
+// mac — Own a provider process group and multiplex its pipes with the cancellation descriptor.
+// Worker thread. Blocking limits use monotonic milliseconds, independent of wall-clock adjustments.
+
 #include "platform/Process.h"
 #include "platform/FileSystem.h"
 #include <algorithm>

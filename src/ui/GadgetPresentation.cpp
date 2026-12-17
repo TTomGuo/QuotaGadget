@@ -1,3 +1,6 @@
+// ui — Place the Windows card and taskbar strip and route gestures to the model.
+// UI thread. Convert signed screen or client pixels to layout DIPs at the input boundary.
+
 #include "GadgetWindow.h"
 #include <windowsx.h>
 #include "platform/FileSystem.h"
@@ -29,6 +32,7 @@ bool GadgetWindow::widgetVisible() const {
 }
 
 int GadgetWindow::pixels(float dip, HWND target) const {
+    // Round signed placement to the nearest pixel once. Preserve fractional DIPs on the inverse hit-test path.
     return static_cast<int>(std::lround(dip * (target && target == taskbarHwnd ? taskbarDpi : dpi) / 96.0f));
 }
 
@@ -104,6 +108,7 @@ void GadgetWindow::presentTaskbar(const TaskbarBounds& taskbar, bool refreshLayo
     const int h = static_cast<int>(std::lround(taskbarLayout.height * taskbarDpi / 96));
     const int dockWidth = taskbarDockWidth(taskbarLayout, taskbarDpi);
     for (;;) {
+        // A child uses tray-client pixels. The fallback topmost popup needs virtual-screen pixels.
         const POINT pos = resolveTaskbarPosition(taskbar, dockWidth, h, child, model.config.taskbarOffset);
         if (create) {
             if (taskbarClassName.empty()) {
@@ -220,6 +225,7 @@ void GadgetWindow::arrange(bool transition) {
             x = placed.left;
             y = placed.top;
         } else {
+            // A larger Settings panel can force a temporary clamp. Keep the prior origin for the smaller card.
             const bool movedExternally =
                 !placedOrigin || !anchorOrigin || rect.left != placedOrigin->x || rect.top != placedOrigin->y;
             if (!movedExternally) {
@@ -555,6 +561,7 @@ void GadgetWindow::mouseUp(HWND targetWindow, LPARAM lParam) {
         model.commitAccountReorder(now);
         animationFrame(now);
     }
+    // A drag or a release on another account cancels activation. Tip text can change during a press.
     const bool click = inside && !slider && !moved && released.sameTarget(pressed);
     if (taskbarSave) {
         RECT rect{};
@@ -566,6 +573,7 @@ void GadgetWindow::mouseUp(HWND targetWindow, LPARAM lParam) {
     releasePointer();
     if (click) {
         releaseWindow = targetWindow;
+        // Surface and Detail share the strip toggle gesture. Dedicated controls retain their own actions.
         if (strip && released.movable()) released.action = Action::ToggleFlyout;
         releasePoint = lParam;
         activate(released);
@@ -594,6 +602,7 @@ void GadgetWindow::mouseUp(HWND targetWindow, LPARAM lParam) {
     } else if (savePosition) {
         RECT rect{};
         GetWindowRect(hwnd, &rect);
+        // Match the virtual-desktop coordinate system used by open, even on a secondary monitor.
         double scale = GetDpiForSystem() / 96.0;
         model.config.left = rect.left / scale;
         model.config.top = rect.top / scale;

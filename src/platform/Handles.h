@@ -1,3 +1,6 @@
+// platform — Native resource ownership and cooperative cancellation primitives.
+// Handles have a single owner. Cancellation observers may cross threads but borrow their source.
+
 #pragma once
 #include "core/Core.h"
 
@@ -13,10 +16,13 @@
 namespace qg {
 
 #ifdef _WIN32
+// Monotonic milliseconds for elapsed time and deadlines. Never persist this clock across launches.
 inline uint64_t steadyMillis() noexcept {
     return GetTickCount64();
 }
 
+// Takes exclusive ownership of a native handle. Empty and moved-from handles are null. Kernel and
+// search handles also treat INVALID_HANDLE_VALUE as empty. close() is idempotent.
 template <class T, auto Close, bool HasInvalidSentinel = false> class UniqueHandle {
 public:
     T value{};
@@ -56,6 +62,7 @@ void UniqueHandle<T, Close, HasInvalidSentinel>::close() noexcept {
     value = T{};
 }
 
+// Choose the deleter by provenance. A search handle needs FindClose even though its type is HANDLE.
 using KernelHandle = UniqueHandle<HANDLE, CloseHandle, true>;
 using RegKeyHandle = UniqueHandle<HKEY, RegCloseKey>;
 using IconHandle = UniqueHandle<HICON, DestroyIcon>;
@@ -63,6 +70,8 @@ using FindHandle = UniqueHandle<HANDLE, FindClose, true>;
 
 class CancelSource;
 
+// A default token cannot stop. Other copies borrow the source flag and manual-reset event.
+// Wait returns true on stop and false on timeout or a wait failure. Never close event() from a token.
 class CancelToken {
 public:
     CancelToken() = default;
@@ -86,6 +95,8 @@ private:
     HANDLE signal{};
 };
 
+// Owns one sticky cancellation request. Publish the flag before signaling all waiters.
+// Join or otherwise quiesce every observer before destroying the source.
 class CancelSource {
     std::atomic<bool> cancelled{};
     KernelHandle signal{CreateEventW(nullptr, TRUE, FALSE, nullptr)};
@@ -103,21 +114,26 @@ public:
     }
 };
 
+// Exclusive, non-recursive lock. Keep its address stable through the last guard.
 class SrwLock {
     friend class SrwLockGuard;
     SRWLOCK lock = SRWLOCK_INIT;
 };
 #elif defined(__APPLE__)
+// Monotonic milliseconds in the same clock domain as process deadlines.
 uint64_t steadyMillis() noexcept;
 
+// Copies borrow both the atomic flag and the read end of the source pipe. A default token never stops.
 class CancelToken {
 public:
     CancelToken() = default;
 
     bool stop_requested() const noexcept { return flag && flag->load(std::memory_order_acquire); }
 
+    // Borrowed poll descriptor, or -1 for a default token. Reading or closing it would affect other observers.
     int event() const noexcept { return reader; }
 
+    // A default token sleeps until timeout. A true return means cancellation was observed.
     bool wait(unsigned milliseconds) const noexcept;
 
 private:
@@ -129,8 +145,10 @@ private:
     int reader = -1;
 };
 
+// Noncopyable owner of the flag and wakeup pipe for one operation.
 class CancelSource {
 public:
+    // Own both pipe ends until the last token is quiescent. Repeated requests do not enqueue more bytes.
     CancelSource();
     ~CancelSource();
     CancelSource(const CancelSource&) = delete;
@@ -145,12 +163,15 @@ private:
     int signal[2]{-1, -1};
 };
 
+// A stable mutex with the same exclusive, non-recursive contract as the Windows lock.
 class SrwLock {
     friend class SrwLockGuard;
     std::mutex lock;
 };
 #endif
 
+// A guard releases on its acquiring thread. The cancellable constructor may return without ownership.
+// Check both the guard and the stop token before starting work after a contested acquisition.
 class SrwLockGuard {
     SrwLock* owner{};
 

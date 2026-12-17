@@ -1,3 +1,6 @@
+// mac — Bridge bounded synchronous requests to an ephemeral NSURLSession.
+// A worker waits for delegate completion or cancellation. AppKit's main queue must remain free.
+
 #include "platform/Http.h"
 #include "core/Types.h"
 #import <Foundation/Foundation.h>

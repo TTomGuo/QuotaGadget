@@ -1,3 +1,6 @@
+// platform — Confine Windows CLI descendants and exchange bounded pipe messages.
+// A worker owns the job object and child handles. Cancellation wakes the wait without touching the UI.
+
 #include "Process.h"
 #include "FileSystem.h"
 #include "core/Core.h"
@@ -109,6 +112,7 @@ std::optional<std::string> runHiddenProcess(const std::wstring& cli, ProcessMode
         !SetHandleInformation(writer.value, HANDLE_FLAG_INHERIT, 0) ||
         !SetHandleInformation(reader.value, HANDLE_FLAG_INHERIT, 0))
         return std::nullopt;
+    // Limit inheritance to these three handles. Another worker holding a pipe end can suppress EOF.
     HANDLE inherited[]{in.value, out.value, errors.value};
     AttributeList allowed;
     if (!allowed.setHandles(inherited)) return std::nullopt;
@@ -126,6 +130,7 @@ std::optional<std::string> runHiddenProcess(const std::wstring& cli, ProcessMode
         !SetInformationJobObject(job.value, JobObjectExtendedLimitInformation, &limits, sizeof(limits)))
         return std::nullopt;
     PROCESS_INFORMATION pi{};
+    // Contain the suspended child before it can spawn descendants outside the kill-on-close job.
     const DWORD flags =
         CREATE_SUSPENDED | CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT;
     if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, TRUE, flags,

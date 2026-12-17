@@ -1,3 +1,6 @@
+// mac — Verify and swap the application bundle extracted from a downloaded disk image.
+// Worker thread. Temporary directories and the read-only mount belong to one update attempt.
+
 #include "platform/AppInstall.h"
 #include "core/Types.h"
 #import <Foundation/Foundation.h>
@@ -104,6 +107,8 @@ bool AppInstall::replace(std::string_view bytes, CancelToken stop) {
         return false;
     const char* next = staged.path.fileSystemRepresentation;
     const char* live = bundle.fileSystemRepresentation;
+    // Swap keeps the old bundle at the path owned by staged. The two-rename fallback must instead
+    // transfer cleanup to .old only after publishing the new bundle.
     if (!renamex_np(next, live, RENAME_SWAP)) return true;
     if (errno != ENOTSUP) return false;
     NSString* old = [staged.path stringByAppendingString:@".old"];

@@ -1,3 +1,6 @@
+// mac — Translate AppKit input into shared layout hits and model actions.
+// Main thread. View points increase downward. Drag deltas are measured in unflipped screen points.
+
 #import "MacApp.h"
 #include "RendererMac.h"
 #include "core/Core.h"
@@ -215,6 +218,7 @@ Layout cardLayout(const AppConfig& config, const View& state) {
         [owner arrange];
     } else if (pressed.movable()) {
         const NSPoint now = [self.window convertPointToScreen:event.locationInWindow];
+        // Use two screen positions. A moving window would feed its own translation back into local deltas.
         const CGFloat dx = now.x - start.x, dy = now.y - start.y;
         if (!moved && std::abs(dx) <= 4 && std::abs(dy) <= 4) return;
         moved = true;
@@ -246,6 +250,7 @@ Layout cardLayout(const AppConfig& config, const View& state) {
         [owner arrange];
         const NSRect frame = self.window.frame;
         owner->model->config.left = NSMinX(frame);
+        // Persist distance down from the primary screen top. AppKit measures upward from the bottom.
         owner->model->config.top = NSMaxY(NSScreen.screens.firstObject.frame) - NSMaxY(frame);
         owner->model->saveConfigChecked();
         return;
@@ -259,6 +264,7 @@ Layout cardLayout(const AppConfig& config, const View& state) {
         const NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
         const Hit hit = drawing->hit(point.x, point.y);
         if (hit.sameTarget(down)) {
+            // Only an in-bounds Surface or Detail double-click can change the floating mode.
             if (!owner->model->view.barFlyout && event.clickCount == 2 &&
                 drawing->togglesOnDoubleClick(point.x, point.y, owner->model->view.face))
                 [owner activate:{Action::ToggleCompact, -1, {}}];

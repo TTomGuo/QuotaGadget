@@ -1,3 +1,6 @@
+// platform — Resolve tray, monitor and occlusion state for the current placement.
+// UI thread. Preserve signed screen pixels until a child window needs a parent-relative origin.
+
 #include "Taskbar.h"
 #ifdef _WIN32
 #include <dwmapi.h>
@@ -58,6 +61,8 @@ POINT resolveTaskbarPosition(const TaskbarBounds& taskbar, LONG widthPx, LONG he
     const LONG maxOffset = std::max(margin, barWidth - widthPx - margin);
     const LONG docked = taskbar.vertical() && taskbar.bar.left > bounds.left + barWidth / 2 ? maxOffset : margin;
     const double desired = offsetDip ? *offsetDip * dpi / 96.0 : docked;
+    // Keep stored DIPs independent of monitor DPI. Round only the clamped pixel origin so a child
+    // and a floating fallback use the same screen position on either side of the primary monitor.
     const LONG offsetX = std::lround(std::clamp<double>(desired, margin, maxOffset));
     POINT pos{bounds.left + offsetX, bounds.top + (barHeight - heightPx) / 2};
     if (parentRelative) {

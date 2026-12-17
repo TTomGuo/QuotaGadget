@@ -1,3 +1,6 @@
+// mac — Manage transient feedback, quick menus and outside-click monitors.
+// Main thread only. Convert screen points to the source view before consulting its layout.
+
 #import "MacApp.h"
 #include "RendererMac.h"
 #include "platform/FileSystem.h"
@@ -37,6 +40,7 @@ NSPoint menuOrigin(NSPoint anchor, NSRect work, const Layout& menu, NSWindow* co
 }
 
 - (void)pointerChangedAt:(NSPoint)mouse {
+    // Only actual pointer events take this path. arrange calls updatePointerAt directly to preserve a banner.
     [self hideStatus];
     [self updatePointerAt:mouse];
 }
@@ -51,6 +55,7 @@ NSPoint menuOrigin(NSPoint anchor, NSRect work, const Layout& menu, NSWindow* co
     NSPoint inCard = [card convertPoint:[card.window convertPointFromScreen:mouse] fromView:nil];
     const bool inside = NSPointInRect(inCard, card.bounds);
     const auto hit = inside ? layout.hit(inCard.x, inCard.y) : Hit{};
+    // Native control hints are independent of the click-triggered status panel.
     const auto tip = state.tooltip(hit);
     card.toolTip = tip.empty() ? nil : stringValue(tip);
     if (state.setPointer(hit, card->pressed)) {
@@ -152,6 +157,7 @@ NSPoint menuOrigin(NSPoint anchor, NSRect work, const Layout& menu, NSWindow* co
     }
     if (localClicks) return;
     const auto clicks = NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown | NSEventMaskOtherMouseDown;
+    // The local monitor sees the app's own windows. The global monitor covers clicks in other processes.
     auto handleLocalClick = ^NSEvent*(NSEvent* event) {
         if (event.window && event.window == self->menuPanel) return event;
         [self hideQuickMenu];

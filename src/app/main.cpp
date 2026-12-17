@@ -1,3 +1,6 @@
+// app — Serialize Windows launch, self-install and activation of the existing widget.
+// The main STA owns every HWND and must outlive the per-monitor-aware UI message loop.
+
 #include "platform/AppInstall.h"
 #include "platform/FileSystem.h"
 #include "platform/System.h"
@@ -44,6 +47,7 @@ int startWidget(HINSTANCE instance, AppOptions options) {
     StartupLock lock;
     std::wstring windowClass = L"QuotaGadget.Desktop.Cpp";
     const auto path = installedAppPath();
+    // Isolated previews must neither install a copy nor signal the live desktop instance.
     if (options.isolated) {
         windowClass += L".Isolated";
     } else {
@@ -100,6 +104,7 @@ int runApplication(HINSTANCE instance) {
         return 2;
     }
     LocalFree(argv);
+    // The STA must outlive all DirectWrite, WIC and shell objects owned by startWidget.
     if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 1;
     int result = 1;
     const bool interactive = !options.isolated;

@@ -90,7 +90,7 @@ if ($LintOnly) { return }
 [void](New-Item -ItemType Directory -Force $objDir, $dist)
 
 . "$PSScriptRoot\toolchain.ps1"
-# Use the checked-in, losslessly compressed icon resources for the release.
+# Rebuilding the icons here would make the release depend on local GDI+ rasterization.
 Push-Location $resources
 try {
     & rc.exe /nologo "/fo$objDir\Gadget.res" Gadget.rc

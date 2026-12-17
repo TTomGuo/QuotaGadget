@@ -1,3 +1,6 @@
+// providers — Resolve Codex identity, quota and saved resets through HTTPS or the local CLI.
+// Workers serialize profile access through the Codex gate. Borrowed credentials stay within the operation.
+
 #include "ProviderCommon.h"
 #include "platform/Process.h"
 #include <algorithm>
@@ -9,6 +12,7 @@ namespace {
 using namespace provider;
 
 Json claims(std::string_view jwt) {
+    // Decode display claims only. A locally decoded JWT payload carries no proof of identity.
     const auto firstDot = jwt.find('.'), secondDot = jwt.find('.', firstDot == jwt.npos ? 0 : firstDot + 1);
     if (firstDot == jwt.npos || secondDot == jwt.npos || jwt.find('.', secondDot + 1) != jwt.npos ||
         secondDot - firstDot > 65536)
@@ -52,6 +56,7 @@ void readWindows(AccountQuota& quota, const Json& limits, bool cli) {
     for (bool primary : {true, false}) {
         const auto& win =
             limits[cli ? (primary ? "primary" : "secondary") : (primary ? "primary_window" : "secondary_window")];
+        // The CLI reports minutes and the HTTP endpoint reports seconds. Bound before multiplying.
         const int unit = cli ? 60 : 1;
         const auto seconds =
             unit * integer(win[cli ? "windowDurationMins" : "limit_window_seconds"], INT32_MAX / unit);
@@ -62,6 +67,7 @@ void readWindows(AccountQuota& quota, const Json& limits, bool cli) {
 
 void readCredits(AccountQuota& quota, const Json& data, bool cli) {
     const auto count = integer(data[cli ? "availableCount" : "available_count"], INT32_MAX);
+    // An unavailable detail response must preserve the count from the usage endpoint.
     if (count < 0) return;
     quota.savedResets = count ? static_cast<int>(count) : -1;
     if (!count) return;
@@ -148,6 +154,8 @@ AccountQuota provider::fetchOAuth(const AccountSpec& account, const std::wstring
     const auto original = readFileBytes(path);
     auto auth = Json::parseFileBytes(original);
     auto response = codexUsageRequest(auth, stop, send, false);
+    // A default profile belongs to the user's CLI. Recheck an owned path and reread the bytes after
+    // exchange so a login that completed during the request takes precedence over our refresh.
     if (response.status == 401 && owned && !stop.stop_requested()) {
         if (!exchange(auth, stop, send)) return failed("Login expired — re-login");
         if (!ownedProfilePath(home, account.profileDir) || !isSafeIsolatedPath(path))
@@ -219,6 +227,8 @@ std::string consumeCodexReset(const AccountSpec& account, const std::wstring& ho
         if (!lock || stop.stop_requested()) return "Reset cancelled";
         const auto auth = joinPath(account.profileDir, L"auth.json");
         if (!isDefaultProfile(account) && !ownedProfilePath(home, account.profileDir)) return "Invalid profile";
+        // The menu may outlive a sign-in change. Check disk identity before starting the CLI and again
+        // inside the handshake, immediately before the only request allowed to spend a credit.
         const auto matchesAccount = [&] {
             try {
                 return !expectedAccountId.empty() && isSafeIsolatedPath(auth) && fileExists(auth) &&

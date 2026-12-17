@@ -1,3 +1,6 @@
+// ui — Execute provider tasks and transfer finished Win32 jobs back to their owner.
+// Workers never mutate the model. The message thread joins before it moves results or frees a job.
+
 #include "Workers.h"
 #include "providers/ProviderCommon.h"
 #include <algorithm>
@@ -94,6 +97,7 @@ WorkerQueue::WorkerQueue() = default;
 
 WorkerQueue::~WorkerQueue() {
     cancelAll();
+    // Each token borrows its node. The list and cancellation handles must outlive every worker.
     for (const auto& job : jobs)
         WaitForSingleObject(job.thread.value, INFINITE);
 }
@@ -149,6 +153,7 @@ std::optional<WorkerResult> WorkerQueue::finish(LPARAM message) {
     const auto job = std::ranges::find_if(
         jobs, [&](const auto& candidate) { return &candidate == reinterpret_cast<Job*>(message); });
     if (job == jobs.end()) return std::nullopt;
+    // Posting may precede thread exit. The wait publishes all result writes before move and destruction.
     WaitForSingleObject(job->thread.value, INFINITE);
     if (auto* add = std::get_if<AddAccountResult>(&job->payload))
         add->cancelled = job->cancellation.token().stop_requested();

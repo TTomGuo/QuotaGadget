@@ -1,3 +1,6 @@
+// platform — Bridge startup preferences, tray state and message dispatch to Win32.
+// Shell UI stays on the message thread. Exclusive provider locks may also be acquired by workers.
+
 #include "System.h"
 #include "AppInstall.h"
 #include "FileSystem.h"

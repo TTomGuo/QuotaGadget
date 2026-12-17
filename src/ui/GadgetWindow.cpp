@@ -1,3 +1,6 @@
+// ui — Dispatch Win32 events and worker completions for both widget HWNDs.
+// The UI thread owns model mutation. Native message points arrive in pixels, including negative coordinates.
+
 #include "GadgetWindow.h"
 #include "core/Types.h"
 #include <windowsx.h>
@@ -172,8 +175,8 @@ LRESULT GadgetWindow::taskbarMessage(HWND window, UINT msg, WPARAM wParam, LPARA
         return 0;
     }
     case WM_MOUSEACTIVATE:
-        // Activating a child strip activates Explorer's taskbar, dismissing the
-        // card before mouse-up can toggle it. Leave focus on the open flyout.
+        // MA_NOACTIVATE keeps Shell_TrayWnd from taking activation through its child. Otherwise the
+        // flyout dismisses before mouse-up can toggle it, and the same click opens it again.
         return flyoutOpen() ? MA_NOACTIVATE : MA_ACTIVATE;
     case WM_DPICHANGED:
         taskbarDpi = HIWORD(wParam);
@@ -279,6 +282,7 @@ LRESULT GadgetWindow::inputMessage(HWND window, UINT msg, WPARAM wParam, LPARAM 
         mouseUp(window, lParam);
         return 0;
     case WM_LBUTTONDBLCLK:
+        // Treat a strip double-click as another press. Only a floating Gadget surface or detail may switch mode.
         if (strip || hit(lParam, window).action == Action::SetOpacity)
             return inputMessage(window, WM_LBUTTONDOWN, wParam, lParam);
         if (!model.view.barFlyout &&
@@ -320,6 +324,7 @@ LRESULT GadgetWindow::inputMessage(HWND window, UINT msg, WPARAM wParam, LPARAM 
 
 LRESULT CALLBACK GadgetWindow::proc(HWND window, UINT msg, WPARAM wParam, LPARAM lParam) noexcept {
     auto self = reinterpret_cast<GadgetWindow*>(GetWindowLongPtrW(window, GWLP_USERDATA));
+    // Both HWNDs borrow the same live GadgetWindow. The first creation binds the primary dispatch target.
     if (msg == WM_NCCREATE) {
         self = static_cast<GadgetWindow*>(reinterpret_cast<CREATESTRUCTW*>(lParam)->lpCreateParams);
         if (!self->hwnd) self->hwnd = window;
@@ -360,6 +365,7 @@ bool GadgetWindow::open(HINSTANCE module, const wchar_t* windowClass) {
     if (!registerWindowClass(module, taskbarClassName.c_str(), nullptr) &&
         GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
         return false;
+    // Saved origins use system-scale DIPs across the virtual desktop. Switch to monitor DPI after creation.
     dpi = GetDpiForSystem();
     auto position = [&](std::optional<double> savedDip, int fallback) {
         return savedDip ? static_cast<int>(std::clamp(*savedDip * dpi / 96.0, -1000000.0, 1000000.0)) : fallback;

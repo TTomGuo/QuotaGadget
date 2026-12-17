@@ -1,3 +1,6 @@
+// core — Normalize provider labels, quota units and native path components.
+// Any thread. Path operations are lexical and cannot establish file identity or ownership.
+
 #include "Types.h"
 #include <algorithm>
 #include <charconv>
@@ -194,6 +197,7 @@ void orderQuotaWindows(AccountQuota& quota) {
 std::wstring formatCountdown(int64_t end, int64_t now) {
     if (end <= 0) return {};
     if (end <= now) return L"due";
+    // Only strictly future instants reach here. A positive sub-minute interval must stay distinct from due.
     const auto minutes = (end - now) / 60;
     if (!minutes) return L"<1m";
     std::wstring result;
@@ -218,6 +222,7 @@ double remaining(const QuotaWindow& window) {
 }
 
 int remainingPercent(const QuotaWindow& window) {
+    // The same rounding feeds both the printed value and warning decisions.
     return static_cast<int>(std::lround(remaining(window)));
 }
 

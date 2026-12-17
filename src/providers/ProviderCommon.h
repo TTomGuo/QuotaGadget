@@ -1,3 +1,6 @@
+// providers — Provider discovery, login and quota retrieval contracts.
+// Worker calls borrow their inputs. Decoders operate on immutable JSON and return owned values.
+
 #pragma once
 #include "platform/FileSystem.h"
 #include "platform/Http.h"
@@ -5,37 +8,59 @@
 
 namespace qg {
 
+// Two empty labels never establish identity. Windows uses ordinal case folding and macOS folds ASCII.
 bool sameAccountEmail(const std::string&, const std::string&);
+// Serializes work per provider. Failures travel in error. The UI decides whether to retain a prior sample.
 AccountQuota fetchQuota(const AccountSpec&, const std::wstring& home, bool manual, CancelToken);
+// Probe default accounts only. Antigravity discovery can invoke the CLI when there are no installation markers.
 bool canImport(const AccountSpec&, CancelToken = {});
+// Read-only identity hint, empty on absence or failure. Never sufficient to authorize a saved reset.
 std::string localEmail(const AccountSpec&, const std::wstring& home);
+// Codex sign-in requires a gadget-owned profile. Claude is import-only. Antigravity uses its own local CLI.
 bool login(const AccountSpec&, const std::wstring& home, CancelToken);
 
-// Shared response decoders for recorded synthetic fixtures and the live transports.
+// Internal transport and parsing entry points. login, canImport and fetchQuota acquire the gates.
 namespace provider {
+// Nonempty, at most 65,536 bytes, visible ASCII only. Reject whitespace and header delimiters CR/LF.
 bool visibleAscii(std::string_view);
+// Display strings allow at most 320 bytes with no ASCII control characters or DEL.
 bool plainText(std::string_view);
+// Return empty unless a displayable address has one internal @ and no spaces or angle brackets.
 std::string address(const Json&);
+// Returns -1 unless the JSON number is integral and in the inclusive range [0, max].
 int64_t integer(const Json&, int64_t max);
+// Ignore malformed usage. Accepted values are percentage points and reset is in Unix seconds.
 void addPercent(AccountQuota&, std::string_view, const Json&, int64_t reset);
+// A recognized key returns a static label. Unknown keys return an empty view.
 std::string_view normalizePlan(std::string_view);
 Json readJsonFile(const std::wstring& path);
+// An absent or relative environment root yields an empty path, never a working-directory fallback.
 std::wstring under(const wchar_t*, std::wstring_view);
 
+// Both strings are borrowed from the search table. path is relative to the named environment root.
 struct RelativeToEnvironment {
     const wchar_t* variable;
     const wchar_t* path;
 };
 
+// Append only recognized windows to the supplied snapshot. parseUsage orders the result for display.
 void parseCodexUsage(AccountQuota&, const Json&);
 void parseAntigravityUsage(AccountQuota&, const Json&);
+// JWT claims supply display metadata only. The live account ID comes from the credential record.
 void readCodexIdentity(const Json&, AccountQuota&);
+// Presence of a local marker permits import even before the first usable sample is written.
 bool hasClaudeDesktop();
+// Disk only. No Claude OAuth exchange, token lookup or Keychain access.
 AccountQuota claudeDesktopHistory(CancelToken);
+// An installation marker or hub file permits import. Live RPC validates PID, port and CSRF token later.
 bool hasAntigravityDesktop();
+// Run the personal login handshake only if the CLI advertises the method.
 bool authenticateAntigravity(const std::wstring& cli, const std::wstring& home, CancelToken);
+// The caller validates and creates profile before passing it as CODEX_HOME to the child.
 bool signInCodex(const std::wstring& cli, const std::wstring& profile, CancelToken);
+// Tests supply a synchronous transport with the same borrowed arguments and cancellation contract.
 using OAuthRequest = decltype(&httpsRequest);
+// CLI quota fallback is limited to owned profiles. A mismatched reported account ID invalidates the reply.
 std::optional<AccountQuota> fetchCodexCli(const AccountSpec&, const std::wstring& home, CancelToken);
 std::string localCodexEmail(const AccountSpec&, const std::wstring& home);
 
@@ -43,20 +68,28 @@ inline char lowerAscii(char ch) noexcept {
     return ch >= 'A' && ch <= 'Z' ? static_cast<char>(ch + ('a' - 'A')) : ch;
 }
 
+// Reading the default profile is allowed. Only a gadget-owned profile may refresh and rewrite credentials.
 AccountQuota fetchOAuth(const AccountSpec&, const std::wstring& home, CancelToken, OAuthRequest = httpsRequest);
 AccountQuota failed(const char* reason);
+// Hold the Antigravity gate. Manual refresh bypasses the tier cache. epoch returns Unix seconds.
 AccountQuota fetchAntigravity(bool manual, CancelToken, int64_t (*epoch)() = nowEpochSeconds);
 AccountQuota parseUsage(ProviderKind, const Json&);
+// A recognized daemon reply takes precedence over CLI fallback, even when its quota groups are empty.
 AccountQuota parseDaemon(const Json& summary, const Json& status);
 std::string displayTier(const Json& acpSession);
+// History samples use milliseconds. Reject excessive future skew and data older than two hours.
 AccountQuota historySample(const Json&, int64_t now);
+// Empty means unavailable. Claude never starts a CLI.
 std::wstring findProviderCli(ProviderKind);
+// The tier probe uses a disposable home. The usage probe reads the user's normal CLI session.
 std::string agyCommand(const std::wstring& cli, bool tier, CancelToken);
 } // namespace provider
 
-// An empty status means the worker should refresh this account immediately.
+// Require the live account ID both before launch and before sending the consume RPC. Empty status asks
+// for a refresh. A nonempty status must be shown without automatically retrying a possible redemption.
 std::string consumeCodexReset(const AccountSpec&, const std::wstring& home, std::string_view expectedAccountId,
                               CancelToken, decltype(&provider::findProviderCli) = provider::findProviderCli);
+// One process-lifetime, non-recursive lock per ProviderKind. Never nest a second operation under the same gate.
 SrwLock& providerGate(ProviderKind provider);
 
 } // namespace qg

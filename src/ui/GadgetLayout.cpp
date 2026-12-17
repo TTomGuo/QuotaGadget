@@ -1,3 +1,6 @@
+// ui — Resolve provider limits and arrange the card, strip and account-specific menus.
+// Layout uses a single time snapshot and top-left DIPs. Native text measurement runs on the UI thread.
+
 #include "Layout.h"
 #include "core/Types.h"
 #include "providers/ProviderCommon.h"
@@ -20,6 +23,8 @@ constexpr float kStripText = 11, kStripRing = 20, kMenuRing = 16, kValueGap = 4;
 constexpr float kDotSize = 5, kHalo = 1, kButtonRadius = 6;
 constexpr int kLowClaudePercent = 20;
 
+// Keep nonpositive epochs out of the CRT. Out-of-range dates return a zero day on either platform,
+// which routes expiry labels through the UTC formatter.
 std::tm localTime(int64_t epoch) {
     std::tm local{};
 #ifdef _WIN32
@@ -150,6 +155,7 @@ struct GadgetBuilder : Builder {
             if (!compact && !view.light) arc.rgb = colors::darkCardTrack;
             arc.angle = -90;
             arc.sweep = 360;
+            // Only the number is rounded. Tiny nonzero sweeps remain distinguishable from an empty window.
             arc.fraction = static_cast<float>(remaining(*window) / 100);
         }
         const float inset = (gauge.w - icon) / 2;
@@ -172,6 +178,7 @@ struct GadgetBuilder : Builder {
         const Rect pill{gauge.x + gauge.w + (compact ? stripOverhang : cardOverhang) - w,
                         gauge.y + gauge.h + bottomOverhang - h, w, h};
         const Rect halo{pill.x - kHalo, pill.y - kHalo, w + 2 * kHalo, h + 2 * kHalo};
+        // A partial badge would misstate the count. Omit it at either clipping edge.
         if (compact && (halo.x < out.viewport.x || halo.x + halo.w > out.viewport.x + out.viewport.w)) return;
         add(Mark::Box, halo, Ink::Glass, h / 2 + kHalo).opacity = *out.glassOpacity;
         auto& fill = add(Mark::Box, pill, Ink::Accent, h / 2);
@@ -242,6 +249,7 @@ struct GadgetBuilder : Builder {
         float y = top + kAccountPad;
         auto& name = text({kCardPad, y, 0, kAccountHeaderHeight}, utf8ToWide(providerName(provider)), kValueSize,
                           Ink::Primary, true);
+        // Round measured bounds outwards. The email yields space to the provider name and capped tier.
         name.rect.w = std::ceil(measureGadgetText(name).width);
         const float emailX = name.rect.x + name.rect.w + kColumnGap;
         float emailRight = right;
@@ -371,6 +379,7 @@ struct GadgetBuilder : Builder {
         ring(row, limit, gauge, menu ? menuStroke : stripStroke, menu ? menuIcon : stripIcon, true,
              menu ? 0 : activeSavedResets(row, view.now).count);
         if (limits.claude) {
+            // The corner dot follows the displayed Claude percentage, inclusive at a rounded 20%.
             const int left = remainingPercent(*limits.claude);
             if (left <= kLowClaudePercent)
                 stripDot(gauge.x + gauge.w - kDotSize, gauge.y, quotaGradient(view.light, left / 100.f));
@@ -596,6 +605,8 @@ ActiveSavedResets activeSavedResets(const AccountRow& row, int64_t now) {
     ActiveSavedResets active;
     if (row.account.provider != ProviderKind::Codex || row.quota.savedResets <= 0) return active;
     active.count = row.quota.savedResets;
+    // Each elapsed positive timestamp consumes one cached reset, including equality. An exhausted count
+    // invalidates any future date seen earlier, even when the cache is unsorted.
     for (const auto expiry : row.quota.resetExpiries) {
         if (expiry <= 0) continue;
         if (expiry <= now) {
@@ -604,6 +615,7 @@ ActiveSavedResets activeSavedResets(const AccountRow& row, int64_t now) {
             active.earliestExpiry = expiry;
         }
     }
+    // Exactly 24 hours still shows a date. Only a known clock can enable the bold amber countdown.
     active.expiringSoon = now > 0 && active.earliestExpiry && *active.earliestExpiry - now < 86400;
     return active;
 }

@@ -1,3 +1,6 @@
+// providers — Map Antigravity daemon and CLI quota buckets to named pools.
+// Workers hold the provider gate across live probes and tier cache access. Pure decoders need no lock.
+
 #include "ProviderCommon.h"
 #include "platform/Process.h"
 #include <algorithm>
@@ -18,6 +21,7 @@ void addFraction(AccountQuota& quota, std::string_view name, const Json& bucket,
     if (name.empty() || !enabled(bucket) || !(remainingFraction >= 0 && remainingFraction <= 1)) return;
     QuotaWindow window{name, 100 * (1 - remainingFraction),
                        parseIsoTimestamp(bucket[desktop ? "resetTime" : "reset_time"].stringView())};
+    // A shared bucket can appear in multiple groups. Retain the most used observation for each name.
     auto it = std::ranges::find(quota.windows, name, &QuotaWindow::name);
     if (it == quota.windows.end())
         quota.windows.push_back(std::move(window));
@@ -83,6 +87,7 @@ struct HubFile {
 };
 
 std::array<HubFile, 10> hubs() {
+    // Bound probing to the ten newest candidates. Break timestamp ties by path for stable discovery.
     std::array<HubFile, 10> matches;
 #ifdef __APPLE__
     constexpr RelativeToEnvironment roots[]{{L"HOME", L".gemini/antigravity/daemon"},
@@ -309,6 +314,7 @@ AccountQuota provider::fetchAntigravity(bool manual, CancelToken stop, int64_t (
     auto quota = provider::parseUsage(ProviderKind::Antigravity, Json::parse(usage));
     const auto& email = quota.email;
     if (!quota.error.empty()) return quota;
+    // A tier belongs to a specific account. An anonymous or changed identity invalidates the previous label.
     if (email.empty() || email != tierCache.email) {
         tierCache.email = email;
         tierCache.tier.clear();

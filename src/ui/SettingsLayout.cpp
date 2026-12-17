@@ -1,3 +1,6 @@
+// ui — Arrange account rows, preferences and transient feedback on the Settings face.
+// UI-thread layout and input share the same top-left DIP coordinates, including the opacity slider.
+
 #include "Layout.h"
 #include "core/Core.h"
 #include <algorithm>

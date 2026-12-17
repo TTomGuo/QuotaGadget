@@ -1,3 +1,6 @@
+// ui — Own the Windows host, its surfaces, popup windows and worker queue.
+// UI thread only. Window placement uses screen pixels. Pointer hit tests use client DIPs.
+
 #pragma once
 #include "Overlays.h"
 #include "Workers.h"
@@ -7,12 +10,16 @@
 
 namespace qg {
 
+// Both window procedures borrow this object. Keep it alive through destruction of the card and the strip.
 class GadgetWindow {
 public:
     explicit GadgetWindow(AppOptions);
     ~GadgetWindow();
+    // Register both classes and create the main HWND. A false return precludes entering the message loop.
     bool open(HINSTANCE, const wchar_t* windowClass);
+    // A second launch may ask an existing instance to reveal its widget without transferring a pointer.
     static constexpr UINT showWidgetMessage = WM_APP + 7;
+    // Set only after an installed update. Relaunch after the message loop and instance lock have ended.
     bool relaunchOnExit = false;
 
 private:
@@ -30,8 +37,10 @@ private:
     AppModel model;
     HWND hwnd{};
     HWND taskbarHwnd{};
+    // Borrowed only during click dispatch. releasePoint is a signed client-pixel LPARAM for the rebuilt layout.
     HWND releaseWindow{};
     LPARAM releasePoint{};
+    // Do not retry a failed child attachment every timer tick against the same Explorer window.
     HWND failedAttachTray{};
     UINT taskbarCreatedMessage = RegisterWindowMessageW(L"TaskbarCreated");
     TrayIcon tray;
@@ -53,10 +62,12 @@ private:
     Hit pressed;
     POINT start{};
     RECT atPress{};
+    // Virtual-screen pixels. Preserve the preferred origin separately from the work-area-clamped placement.
     std::optional<POINT> anchorOrigin;
     std::optional<POINT> placedOrigin;
     POINT statusAnchor{};
 
+    // Pre-dock screen position. A flyout move must not overwrite it until the user undocks.
     std::optional<POINT> savedFloatingOrigin;
     bool captured = false;
     bool moved = false;
@@ -70,9 +81,11 @@ private:
     bool flyoutOpen() const;
     void dismissFlyout();
     bool widgetVisible() const;
+    // Select the target DPI independently for the strip and card. A null target selects the card.
     int pixels(float dip, HWND target = nullptr) const;
     float dips(int px, HWND target = nullptr) const;
     Hit hit(LPARAM, HWND target = nullptr) const;
+    // Rebuild from one model snapshot. A transition forces presentation even at unchanged dimensions.
     void arrange(bool transition = false);
     void rebuildLayout();
     void prepareTaskbarLayout(const TaskbarBounds& taskbar);
@@ -87,6 +100,7 @@ private:
     void ensureTopmost();
     void trayMenu();
     void widgetMenu(HWND target, POINT screenPoint);
+    // Hide and request cancellation first. The last joined completion permits HWND destruction.
     void close();
     void clearFeedback(bool forceArrange = false);
     void showStatus(std::wstring_view text);
@@ -105,6 +119,7 @@ private:
     void refresh(bool manual);
     void scheduleAppUpdate();
     void checkAppUpdate(bool manual);
+    // Take ownership through WorkerQueue::finish before applying any model changes.
     void done(LPARAM);
     LRESULT inputMessage(HWND, UINT, WPARAM, LPARAM);
     LRESULT message(UINT, WPARAM, LPARAM);

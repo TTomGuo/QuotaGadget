@@ -1,3 +1,6 @@
+// core — Account identity, provider windows and their display order.
+// Values own their strings. Callers may use independent copies on any thread without a renderer.
+
 #pragma once
 
 #include "Core.h"
@@ -7,8 +10,11 @@
 
 namespace qg {
 
+// Ordinal values are persisted in cache.json and index the provider gates. Preserve their order.
 enum class ProviderKind { Codex, Claude, Antigravity };
 
+// Stable lookup key across row moves. The profile path is owned and may be empty for Antigravity.
+// Windows equality folds ASCII case. macOS compares the stored spelling.
 struct AccountSpec {
     ProviderKind provider{};
     std::wstring profileDir;
@@ -17,6 +23,7 @@ struct AccountSpec {
     bool operator==(const AccountSpec&) const;
 };
 
+// Usage is in percentage points. A zero resetEpoch has no countdown.
 struct QuotaWindow {
     std::string name;
     double usedPercent{};
@@ -24,17 +31,21 @@ struct QuotaWindow {
     QuotaWindow(std::string_view name, double usedPercent, int64_t resetEpoch);
 };
 
+// The latest observation may pair last-good windows with a newer error. fetchedEpoch records the
+// successful sample in Unix seconds, or zero if unknown. The error never enters the cache.
 struct AccountQuota {
     std::vector<QuotaWindow> windows;
     std::string tier;
     std::string email;
     std::string error;
+    // -1 means unavailable. Count and expiries can arrive independently. Never infer the count from vector size.
     int savedResets = -1;
     std::vector<int64_t> resetExpiries;
     int64_t fetchedEpoch{};
     std::string codexAccountId{}; // Live identity used to bind a confirmed reset. Never persisted.
 };
 
+// An account and its last observation move together when Settings changes display order.
 struct AccountRow {
     AccountSpec account;
     AccountQuota quota;
@@ -42,12 +53,16 @@ struct AccountRow {
 
 bool equalAsciiFolded(std::wstring_view left, std::wstring_view right);
 
+// The ordinal is the sort rank within each pool. Other preserves the provider label for unknown periods.
 enum class QuotaPeriod { FiveHour, Weekly, Other };
 QuotaPeriod quotaPeriod(std::string_view name);
+// Canonical pool literals include the legacy Claude/GPT alias. Unqualified names return an empty view.
 std::string_view quotaPool(std::string_view name);
+// Nine stable ranks group primary, Claude and unrecognized qualified names, each in period order.
 unsigned quotaWindowOrder(std::string_view name);
 void orderQuotaWindows(AccountQuota&);
 
+// Visit in display order without reordering the source. The visitor must leave the window vector intact.
 template <class Visit> void forEachQuotaWindow(const AccountQuota& quota, Visit visit) {
     for (unsigned order = 0; order < 9; ++order)
         for (const auto& window : quota.windows)
@@ -55,17 +70,26 @@ template <class Visit> void forEachQuotaWindow(const AccountQuota& quota, Visit 
 }
 
 std::wstring joinText(std::initializer_list<std::wstring_view> parts);
+// Unsigned decimal with zero padding and no locale-dependent grouping.
 void appendNumber(std::wstring& text, uint64_t value, unsigned minDigits = 1);
+
+// An absolute child replaces its parent. Windows root-relative input stays under the supplied parent.
+// These operations inspect spelling only. Callers must validate paths before filesystem access.
 std::wstring joinPath(std::wstring_view parent, std::wstring_view child);
 std::wstring parentPath(std::wstring_view path);
 std::wstring fileName(std::wstring_view path);
 std::wstring fileExtension(std::wstring_view path);
+// Empty for a relative path. A Windows UNC root includes both server and share.
 std::wstring pathRoot(std::wstring_view path);
+// Both display name and configuration key borrow static storage.
 std::string_view providerName(ProviderKind);
 std::string_view providerKey(ProviderKind);
 
+// Clamp finite values to [0, 100] and treat non-finite usage as exhausted. Compare before rounding.
 double remaining(const QuotaWindow& window);
+// Whole display percentage. Round half points upward, including at the nested Claude warning threshold.
 int remainingPercent(const QuotaWindow& window);
+// Unix seconds. A nonpositive end has no label. Elapsed windows read due and partial minutes round down.
 std::wstring formatCountdown(int64_t end, int64_t now);
 
 } // namespace qg

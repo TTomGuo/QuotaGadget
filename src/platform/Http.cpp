@@ -1,3 +1,6 @@
+// platform — Perform a single bounded WinHTTP exchange per call.
+// Worker thread. Session, connection and request handles unwind in reverse order on every exit.
+
 #include "Http.h"
 #include "core/Core.h"
 #include <winhttp.h>
@@ -12,6 +15,7 @@ RawHttpReply request(const wchar_t* host, const std::wstring& path, const std::w
                      bool local = false, bool redirects = false, size_t cap = 4 * 1024 * 1024, int timeout = 8000,
                      int64_t budget = 20000) {
     const auto deadline = steadyMillis() + budget;
+    // The daemon is the sole plain-HTTP exception. Never follow a redirect carrying provider headers.
     if (stop.stop_requested() || (!local && !tls)) return {};
     WinHttpHandle session{WinHttpOpen(L"QuotaGadget/1",
                                       local ? WINHTTP_ACCESS_TYPE_NO_PROXY : WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
@@ -69,6 +73,7 @@ RawHttpReply request(const wchar_t* host, const std::wstring& path, const std::w
 RawHttpReply httpsGetRaw(std::wstring_view url, const std::wstring& headers, size_t cap, CancelToken stop,
                          int timeout, int64_t budget) {
     if (!url.starts_with(L"https://")) return {};
+    // WinHttpCrackUrl borrows spans inside url. A host span need not be null terminated.
     URL_COMPONENTS parts{};
     parts.dwStructSize = sizeof(parts);
     parts.dwHostNameLength = parts.dwUrlPathLength = parts.dwExtraInfoLength = static_cast<DWORD>(-1);

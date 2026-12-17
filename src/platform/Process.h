@@ -1,3 +1,6 @@
+// platform — Run a provider CLI with explicit environment overrides and optional line-delimited RPC.
+// Worker thread. Process deadlines use the monotonic clock and all request views must survive the call.
+
 #pragma once
 
 #include "Handles.h"
@@ -9,15 +12,19 @@
 
 namespace qg {
 
+// Borrowed overrides apply only to the child. An empty value removes an inherited variable.
 using Environment = std::initializer_list<std::pair<std::wstring_view, std::wstring_view>>;
+// Usage captures up to 4 MiB of pending stdout. Login drains and discards it to avoid retaining secrets.
 enum class ProcessMode { Usage, Login };
 
+// One initialization reply (ID 1) authorizes one follow-up (ID 2). initial and the callable captures
+// must survive the synchronous run. A missing next request aborts the protocol.
 struct RpcHandshake {
     std::string_view initial;
     std::function<std::optional<std::string>(const Json& result, const std::wstring& cwd)> next;
 
-    // Drain complete lines in one pass. A matching initialization reply advances the
-    // handshake exactly once; unrelated notifications and fragmented lines do not.
+    // Start expected at 1. Keep partial lines in bytes across calls and ignore unrelated notifications.
+    // False aborts the exchange. True with no result means more input is needed.
     template <class Send>
     bool consume(std::string& bytes, int& expected, const std::wstring& cwd, Send send,
                  std::optional<std::string>& result) const {
@@ -47,10 +54,14 @@ struct RpcHandshake {
     }
 };
 
+// Arguments are fixed CLI switches. Keep paths in cli, cwd or env. A zero deadline selects 90 seconds
+// for usage or 600 for login. Otherwise pass an absolute steadyMillis() value. Failure, timeout and
+// cancellation return nullopt. A successful login returns an engaged, empty string.
 std::optional<std::string> runHiddenProcess(const std::wstring& cli, ProcessMode mode, const std::wstring& cwd,
                                             Environment env, const wchar_t* arguments, CancelToken stop,
                                             uint64_t deadline = 0, const RpcHandshake* rpc = nullptr);
 
+// A liveness hint for daemon discovery. A PID alone does not establish process identity.
 bool liveProcess(int64_t pid);
 
 } // namespace qg

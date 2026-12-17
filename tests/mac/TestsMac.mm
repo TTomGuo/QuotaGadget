@@ -338,7 +338,7 @@ void checkWidgetControls() {
         NSMinX(panel.frame) != NSMinX(normal))
         throw std::runtime_error("double click must persist Compact and keep its pill anchored at top left");
 
-    // Drag from an account slot and release over it in the moved window.
+    // Releasing over the same account after a drag must suppress the click.
     const NSRect beforeDrag = panel.frame;
     const NSPoint slot = actionPoint(app->layout, Action::Detail);
     [surface mouseDown:mouse(surface, slot, NSEventTypeLeftMouseDown)];

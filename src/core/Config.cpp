@@ -1,3 +1,6 @@
+// core — Translate current and legacy settings and cache schemas.
+// Any thread with exclusive access to the target. Parsing accepts paths as data without opening them.
+
 #include "Config.h"
 #include "core/Core.h"
 #include <algorithm>
@@ -23,6 +26,7 @@ constexpr auto startupKey = "startWithWindows";
     fail("Invalid gadget data");
 }
 
+// Legacy caches use PascalCase. Prefer the modern non-null spelling when both keys exist.
 const Json& member(const Json& obj, const char* key, const char* legacyKey) {
     const auto& first = obj[key];
     return first.kind != Json::Null ? first : obj[legacyKey];
@@ -86,6 +90,7 @@ AppConfig parseConfigJson(std::string_view text) {
     config.launchAtStartup = root[startupKey].flag();
     config.compact = root["collapsed"].flag(root["compact"].flag());
     config.taskbar = root["taskbar"].flag();
+    // Older writers could leave both flags set. A docked card must never enter floating Compact layout.
     if (config.taskbar) config.compact = false;
     const double opacity = root["opacity"].number(config.opacity);
     config.opacity = static_cast<int>(std::lround(std::clamp(opacity, 0.0, 100.0)));
@@ -103,6 +108,7 @@ Json serializeConfigJson(const AppConfig& config) {
     for (const AccountRow& row : config.rows) {
         Json item = Json::object();
         for (const Json& existing : config.original["accounts"].items()) {
+            // Match by identity so extension fields survive reorder. Legacy Claude profiles collapse to one row.
             const auto previous = accountFrom(existing);
             if (previous == row.account ||
                 (row.account.provider == ProviderKind::Claude && previous.provider == ProviderKind::Claude)) {
@@ -139,6 +145,7 @@ void applyCacheJson(std::string_view text, AppConfig& config) {
     for (const Json& entry : cache.items()) {
         try {
             auto account = accountFrom(entry["Account"]);
+            // Build a detached snapshot. A bad window must not leave half of this entry installed.
             AccountQuota quota;
             quota.fetchedEpoch = parseIsoTimestamp(entry["FetchedAt"].stringView());
             quota.tier = entry["Tier"].text();
@@ -172,7 +179,7 @@ std::string serializeCacheJson(const AppConfig& config) {
         const auto& quota = row.quota;
         if (!quota.fetchedEpoch || quota.windows.empty()) continue;
         Json entry = Json::object(), account = Json::object(), windows = Json::array();
-        // The legacy cache writer uses the default enum and property naming policies.
+        // Existing readers require numeric provider IDs and PascalCase cache keys.
         account.setNumber("Provider", static_cast<int>(row.account.provider));
         account.setString("ProfileDir", wideToUtf8(row.account.profileDir));
         entry.set("Account", std::move(account));
@@ -203,6 +210,8 @@ std::string serializeCacheJson(const AppConfig& config) {
 }
 
 bool isQuotaStale(const AccountQuota& quota, int64_t now) {
+    // The boundary is exclusive. A known sample at exactly 15 minutes stays fresh. now == 0 disables
+    // aging of dated samples without masking a missing fetch time.
     return !quota.fetchedEpoch || now - quota.fetchedEpoch > 900;
 }
 

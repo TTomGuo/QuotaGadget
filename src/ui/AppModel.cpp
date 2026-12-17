@@ -1,3 +1,6 @@
+// ui — Commit account, preference and reset transitions and report platform effects.
+// UI thread only. Input positions are DIPs. Wall-clock seconds and animation milliseconds never mix.
+
 #include "AppModel.h"
 #include "core/Types.h"
 #include "providers/ProviderCommon.h"
@@ -164,6 +167,7 @@ const AccountRow* AppModel::selectResetRow(Hit hit) {
         return nullptr;
     const auto& row = config.rows[hit.index];
     if (!activeSavedResets(row, view.now).count) return nullptr;
+    // A refresh or reorder can change the row behind a still-open menu. Never authorize by index alone.
     resetTarget = row.account;
     resetEmail = row.quota.email;
     resetAccountId = row.quota.codexAccountId;
@@ -232,6 +236,7 @@ WorkerEffects AppModel::accept(FetchResult& task, int64_t now) {
     const auto row = config.findAccount(task.account);
     if (row == config.rows.end()) return {};
     auto& fresh = task.quota;
+    // An ordinary fetch failure leaves the prior windows visible. A known identity change must discard them.
     if (!fresh.windows.empty() ||
         (!row->quota.email.empty() && !fresh.email.empty() && !sameAccountEmail(row->quota.email, fresh.email))) {
         if (!fresh.fetchedEpoch && !fresh.windows.empty()) fresh.fetchedEpoch = now;

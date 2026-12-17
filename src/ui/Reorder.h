@@ -1,3 +1,6 @@
+// ui — Track a lifted Settings row and interpolate its neighbors without mutating account order.
+// One UI thread advances motion in monotonic milliseconds. Offsets are DIPs from the first slot.
+
 #pragma once
 #include <algorithm>
 #include <cmath>
@@ -6,7 +9,7 @@
 
 namespace qg {
 
-// Positions are DIPs from the first Settings slot. The caller supplies monotonic milliseconds.
+// Snapshot one motion per account. Cancel before the row count changes.
 class ReorderState {
     struct Motion {
         float y, from, to;
@@ -25,6 +28,7 @@ class ReorderState {
 public:
     static constexpr float pitch = 38, height = 34;
 
+    // Both indices are -1 at rest. The raised row remains on top while settling after release.
     int lifted() const { return raised; }
 
     int target() const { return destination; }
@@ -37,6 +41,7 @@ public:
         held = false;
     }
 
+    // Both indices must be valid. Keep intervening rows in their original relative order.
     template <class T> static void moveToSlot(std::vector<T>& items, int from, int to) {
         auto source = items.begin() + from, destinationSlot = items.begin() + to;
         if (source < destinationSlot)
@@ -45,6 +50,7 @@ public:
             std::rotate(destinationSlot, source, source + 1);
     }
 
+    // Signed displacement from the logical slot, zero before motion is initialized.
     float offset(int i) const {
         return i >= 0 && static_cast<size_t>(i) < rows.size() ? rows[i].y - i * pitch : 0;
     }
@@ -62,6 +68,7 @@ public:
         held = true;
     }
 
+    // Return true while dragging or animating. Advance with a nondecreasing clock.
     bool advance(uint64_t now) {
         bool moving = false;
         for (auto& motion : rows) {
@@ -78,6 +85,7 @@ public:
         return false;
     }
 
+    // Clamp the raised row to the list. Crossing another slot midpoint changes the target.
     void move(float pointer, float grabOffset, uint64_t now) {
         if (!held) return;
         advance(now);

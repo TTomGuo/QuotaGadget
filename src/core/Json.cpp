@@ -1,3 +1,6 @@
+// core — Parse and emit one UTF-8 JSON value without losing numeric spellings or key order.
+// Parser state belongs to one call. Readers on different threads share only immutable locale data and null.
+
 #include "Json.h"
 #include "Core.h"
 #include <charconv>
@@ -18,6 +21,7 @@
 namespace qg {
 
 namespace {
+// Failed lookups must be safe to chain without allocating or mutating a shared tree.
 constinit const Json missing(Json::Null);
 #if defined(__APPLE__) || defined(_WIN32)
 struct NumericLocale {
@@ -260,7 +264,7 @@ class JsonReader {
         if (!take('"')) invalid();
         std::string out;
         for (;;) {
-            // Copy each unescaped span once, still validating every non-ASCII scalar.
+            // Raw UTF-8 must satisfy the same scalar rules as escaped surrogate pairs.
             const auto start = pos;
             while (peek() != '"' && peek() != '\\') {
                 const auto ch = static_cast<unsigned char>(peek());
@@ -305,6 +309,7 @@ class JsonReader {
 
     void node(Json& result, unsigned depth) {
         space();
+        // The root is depth zero. Bound recursive descent for untrusted provider documents and local files.
         if (depth > 128) invalid();
         const bool object = take('{');
         if (object || take('[')) {
@@ -350,6 +355,7 @@ class JsonReader {
             digits();
         }
         result.kind = Json::Number;
+        // Delay conversion so unknown numeric fields outside binary64 range still round-trip.
         result.value = input.substr(start, pos - start);
     }
 

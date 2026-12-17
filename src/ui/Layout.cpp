@@ -1,3 +1,6 @@
+// ui — Resolve shared ink, clipping, hit tests and measured popup columns.
+// UI-thread layout uses DIPs. The popup scale is physical pixels per DIP for snapping separators.
+
 #include "Layout.h"
 #include <cmath>
 
@@ -10,7 +13,7 @@ struct Swatch {
 };
 
 // Indexed by Ink. Ratios use the same Normal swatches as Pair in Layout.h.
-// Secondary is for glyphs only. SecondaryText keeps small Light type above 4.5.
+// Secondary serves icons and the scroll thumb. SecondaryText keeps small Light type above 4.5.
 constexpr Swatch palette[]{
     {{0xfafbfe, AppConfig::defaultOpacity / 100.f}, {0x16181e, .86f}}, // Glass
     {{0xfbfcfe, .97f}, {0x181a20, .96f}},                              // MenuGlass
@@ -147,6 +150,7 @@ Item& Builder::text(Rect rect, std::wstring_view value, float size, Ink ink, boo
 }
 
 Item& Builder::detailText(Rect rect, std::wstring_view value, float size, bool warning) {
+    // A sub-day expiry gets both bold weight and warning ink. Light retains 4.53:1 against #dcdddf.
     auto& detail = text(rect, value, size, Ink::SecondaryText, warning, Align::Right);
     detail.mono = true;
     if (warning) detail.rgb = colors::resetWarning(out.light);
@@ -261,6 +265,7 @@ Layout buildPopupMenuLayout(std::span<const MenuItem> items, bool light, float s
         auto& label =
             menu.text({left, y, 0, height}, item.label, header ? headerSize : labelSize, labelInk, title);
         label.rgb = rgb;
+        // Round measured advances outward before partitioning columns so fractional glyphs cannot be clipped.
         float width = std::max(minColumn, std::ceil(measure(label, unboundedTextWidth).width));
         if (!item.detail.empty()) {
             const auto labelIndex = menu.out.items.size() - 1;

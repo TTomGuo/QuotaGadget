@@ -1,3 +1,6 @@
+// ui — Place transient Windows surfaces and dispatch their pointer and keyboard input.
+// UI thread. Preserve signed screen pixels until a menu hit test needs local DIPs.
+
 #include "Overlays.h"
 #include <windowsx.h>
 #include <algorithm>
@@ -12,6 +15,7 @@ bool trackMouse(HWND window, DWORD flags) {
 
 namespace {
 LONG pixels(float dip, UINT dpi) {
+    // Allocate outward so a fractional scaled extent never cuts through the last glyph or separator.
     return static_cast<LONG>(std::ceil(dip * dpi / 96.0f));
 }
 
@@ -38,7 +42,9 @@ ScreenEdges<LONG> edges(RECT rect) {
 
 PopupHost::~PopupHost() {
     if (!window) return;
-    SetWindowLongPtrW(window, GWLP_USERDATA, 0); // Derived message handlers are no longer alive.
+    // DestroyWindow sends synchronous messages. Clear the borrowed pointer first because the derived
+    // handler has already been destroyed by the time the base destructor runs.
+    SetWindowLongPtrW(window, GWLP_USERDATA, 0);
     DestroyWindow(window);
 }
 
@@ -46,6 +52,7 @@ template <class Popup>
 LRESULT CALLBACK PopupHost::proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) noexcept {
     auto* popup = reinterpret_cast<Popup*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
     if (msg == WM_NCCREATE) {
+        // WM_NCCREATE binds the complete object without taking ownership. The OS may destroy the HWND first.
         popup = static_cast<Popup*>(reinterpret_cast<CREATESTRUCTW*>(lParam)->lpCreateParams);
         popup->window = hwnd;
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(popup));
@@ -223,6 +230,7 @@ void PopupMenuWindow::choose(int index) {
     if (index < 0) return;
     const auto action = items[index].action;
     if (action != Action::UseReset) hide();
+    // Both reset stages revalidate synchronously. UseReset can replace this menu while capture stays put.
     if (action == Action::UseReset || action == Action::ConfirmReset)
         SendMessageW(owner, selected, static_cast<WPARAM>(action), 0);
     else if (action != Action::CancelReset)

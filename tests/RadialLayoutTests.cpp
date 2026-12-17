@@ -414,7 +414,7 @@ void renderedInkContrast(bool light) {
     });
 
     if (light) {
-        // Check the dimmed value on the darker hover fill and on the transparent taskbar.
+        // Light stale text must stay readable on both a tinted capsule and bare taskbar.
         for (bool bar : {false, true}) {
             for (bool hot : {false, true}) {
                 config.setDisplayStyle(bar ? DisplayStyle::Taskbar : DisplayStyle::Compact);
@@ -487,7 +487,7 @@ void renderedInkContrast(bool light) {
         arc->fraction = static_cast<float>(i) / 512;
         drawCard(hovered);
     }
-    // Revisit both geometries after several cache flushes.
+    // Path eviction must preserve the exact fractional-DPI tessellation on recreation.
     arc->fraction = .25f;
     drawCard(hovered);
     require(quarterPixels == pixels(), "recreated arc matches every reference pixel at 125% scaling");

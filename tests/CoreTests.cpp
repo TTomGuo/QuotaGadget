@@ -160,7 +160,7 @@ void invalidJson() {
         else
             require(Json::parse(nested).dump() == nested, "valid JSON nesting through depth 128");
     }
-    // Every possible lone byte between a long ASCII run and an escape.
+    // The ASCII fast path must stop before a control, delimiter or truncated UTF-8 scalar.
     const std::string prefix(256, 'a');
     for (int byte = 0; byte < 256; ++byte) {
         const auto payload = prefix + static_cast<char>(byte);

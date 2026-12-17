@@ -1,3 +1,6 @@
+// providers — Route account operations through the appropriate provider gate and transport.
+// Blocking work runs off the UI thread. Each gate serializes one provider across accounts.
+
 #include "ProviderCommon.h"
 #include <algorithm>
 #include <cmath>
@@ -78,6 +81,7 @@ std::wstring under(const wchar_t* key, std::wstring_view relative) {
 } // namespace provider
 
 SrwLock& providerGate(ProviderKind provider) {
+    // The stable ProviderKind ordinal selects the credential and tier-cache serialization domain.
     static constinit SrwLock gates[3];
     return gates[static_cast<size_t>(provider)];
 }
@@ -163,6 +167,7 @@ std::string localEmail(const AccountSpec& account, const std::wstring& home) {
             if (!isDefaultProfile(account)) return {};
             const auto path = joinPath(parentPath(account.profileDir), L".claude.json");
             if (!isSafeIsolatedPath(path) || !fileExists(path)) return {};
+            // oauthAccount supplies an email label only. Never retrieve a Claude token or open Keychain.
             return provider::address(provider::readJsonFile(path)["oauthAccount"]["emailAddress"]);
         }
         return provider::localCodexEmail(account, home);
@@ -225,6 +230,7 @@ AccountQuota fetchQuota(const AccountSpec& account, const std::wstring& home, bo
             quota = provider::fetchOAuth(account, home, stop);
             if (quota.windows.empty() &&
                 (quota.error == "Check login or connection" || quota.error == "Quota unavailable")) {
+                // Only missing transport or usage data permits CLI fallback. Auth and rate limits are final.
                 if (auto fallback = provider::fetchCodexCli(account, home, stop)) quota = std::move(*fallback);
             }
         }

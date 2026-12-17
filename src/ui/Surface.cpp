@@ -1,3 +1,6 @@
+// ui — Present a frame through DirectComposition or a layered bitmap and recover lost devices.
+// UI thread only. Backing stores use whole physical pixels at the target window's current DPI.
+
 #include "Surface.h"
 #include <dwmapi.h>
 
@@ -9,6 +12,7 @@ void Surface::releaseBuffers() {
     screen.Reset();
     software.Reset();
     if (memory) {
+        // A selected DIB cannot be deleted. Restore the original bitmap while the DC is still valid.
         if (oldBitmap) SelectObject(memory, oldBitmap);
         if (bitmap) DeleteObject(bitmap);
         DeleteDC(memory);
@@ -39,8 +43,7 @@ void GraphicsContext::resetDevice() {
 
 HRESULT GraphicsContext::initDevice() {
     if (composition) return S_OK;
-    // WARP draws this small card quickly and avoids loading the vendor GPU driver, which costs about
-    // 48 MiB of private memory and 140 ms at startup.
+    // WARP supplies the DXGI surface required for composition without loading a vendor GPU driver.
     HRESULT hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
                                    nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, nullptr);
     ComPtr<IDXGIDevice> dxgi;
@@ -132,6 +135,7 @@ bool Surface::restoreFrame(HWND hwnd) {
 bool Surface::paint(HWND hwnd, const Layout& layout, UINT dpi, bool commit) {
     auto& graphics = *renderer.graphics;
     if (FAILED(graphics.initFactory())) return false;
+    // A different surface can invalidate the shared device between frames.
     if (chain && generation != graphics.generation) releaseDevice();
     RECT rect{};
     GetClientRect(hwnd, &rect);
@@ -165,6 +169,7 @@ bool Surface::paint(HWND hwnd, const Layout& layout, UINT dpi, bool commit) {
             return true;
         }
         releaseDevice();
+        // Device loss invalidates the shared generation. Other composition errors switch only this HWND.
         if (hr == D2DERR_RECREATE_TARGET || hr == DXGI_ERROR_DEVICE_RESET || hr == DXGI_ERROR_DEVICE_REMOVED) {
             if (!layered) graphics.resetDevice();
         } else if (!layered) {

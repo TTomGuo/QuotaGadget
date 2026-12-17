@@ -1,3 +1,6 @@
+// platform — Identify, stage and replace the Windows executable in its installation directory.
+// Launch and update paths run synchronously. Only the caller that owns a staging file may publish it.
+
 #include "AppInstall.h"
 #include "FileSystem.h"
 #include "core/Core.h"
@@ -106,6 +109,7 @@ bool AppInstall::prepare() {
     staged = target + L".new";
     file.value =
         CreateFileW(staged.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    // A colliding .new belongs to a different attempt. The destructor must leave it in place.
     if (!file) staged.clear();
     return !!file;
 }
@@ -133,6 +137,7 @@ bool AppInstall::replace(std::string_view bytes, CancelToken stop) {
         if (GetLastError() != ERROR_ACCESS_DENIED || i == 4) return false;
         stop.wait(100);
     }
+    // The running image is now .old. No cancellation point may leave the canonical path vacant.
     if (!MoveFileExW(staged.c_str(), target.c_str(), 0)) {
         MoveFileExW(old.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING);
         return false;
