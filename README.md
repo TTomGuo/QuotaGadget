@@ -1,105 +1,74 @@
 # QuotaGadget
 
-Persistent, draggable desktop widget for Windows and macOS that tracks live **Codex**, **Claude Code**, and **Antigravity** quotas.
+Track **Codex**, **Claude** and **Antigravity** quotas on your desktop, Windows taskbar or Mac menu bar.
 
-<table>
-  <tr>
-    <td align="center" valign="middle">
-      <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark-radial-hover.png">
-        <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/light-radial-hover.png">
-        <img alt="Normal mode with floating hover toolbar" src="docs/screenshots/dark-radial-hover.png" width="160">
-      </picture>
-      <br><sub><b>Normal</b></sub>
-    </td>
-    <td align="center" valign="middle">
-      <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark-compact.png">
-        <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/light-compact.png">
-        <img alt="Compact quota strip" src="docs/screenshots/dark-compact.png" width="210">
-      </picture>
-      <br><sub><b>Compact</b></sub>
-      <br><br>
-      <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark-menu.png">
-        <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/light-menu.png">
-        <img alt="Context menu" src="docs/screenshots/dark-menu.png" width="170">
-      </picture>
-      <br><sub><b>Quick Menu</b></sub>
-    </td>
-    <td align="center" valign="middle">
-      <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark-settings.png">
-        <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/light-settings.png">
-        <img alt="Settings" src="docs/screenshots/dark-settings.png" width="220">
-      </picture>
-      <br><sub><b>Settings</b></sub>
-    </td>
-  </tr>
-</table>
+[Windows x64](https://github.com/TTomGuo/QuotaGadget/releases/latest/download/QuotaGadget.exe) · [macOS 13+ Universal](https://github.com/TTomGuo/QuotaGadget/releases/latest/download/QuotaGadget.dmg) · [Releases](https://github.com/TTomGuo/QuotaGadget/releases/latest)
 
-## Install
+<p align="center"><b>Normal · Quick Menu · Settings</b><br><sub>Compact · Taskbar at rest · Taskbar on hover</sub></p>
 
-**Windows x64** — Run `QuotaGadget.exe` to install it to `%LOCALAPPDATA%\Programs\QuotaGadget\QuotaGadget.exe`. You can then delete the downloaded copy. You can also install with PowerShell.
+<p align="center">
+  <img align="middle" src="docs/screenshots/light-normal.png" width="204" alt="Light Normal card with two saved Codex resets, next expiry Mar 25, Claude and both Antigravity pools"> &emsp;
+  <img align="middle" src="docs/screenshots/light-menu.png" width="207" alt="Light Codex Quick Menu showing Use Reset (2) and exp. Mar 25"> &emsp;
+  <img align="middle" src="docs/screenshots/light-settings.png" width="286" alt="Light Settings with account order, theme, 88% opacity, startup and update controls">
+</p>
+<p align="center">
+  <img src="docs/screenshots/light-compact.png" width="210" alt="Light Compact strip with 66%, 38% and 74% remaining and a low Claude quota warning on the Gemini ring"> &emsp;
+  <img src="docs/screenshots/light-taskbar-rest.png" width="158" alt="Light Windows taskbar strip at rest with three account rings"> &emsp;
+  <img src="docs/screenshots/light-taskbar-hover.png" width="208" alt="Light Windows taskbar strip on hover with Refresh and Float controls">
+</p>
 
-```powershell
-irm https://raw.githubusercontent.com/TTomGuo/QuotaGadget/main/install.ps1 | iex
-```
+<p align="center">
+  <img align="middle" src="docs/screenshots/dark-normal.png" width="204" alt="Dark Normal card with two saved Codex resets, next expiry Mar 25, Claude and both Antigravity pools"> &emsp;
+  <img align="middle" src="docs/screenshots/dark-menu.png" width="207" alt="Dark Codex Quick Menu showing Use Reset (2) and exp. Mar 25"> &emsp;
+  <img align="middle" src="docs/screenshots/dark-settings.png" width="286" alt="Dark Settings with account order, theme, 88% opacity, startup and update controls">
+</p>
+<p align="center">
+  <img src="docs/screenshots/dark-compact.png" width="210" alt="Dark Compact strip with 66%, 38% and 74% remaining and a low Claude quota warning on the Gemini ring"> &emsp;
+  <img src="docs/screenshots/dark-taskbar-rest.png" width="158" alt="Dark Windows taskbar strip at rest with three account rings"> &emsp;
+  <img src="docs/screenshots/dark-taskbar-hover.png" width="208" alt="Dark Windows taskbar strip on hover with Refresh and Float controls">
+</p>
 
-**macOS 13+ Universal (Terminal):**
+<details>
+<summary>Docked flyout in Light and Dark</summary>
+<p align="center">
+  <img src="docs/screenshots/light-flyout.png" width="204" alt="Light docked flyout with the Float button and a Mar 25 Codex reset expiry"> &emsp;
+  <img src="docs/screenshots/dark-flyout.png" width="204" alt="Dark docked flyout with the Float button and a Mar 25 Codex reset expiry">
+</p>
+</details>
 
-```sh
-curl -fsSL https://raw.githubusercontent.com/TTomGuo/QuotaGadget/main/install.sh | sh
-```
+<sub>Current Windows build at 192 DPI with sample accounts. These views include unreleased changes.</sub>
 
-Automatic SHA-256-verified updates run every 12h and can be toggled in **Settings**.
+## Get started
 
-Re-run either command anytime to upgrade in place (verified against `SHA256SUMS.txt`), or download [`QuotaGadget.exe`](https://github.com/TTomGuo/QuotaGadget/releases/latest/download/QuotaGadget.exe) and [`QuotaGadget.dmg`](https://github.com/TTomGuo/QuotaGadget/releases/latest/download/QuotaGadget.dmg) directly from [Releases](https://github.com/TTomGuo/QuotaGadget/releases/latest).
+Run `QuotaGadget.exe` on Windows or drag `QuotaGadget.app` to Applications on Mac. QuotaGadget discovers local accounts on first launch. Add more Codex accounts in **Settings**.
 
-## Usage
+| To | Use |
+| --- | --- |
+| Move or switch views | Drag the floating body. Double-click it to switch between Normal and Compact. |
+| Dock or float | Right-click the widget and choose **Taskbar** or **Menu Bar**. Click the strip to toggle the flyout. Choose **Float** to undock. |
+| Show or hide | Click the Windows tray icon or the Mac menu bar item. |
+| Reorder accounts | Drag the grip in **Settings**. Press `Esc` to cancel. |
+| Check a reading | Click the update time for sync details. Antigravity's star shows Gemini. A dot warns when its Claude pool reaches 20% remaining or less. |
+| Use a saved reset | With the Codex CLI installed, right-click Codex and choose **Use Reset**, then confirm. The nearest expiry becomes a countdown under 24 hours. |
+| Navigate on Windows | `Tab` / `Shift+Tab` move focus. `Enter` or `Space` activates a control. `Esc` dismisses a menu or flyout. |
+| Open the menu on Mac | Right-click or `Control`-click the card or menu bar item. |
 
-QuotaGadget discovers local accounts on first launch. In **Settings**, you can add multiple Codex accounts and one local account each for Claude Desktop and Antigravity Desktop. Both desktop apps work without installing a CLI. Open Claude Desktop to refresh its local usage history, or open Antigravity Desktop to refresh its quota through its local service.
+## Privacy and updates
 
-| Action | Windows | macOS |
-| --- | --- | --- |
-| **Show / Hide** | Click system tray icon | Click menu-bar gauge |
-| **Cycle display modes** | Click **Compact** in the Normal hover toolbar, **Taskbar** on the Compact pill, then **Float** on the hovered strip or in the flyout toolbar to undock to Normal. | Use **Compact**, then **Menu Bar**, then **Float** in the flyout toolbar. |
-| **Switch modes directly** | Double-click the floating card or pill body to switch between Normal and Compact, or choose a mode from the right-click menu. | Same gestures; Ctrl-click also opens the menu. |
-| **Toggle the flyout** | Click the taskbar strip body to open or close the anchored card. Drag the strip horizontally to reposition it. | Click the menu bar item to open or close the card beneath it. |
-| **Leave the flyout** | Click outside or press Esc to close. Drag the card to float where dropped, or choose **Float** in the toolbar or **Compact** in the right-click menu to return to its previous desktop position. | Same gestures and controls. |
-| **Inspect an account** | Read quotas and reset times in Normal or the Taskbar flyout. Click the sync label for details. | Read quotas and reset times in Normal or the menu-bar flyout. Click the sync label for details. |
-| **Quick menu** | Right-click widget or tray icon | Right-click or `Ctrl`-click menu-bar icon or card |
-| **Move / Reorder** | Drag widget anywhere · Drag `⋮⋮` in **Settings** (`Esc` cancels) | Drag widget anywhere · Drag `⋮⋮` in **Settings** (`Esc` cancels) |
-| **Keep above other windows** | Toggle **Always on top** in **Settings** | Toggle **Always on top** in **Settings** |
+Settings, cached quotas and extra Codex profiles stay on your computer. No telemetry. Codex and Antigravity use provider services or local tools. Claude usage comes from Desktop history on disk, without Claude OAuth or Keychain access. Windows imports only inbox DLLs. Auto-update checks GitHub every 12 hours and verifies each download's SHA-256 against `SHA256SUMS.txt`.
 
-In Compact, Taskbar and Menu Bar modes, the Antigravity star shows the lowest remaining Gemini quota across its available windows. A dot on the ring warns when Antigravity’s Claude pool has 20% or less remaining. If only Claude has data, the star shows **!** without an arc and the card says **Gemini unavailable**.
+## Build and preview
 
-Configuration, cached quotas, and isolated Codex profiles are stored locally in `%APPDATA%\QuotaGadget\` on Windows and `~/Library/Application Support/QuotaGadget/` on macOS. QuotaGadget reads Claude usage from disk without accessing Claude OAuth tokens or the macOS Keychain.
-
-## Build from Source
-
-**Windows** — Visual Studio x64 Native Tools (`MSVC` + Windows SDK):
+Run from the repository root with Visual Studio x64 Native Tools or Xcode Command Line Tools. Both builds run tests and can render sample accounts offline.
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File build\build-cpp.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File build\build-cpp.ps1 -RenderPreviews obj\previews
 ```
-
-Runs the native C++20 unit tests and builds `dist\QuotaGadget.exe`, a compact executable that uses only inbox Windows DLLs. The build treats warnings as errors (`/W4 /WX`) and reports the executable size. Optional flags include `-OutDir obj\stage` and `-RenderPreviews obj\previews`.
-
-**macOS 13+** — Xcode Command Line Tools (`clang++` + macOS SDK):
 
 ```sh
-bash build/build-mac.sh
+bash build/build-mac.sh --render-previews obj/mac-previews
 ```
 
-Runs the native C++20 / Objective-C++ test suite (`-Wall -Wextra -Werror`), verifies both `arm64` and `x86_64` slices plus the ad-hoc signature, and packages `dist/QuotaGadget.app` and `dist/QuotaGadget.dmg`. Optional flag: `--render-previews obj/mac-previews`.
+[Architecture and verification](ARCHITECTURE.md) · [UI design and controls](UI_DESIGN.md) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE)
 
-To preview synthetic rows offline without live network or CLI calls on either platform, pass `--isolated --config <path/to/accounts.json> --no-tray`.
-
-## Architecture
-
-`build/build-cpp.ps1` and `build/build-mac.sh` enforce the one-way dependency order (`src/core` ← `src/platform` ← `src/providers` ← `src/ui`, with leaf hosts `src/app` and `src/mac`) and forbid `virtual`; the Windows build also enforces inbox-only DLL imports.
-
----
-
-Uses unofficial provider endpoints; product names and logos belong to their respective owners. [MIT License](LICENSE).
+Unofficial integrations. Product names and logos belong to their owners.
