@@ -262,8 +262,15 @@ template <class Render> void checkSurfaceContrast(bool light, Render render) {
                 quota.error = "offline";
                 const auto dim = makeTaskbarLayout(config, view);
                 check(dim, bar ? "Taskbar offline" : "Compact offline", bar);
-                require(!textItem(dim, expected).rgb, "offline quota uses neutral ink");
+                const auto& offline = textItem(dim, expected);
+                require(!offline.rgb && offline.ink == Ink::Primary && offline.opacity == colors::dimmedQuotaAlpha,
+                        "offline quota uses neutral ink");
                 quota.error.clear();
+                quota.fetchedEpoch = view.now - 901;
+                const auto stale = makeTaskbarLayout(config, view);
+                require(textItem(stale, expected) == offline, "age-only staleness uses the same neutral value");
+                check(stale, bar ? "Taskbar stale" : "Compact stale", bar);
+                quota.fetchedEpoch = view.now;
             }
         }
         view.hovered = false;
@@ -272,6 +279,8 @@ template <class Render> void checkSurfaceContrast(bool light, Render render) {
     config = AppConfig{};
     populatePreviewSample(config, view);
     check(makeLayout(config, view), "Provider labels");
+    config.rows.front().quota.resetExpiries.front() = view.now + 3600;
+    check(makeLayout(config, view), "Expiry warning");
     view.face = Face::Settings;
     view.status = L"Sync failed";
     config.alwaysOnTop = config.autoUpdateApp = false;
@@ -285,10 +294,24 @@ template <class Render> void checkSurfaceContrast(bool light, Render render) {
             check(makeLayout(config, view), "Settings");
         }
     }
+    view.setPointer({});
+    view.updatingApp = view.manualUpdateFeedback = view.signingIn = true;
+    check(makeLayout(config, view), "Settings busy");
+    view.updatingApp = view.manualUpdateFeedback = view.signingIn = false;
+    for (int opacity = 0; opacity <= 100; ++opacity) {
+        config.opacity = opacity;
+        check(makeLayout(config, view), "Settings opacity");
+    }
     check(buildStatusLayout(L"Sync status\nDetails", light, 300, 100), "Status");
-    const auto menu = buildWidgetContextMenu(false, &config.rows.front(), false, false, view.now);
-    for (int active = -1; active < static_cast<int>(menu.size()); ++active)
-        check(buildPopupMenuLayout(menu, light, 2, active), "Quick Menu");
+    for (bool soon : {false, true}) {
+        auto& row = config.rows.front();
+        row.quota.resetExpiries.front() = view.now + (soon ? 3600 : 86400);
+        const auto menu = buildWidgetContextMenu(false, &row, false, false, view.now);
+        for (int active = -1; active < static_cast<int>(menu.size()); ++active)
+            check(buildPopupMenuLayout(menu, light, 2, active), "Quick Menu");
+        check(buildPopupMenuLayout(buildWidgetContextMenu(false, &row, true, true, view.now), light, 2),
+              "Quick Menu busy");
+    }
     check(buildPopupMenuLayout(buildResetConfirmation(config.rows.front(), view.now), light, 2, 3),
           "Confirmation");
 }
@@ -965,9 +988,8 @@ void geminiCompactTests() {
                 "only primary quotas have percentages and arcs");
             if (label != L"!") {
                 const auto gradient = quotaGradient(view.light, fraction);
-                const bool readable =
-                    view.light ? contrast(0xdfe5eb, value.rgb.value()) >= 4.5 : value.rgb == gradient;
-                require(readable && value.mono && value.size == 11 && value.bold &&
+                const auto expected = view.light ? colors::scaleRgbSevenEighths(gradient) : gradient;
+                require(value.rgb == expected && value.mono && value.size == 11 && value.bold &&
                             std::ranges::any_of(strip->items,
                                                 [&](const Item& i) {
                                                     return i.mark == Mark::Arc && i.size == (mac ? 2.f : 2.2f) &&

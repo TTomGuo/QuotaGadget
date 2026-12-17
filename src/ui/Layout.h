@@ -73,7 +73,7 @@ inline constexpr float taskbarHoverAlpha(bool light) {
 
 // Desktop colors show through floating glass. Reserve enough contrast for the entire quota ramp.
 inline constexpr float compactHoverAlpha(bool light) {
-    return light ? .25f : .5f;
+    return light ? .20f : .5f;
 }
 
 inline constexpr float windowsShadowAlpha(bool light) {
