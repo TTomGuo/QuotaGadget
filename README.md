@@ -45,7 +45,9 @@ Run `QuotaGadget.exe` on Windows or drag `QuotaGadget.app` to Applications on Ma
 | To | Use |
 | --- | --- |
 | Move or switch views | Drag the floating body. Double-click it to switch between Normal and Compact. |
-| Dock or float | Right-click the widget and choose **Taskbar** or **Menu Bar**. Click the strip to toggle the flyout. Choose **Float** to undock. |
+| Dock or float | Right-click the widget and choose **Taskbar** or **Menu Bar**. Click the strip to open the flyout. Click again, click outside or press `Esc` to close it. Choose **Float** to undock. |
+| Move the Windows strip | Drag the strip left or right. A small slip between accounts or a quota update during a click still lets you open the flyout. |
+| Choose a theme | In **Settings**, choose **System**, **Light** or **Dark** for cards, menus and status messages. **System** follows the OS app appearance. The Windows strip and tray icon match the taskbar. The Mac status item matches the menu bar. |
 | Show or hide | Click the Windows tray icon or the Mac menu bar item. |
 | Reorder accounts | Drag the grip in **Settings**. Press `Esc` to cancel. |
 | Check a reading | Click the update time for sync details. Antigravity's star shows Gemini. A dot warns when its Claude pool reaches 20% remaining or less. |

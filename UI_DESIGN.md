@@ -17,6 +17,12 @@ See the [Light and Dark renders](README.md), [native host contracts](ARCHITECTUR
 [Layout.h](src/ui/Layout.h) defines `Ink`, named `colors` overrides and pointer alphas. [Layout.cpp](src/ui/Layout.cpp) maps inks to swatches and interpolates the quota ramp.
 Values are sRGB. Each color shows `#rrggbb` followed by straight alpha. A packed RGB override replaces the swatch. Item opacity then multiplies alpha. An arc override colors its inactive track.
 
+### Theme selection
+
+Use the host palette for transparent system surfaces. The Windows taskbar strip and notification icon follow `SystemUsesLightTheme`. The macOS menu bar bitmap follows the status button’s effective appearance.
+
+Normal, Compact, the docked flyout, Settings, Quick Menu, reset confirmation and status banner share the app palette. **System** uses `AppsUseLightTheme` on Windows and the application’s effective appearance on macOS. **Light** and **Dark** override that choice. Docking preserves the chosen app palette. A theme change refreshes open menus and banners in place.
+
 ### Measurement reference
 
 Ratios use the WCAG relative-luminance calculation. Sample flat glass at physical pixel `(6, 30)` of the Windows 192-DPI renders.
@@ -37,6 +43,18 @@ The tables use **Normal glass before control tint** unless another background is
 The [native contrast tests](tests/RadialLayoutTests.cpp) exercise flat ink samples to avoid glyph antialiasing, including toggles over black and white desktops.
 A user-selected transparent background can expose arbitrary wallpaper. A reference ratio cannot guarantee contrast over every backdrop. Decorative strokes and fills have separate roles.
 
+The following Windows minima use default glass over `#eef2f8` and `#1c1f27`. Each column names the **app palette over the desktop**. Quota rows cover all 101 whole percentages. The remaining rows cover the labels displayed by those controls, including pressed Retry, selected reset actions and banner details.
+
+| Text | Light over Light | Light over Dark | Dark over Light | Dark over Dark |
+| --- | ---: | ---: | ---: | ---: |
+| Normal, flyout and idle Compact quota | 5.90 | 4.70 | 5.53 | 7.60 |
+| Hovered Compact quota | 5.76 | 4.57 | 4.91 | 6.88 |
+| Settings | 5.39 | 4.76 | 4.62 | 6.52 |
+| Quick Menu and confirmation | 5.30 | 5.03 | 4.62 | 5.15 |
+| Status banner | 6.32 | 5.63 | 5.93 | 7.73 |
+
+Taskbar quota text follows the bar in every app mode. Minimum Light / Dark ratios are **5.48 / 7.12** at rest, **5.70 / 7.20** with controls and **5.07 / 5.71** over the hovered slot.
+
 ### Base palette
 
 | `Ink` | Light · alpha | Dark · alpha | Ratio | Use |
@@ -45,7 +63,7 @@ A user-selected transparent background can expose arbitrary wallpaper. A referen
 | `MenuGlass` | `#fbfcfe` 0.97 | `#181a20` 0.96 | — | Windows Quick Menu and confirmation. AppKit supplies native menu material. |
 | `Primary` | `#14171f` 1.00 | `#f3f5f8` 1.00 | 17.18 / 16.12 | Names, headings, active text, Codex mask and control glyphs. |
 | `Secondary` | `#0f172a` 0.54 | `#ffffff` 0.52 | 3.83 / 5.57 | Control glyphs, grips and scroll thumb. Keep small labels on SecondaryText. |
-| `SecondaryText` | `#0f172a` 0.69 | `#ffffff` 0.52 | 6.30 / 5.57 | Email, time, period, detail, help and off-state labels. |
+| `SecondaryText` | `#0f172a` 0.69 | `#ffffff` 0.64 | 6.30 / 7.75 | Email, time, period, detail, help and off-state labels. |
 | `Track` | `#0f172a` 0.10 | `#03060b` 0.36 | — | Theme well, inactive preference fills and incomplete slider track. |
 | `Divider` | `#0f172a` 0.07 | `#ffffff` 0.07 | — | Account hairlines, menu separators, Settings rules and strip divider. |
 | `Elevated` | `#ffffff` 0.92 | `#ffffff` 0.15 | — | Raised row, selected segment and Dark hover or selection fill. |
@@ -71,7 +89,7 @@ The following `colors::Pair` tokens are opaque. The sample ratios use the raw to
 | `antigravityTier` | `#1d4ed8` | `#93c5fd` | 6.43 / 9.76 | Antigravity plan. |
 | `resetWarning` | `#9e4908` | `#fbbf24` | 5.90 / 10.54 | Sub-day saved-reset expiry. |
 | `menuDanger` | `#b91c1c` | `#fca5a5` | 6.20 / 9.27 | Destructive Quick Menu action. |
-| `destructive` | `#991b1b` | `#f87171` | 7.97 / 6.36 | Hot remove glyph or Quit text. |
+| `destructive` | `#991b1b` | `#fca5a5` | 7.97 / 9.27 | Hot remove glyph or Quit text. |
 | `toggleOn` | `#1a3789` | `#c7ecfe` | 10.32 / 14.13 | Checked preference and auto-update labels. |
 | `updateWarning` | `#92400e` | `#fbbf24` | 6.80 / 10.54 | Retry or installer required. |
 | `updateSuccess` | `#065f46` | `#6ee7b7` | 7.37 / 11.55 | Updated or up to date. |
@@ -105,7 +123,7 @@ Dark text and arcs share a ramp. Light arcs have a brighter scale. The ratios ar
 | 68% | `#27753b` | `#aee4a2` | `#72ac41` | 5.45 / 12.09 | `#236734` | 6.58 |
 | 100% | `#047857` | `#94e3ae` | `#059669` | 5.26 / 11.62 | `#04694d` | 6.43 |
 
-`scaleRgbSevenEighths` computes `c - floor(c / 8)` per channel. Apply it to Light card percentages and to Light strip values on hover, on a system bar or below 88% configured opacity.
+`scaleRgbSevenEighths` computes `c - floor(c / 8)` per channel. Apply it to all Light quota percentages, including resting Compact at 88% opacity. The ink stays stable across hover and opacity changes.
 Across all 101 whole percentages, the minimum text ratios on Normal glass are **4.81 / 7.60** before adjustment and **5.90** for adjusted Light.
 The unfilled track and active arc use the unrounded fraction. A positive sweep occupies at least 0.5° and an empty one has no active stroke.
 
@@ -114,13 +132,14 @@ The unfilled track and active arc use the unrounded fraction. A positive sweep o
 | Fill or effect | Idle | Hover | Pressed | Application |
 | --- | --- | --- | --- | --- |
 | `toggleTint` | 0.16 | 0.22 | 0.28 | Accent under checked pills. Subtract `lightToggleReduction` of 0.02 in Light. |
-| `updateTint` | 0.14 | 0.20 | 0.30 | Warning or success fill after a manual check. |
+| `updateTint` | 0.14 | 0.20 | 0.24 | Warning or success fill after a manual check. |
 | `themeTint` | 0 | 0.06 | 0.14 | Primary over a theme segment. |
 | `removeTint` | 0 | 0.14 | 0.24 | Destructive fill over a remove target. |
 | `quitTint` | 0 | 0.12 | 0.24 | Destructive fill under Quit. |
 | `controlAlpha` | 1 | 1 | 0.65 | Multiply the current control fill when pressed. Disabled pills use `disabledAlpha` of 0.45. |
 
-A pressed state takes precedence over hover. A stale or failed strip percentage uses `dimmedQuotaAlpha` of 0.72. Light switches the dimmed value to Primary. The arc keeps its quota color.
+A pressed state takes precedence over hover. Stale and failed strip percentages use Primary at `dimmedQuotaAlpha` of 0.72 in both themes. The arc keeps its quota color.
+Use Tonal for the active account pill. Floating Compact multiplies its alpha by 0.20 / 0.50 to keep the percentage legible over translucent glass. The Windows taskbar uses the full Tonal swatch.
 The raised row occludes the text below it. Windows draws three black spreads (4, 2.5 and 1 DIP) offset down 2 with `windowsShadowAlpha` of 0.028 / 0.065. AppKit uses a 2-point offset, blur 4 and `macShadowAlpha` of 0.18 / 0.36.
 
 - **Gadget glass.** The opacity slider covers 0–100%, default 88%. On Windows it replaces the glass alpha for both themes. The minimum hit-test alpha is `1/255`. Settings and status banners keep their palette defaults.
@@ -200,7 +219,7 @@ Let `P` be the preferences block's top. With three accounts and no feedback, `P 
 | Add controls | Gap 6 below accounts. Three 82 × 27 pills at x 14, 102, 190. Another 6 gap follows. Disable existing Claude and Antigravity accounts and all additions during sign-in. |
 | Feedback | Insert only for sign-in, pending Undo or nonempty status. Width 258, height 28, radius 8, gap 6 after. Message x 22 with width 242 or 184 beside Undo. Sign-in label x 44, width 162. Action x 210, 58 × 24. |
 | Preferences | `14, P, 258, 108`, radius 10. Rules at x 26, width 234 and y `P + 34` and `P + 68`. |
-| Theme | Track at `101, P + 4, 166, 26`, radius 8. Three 54 × 22 segments at x 103, 157, 211, radius 6. System follows the host appearance. |
+| Theme | Track at `101, P + 4, 166, 26`, radius 8. Three 54 × 22 segments at x 103, 157, 211, radius 6. System follows the OS app appearance. |
 | Opacity | Track x 101, center y `P + 51`, 126 × 4. Knob radius 7, increasing to 8 when hot or pressed. Light adds a 1-DIP border. Hit x 94, width 140, height 34. Value x 230, width 37. |
 | Preferences toggles | x 22 and 147 at y `P + 75`. Both 117 × 26, radius 8. |
 | Footer | y `P + 120`, height 24. Version x 14, width 36. Auto-update x 52, width 94. Check x 150, width 84. Quit x 236, width 36. Bottom padding 14. |
@@ -260,8 +279,8 @@ Pair color with text, a mark or an explicit action. The focus ring supports keyb
 | --- | --- | --- |
 | Hover | Highlight the target or reveal taskbar controls. No account hover card or custom hover tooltip. The tray keeps its shell summary. | No account hover card. AppKit still supplies control hints and the status-item summary. Hover alone never opens a status banner. |
 | Floating Normal or Compact | Drag background (`Action::Surface`) or an account (`Action::Detail`). Movement must exceed 4 DIPs on either axis. Double-click either within the Gadget to switch views. | Same gesture with a 4-point threshold. Measure movement in screen space. |
-| Docked strip | Click the background or an account to toggle the flyout. Horizontal movement over 4 DIPs starts a dock drag. `MA_NOACTIVATE` protects an open flyout through mouse-up. The second press of a double-click stays a strip press. | Click the menu bar item to toggle. AppKit owns status-item placement. |
-| Flyout | Click outside or press Esc to dismiss. Drag out to float at the drop point, or choose Float to restore the earlier desktop position. | Same docking choices. Outside-click dismissal waits through sign-in and active pointer tracking. |
+| Docked strip | The strip accepts the press without taking focus. Body slots and padding share one click target even when a refresh changes widths. Horizontal movement over 4 DIPs latches a drag. Release outside cancels the click. Refresh and Float remain distinct. | Click the menu bar item to toggle. AppKit owns status-item placement. |
+| Flyout | Close with a second strip click, Esc, an outside press or confirmed external deactivation after activation. A delayed foreground handoff keeps the card open. Drag out to float at the drop point, or choose Float to return to the previous position. | Same docking choices. Outside-click dismissal waits through sign-in and active pointer tracking. |
 | Quick Menu | Right-click widget, strip or notification icon. Choose on matching left release. Leaving a pressed entry cancels its press. Outside clicks, lost capture or deactivation close it. | Right-click or Control-click the card or status item. Release on the pressed entry to select it. Outside monitors and deactivation close the menu. |
 | Focus | Tab or Shift+Tab steps through targets. Arrow keys move focus. Home and End select the first or last stop. Skip disabled controls and drag grips. Bring clipped focus into view. | The custom card and menu handle Escape. Windows focus traversal and activation shortcuts are specific to Windows. |
 | Activation | Enter or Space activates a button. A taskbar detail toggles the flyout. A Normal or flyout detail opens its menu. Compact detail has no keyboard activation. | Use the pointer to select controls. |
@@ -271,7 +290,7 @@ Pair color with text, a mark or an explicit action. The focus ring supports keyb
 | Escape | Clear focus and feedback, cancel capture, dismiss the flyout or return from Settings as applicable. | Cancel an active gesture first. Otherwise dismiss the flyout, return from Settings or hide the floating card. |
 | Scroll | Wheel moves a vertical list by 36 DIPs per notch. Horizontal and vertical wheel input can scroll a strip. | Preserve precise deltas. Discrete vertical list steps are 12 points. Compact takes the larger axis magnitude. |
 
-`Hit::sameTarget` compares action and index. The borrowed `tip` string never decides focus or click identity. A captured opacity drag stays pressed outside the slider.
+`Hit::sameTarget` compares action and index. Windows maps strip body hits to `ToggleFlyout` before comparing the press and release. Hover follows the individual slot under the pointer. The borrowed `tip` string never decides focus or click identity. A captured opacity drag stays pressed outside the slider.
 The [focus ring](src/ui/Layout.cpp) uses Accent, stroke 1.75 and radius 6. A Detail target uses radius 10 with a further 1.5 inset. A menu uses its selection fill instead.
 [ReorderState](src/ui/Reorder.h) raises the dragged row above its siblings. Crossing a neighbor's midpoint changes the target. Neighbors ease over 140 ms, the released row settles over 100 ms and displacements below 0.25 snap to rest. Cancel restores the prior order.
 
