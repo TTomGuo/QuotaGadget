@@ -66,11 +66,13 @@ void popupMouseActions() {
 
     AccountRow account{{ProviderKind::Codex, L"acct_fixture"}, {}};
     account.quota.savedResets = 2;
+    account.quota.resetExpiries = {3700};
     const auto checkDisabled = [&](std::wstring_view label, bool busy = false) {
-        menu.items = buildWidgetContextMenu(false, &account, busy);
+        menu.items = buildWidgetContextMenu(false, &account, busy, false, 1000);
         menu.layout = buildPopupMenuLayout(menu.items, false, menu.dpi / 96.f);
         menu.showing = true;
         require(menu.items[0].label == label && menu.items[0].icon == Mark::Reset && menu.items[0].action == Action::Surface &&
+                    menu.items[0].detail == L"exp. 45m" && menu.items[0].warning &&
                     menu.layout.hit(20, 20).index < 0 && stepMenuIndex(menu.items, -1, VK_HOME) == 2,
                 "disabled reset shows its reason and is skipped in navigation");
         SendMessageW(popup, WM_LBUTTONDOWN, MK_LBUTTON, row(20));
@@ -78,15 +80,15 @@ void popupMouseActions() {
         require(menu.visible() && selection() == Action::Surface, "clicking a disabled reset leaves the menu open");
         menu.hide();
     };
-    checkDisabled(L"Unavailable (2 saved)");
+    checkDisabled(L"Unavailable (2)");
     account.quota.windows = {{"5h", 0, 0}, {"Week", 0, 0}};
-    checkDisabled(L"At 100% (2 saved)");
+    checkDisabled(L"At 100% (2)");
     account.quota.windows.back().usedPercent = 82;
-    checkDisabled(L"Refreshing… (2 saved)", true);
+    checkDisabled(L"Refreshing… (2)", true);
     account.quota.error = "Fixture unavailable";
-    checkDisabled(L"Unavailable (2 saved)");
+    checkDisabled(L"Unavailable (2)");
     account.quota.error.clear();
-    const auto items = buildWidgetContextMenu(false, &account);
+    const auto items = buildWidgetContextMenu(false, &account, false, false, 1000);
     const auto layout = buildPopupMenuLayout(items, false, menu.dpi / 96.f);
     require(items.front().label == L"Use Reset (2)" && layout.hit(20, 20).action == Action::UseReset,
             "18% remaining offers a clickable reset");

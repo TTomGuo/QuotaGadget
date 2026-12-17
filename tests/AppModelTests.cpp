@@ -127,8 +127,8 @@ void savedResetSelection() {
 
 void resetDiagnostics() {
     Fixture f;
-    enum class Change { None, Full, Error, NoCredits, NoWindows, Removed, Email, Workspace };
-    for (auto change : {Change::None, Change::Full, Change::Error, Change::NoCredits,
+    enum class Change { None, Full, Error, NoCredits, Expired, NoWindows, Removed, Email, Workspace };
+    for (auto change : {Change::None, Change::Full, Change::Error, Change::NoCredits, Change::Expired,
                         Change::NoWindows, Change::Removed, Change::Email, Change::Workspace}) {
         for (unsigned flags = 0; flags < 8; ++flags) {
             for (bool confirm : {false, true}) {
@@ -151,6 +151,10 @@ void resetDiagnostics() {
                 case Change::Full: row.quota.windows.back().usedPercent = 0; break;
                 case Change::Error: row.quota.error = "Fixture unavailable"; break;
                 case Change::NoCredits: row.quota.savedResets = 0; break;
+                case Change::Expired:
+                    row.quota.resetExpiries = {99, 100};
+                    model.view.now = 100;
+                    break;
                 case Change::NoWindows: row.quota.windows.clear(); break;
                 case Change::Removed: model.config.rows.clear(); break;
                 case Change::Email: row.quota.email = "changed@example.test"; break;

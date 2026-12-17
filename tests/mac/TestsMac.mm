@@ -600,15 +600,15 @@ void checkResetMenu() {
             escape(menu);
         };
         target.quota.windows.clear();
-        checkDisabled(L"Unavailable (2 saved)");
+        checkDisabled(L"Unavailable (2)");
         target.quota.windows = {{"5h", 0, 0}, {"Week", 0, 0}};
-        checkDisabled(L"At 100% (2 saved)");
+        checkDisabled(L"At 100% (2)");
         target.quota.windows.back().usedPercent = 82;
         app->model->view.resetting = target.account;
-        checkDisabled(L"Refreshing… (2 saved)");
+        checkDisabled(L"Refreshing… (2)");
         app->model->view.resetting.reset();
         target.quota.error = "Fixture unavailable";
-        checkDisabled(L"Unavailable (2 saved)");
+        checkDisabled(L"Unavailable (2)");
         target.quota.error.clear();
         const auto confirmMenu = [&] {
             auto menu = open();
@@ -619,7 +619,7 @@ void checkResetMenu() {
                 })) throw std::runtime_error("18% remaining must offer Use Reset (2)");
             click(menu, actionPoint(app->menuLayout, Action::UseReset));
             checkPillClearance();
-            checkMenuRows(app->menuLayout, buildResetConfirmation(target));
+            checkMenuRows(app->menuLayout, buildResetConfirmation(target, app->model->view.now));
             if (app->menuPanel != panel || !panel.visible || panel.contentView.subviews.lastObject != menu ||
                 app->menuLayout.glass || !app->jobs.empty() ||
                 std::ranges::none_of(app->menuLayout.items, [](const Item& i) {

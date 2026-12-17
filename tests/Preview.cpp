@@ -258,6 +258,9 @@ int renderAllPreviews(const std::wstring& directory) {
             AppConfig sample;
             sample.rows = config.rows;
             auto state = view;
+            sample.rows.front().quota.resetExpiries = {state.now + 14 * 3600 + 5 * 60};
+            capture(L"normal-expiring", sample, state);
+            sample.rows = config.rows;
             for (bool compact : {false, true}) {
                 sample.compact = compact;
                 const std::wstring mode = compact ? L"compact-" : L"normal-";
@@ -323,11 +326,18 @@ int renderAllPreviews(const std::wstring& directory) {
             savePreviewPng(renderer, makeLayout(config, view), joinPath(directory, prefix + L"settings.png"));
             savePreviewPng(renderer, buildPopupMenuLayout(buildWidgetContextMenu(config.compact), light, 2.f, 0),
                            joinPath(directory, prefix + L"menu.png"));
-            const auto& codex = config.rows.front();
-            savePreviewPng(renderer, buildPopupMenuLayout(buildWidgetContextMenu(config.compact, &codex), light, 2.f),
-                           joinPath(directory, prefix + L"reset-menu.png"));
-            savePreviewPng(renderer, buildPopupMenuLayout(buildResetConfirmation(codex), light, 2.f),
+            auto codex = config.rows.front();
+            const auto resetMenu = [&](const wchar_t* name) {
+                const auto items = buildWidgetContextMenu(config.compact, &codex, false, false, view.now);
+                savePreviewPng(renderer, buildPopupMenuLayout(items, light, 2.f), joinPath(directory, prefix + name));
+            };
+            resetMenu(L"reset-menu.png");
+            savePreviewPng(renderer, buildPopupMenuLayout(buildResetConfirmation(codex, view.now), light, 2.f),
                            joinPath(directory, prefix + L"reset-confirm.png"));
+            for (auto& window : codex.quota.windows) window.usedPercent = 0;
+            resetMenu(L"reset-menu-full.png");
+            codex.quota.resetExpiries = {view.now + 14 * 3600 + 5 * 60};
+            resetMenu(L"reset-menu-full-expiring.png");
         }
         savePreviewPng(renderer, makeIconSheetLayout(), joinPath(directory, L"icon-b1-sheet.png"));
         saveOpacityShowcase(renderer, joinPath(directory, L"opacity-showcase.png"));

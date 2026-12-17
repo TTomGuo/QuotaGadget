@@ -134,7 +134,7 @@ struct GadgetBuilder : Builder {
         return pct;
     }
     void ring(const AccountRow& row, const QuotaWindow* window, Rect gauge, float stroke, float icon,
-              bool compact, bool secondary = false, bool menu = false) {
+              bool compact, int resets, bool secondary = false) {
         if (window) {
             auto& arc = add(Mark::Arc, gauge);
             arc.radius = (gauge.w - stroke) / 2;
@@ -145,12 +145,11 @@ struct GadgetBuilder : Builder {
             arc.fraction = static_cast<float>(remaining(*window) / 100);
         }
         const float inset = (gauge.w - icon) / 2;
-        const bool badge = !menu && row.account.provider == ProviderKind::Codex && row.quota.savedResets > 0;
-        const float lift = badge && compact ? 1.f : 0.f;
+        const float lift = resets && compact ? 1.f : 0.f;
         const Rect center{gauge.x + inset, gauge.y + inset - lift, icon, icon};
         if (!secondary && v.resetting == row.account) add(Mark::Refresh, center, Ink::Accent).angle = v.spin;
         else add(secondary ? Mark::Claude : providerMark(row.account.provider), center);
-        if (badge) resetBadge(gauge, row.quota.savedResets, compact);
+        if (resets) resetBadge(gauge, resets, compact);
     }
     void resetBadge(Rect gauge, int count, bool compact) {
         const float h = compact ? 9.f : 13.f;
@@ -164,9 +163,9 @@ struct GadgetBuilder : Builder {
         text(pill, count > 9 ? L"9+" : std::to_wstring(count), compact ? 7.5f : 9.f,
              v.light ? Ink::White : Ink::DarkInk, true, Align::Center).mono = true;
     }
-    void poolBody(const AccountRow& row, float y, std::string_view pool, const QuotaWindow* limit) {
-        if (pool == "Claude") ring(row, limit, {17, y + 5, 22, 22}, 2.4f, 9, false, true);
-        else ring(row, limit, {12, y, 32, 32}, 3, 14, false);
+    void poolBody(const AccountRow& row, float y, std::string_view pool, const QuotaWindow* limit, int resets = 0) {
+        if (pool == "Claude") ring(row, limit, {17, y + 5, 22, 22}, 2.4f, 9, false, 0, true);
+        else ring(row, limit, {12, y, 32, 32}, 3, 14, false, resets);
         if (!limit) {
             const auto& q = row.quota;
             const auto label = !q.windows.empty() ? L"Gemini unavailable" :
@@ -220,8 +219,18 @@ struct GadgetBuilder : Builder {
         }
         text({emailX, y, emailRight - emailX, 15}, utf8ToWide(quota.email), 9.5f, Ink::SecondaryText);
         y += 15 + 6;
-        poolBody(row, y, limits.primaryPool, limits.primary);
+        const auto active = activeSavedResets(row, v.now);
+        poolBody(row, y, limits.primaryPool, limits.primary, active.count);
         y += 32;
+        if (active.count) {
+            y += 6;
+            add(Mark::Reset, {55, y + 2, 10, 10}, Ink::SecondaryText);
+            const auto count = std::to_wstring(active.count) + (active.count == 1 ? L" reset" : L" resets");
+            text({69, y, active.earliestExpiry ? 54.f : right - 69, 14}, count, 9.5f, Ink::SecondaryText);
+            if (active.earliestExpiry)
+                detailText({right - 65, y, 65, 14}, active.expiryText(v.now), 9.5f, active.expiringSoon);
+            y += 14;
+        }
         if (limits.claude) {
             divider(y + 7);
             y += 7 + 1 + 7;
@@ -289,7 +298,8 @@ struct GadgetBuilder : Builder {
         const auto& q = row.quota;
         const auto* limit = limits.primary;
         const Rect value{gauge.x + gauge.w + 4, 0, valueWidth(limit), out.height};
-        ring(row, limit, gauge, menu ? 2.f : 2.2f, menu ? 8.f : 10.f, true, false, menu);
+        ring(row, limit, gauge, menu ? 2.f : 2.2f, menu ? 8.f : 10.f, true,
+             menu ? 0 : activeSavedResets(row, v.now).count);
         if (limits.claudeLow())
             stripDot(gauge.x + gauge.w - 5, gauge.y, quotaGradient(v.light, remainingPercent(*limits.claude) / 100.f));
         if (!limit) {
@@ -487,35 +497,56 @@ MenuItems buildTrayContextMenu(bool visible, bool compact, bool taskbar) {
     return items;
 }
 
-bool canUseSavedReset(const AccountRow& row) {
-    return row.account.provider == ProviderKind::Codex && row.quota.savedResets > 0 && row.quota.error.empty() &&
+ActiveSavedResets activeSavedResets(const AccountRow& row, int64_t now) {
+    ActiveSavedResets active;
+    if (row.account.provider != ProviderKind::Codex || row.quota.savedResets <= 0) return active;
+    active.count = row.quota.savedResets;
+    for (const auto expiry : row.quota.resetExpiries) {
+        if (expiry <= 0) continue;
+        if (expiry <= now) {
+            if (--active.count == 0) return {};
+        } else if (!active.earliestExpiry || expiry < *active.earliestExpiry) {
+            active.earliestExpiry = expiry;
+        }
+    }
+    active.expiringSoon = now > 0 && active.earliestExpiry && *active.earliestExpiry - now < 86400;
+    return active;
+}
+
+std::wstring ActiveSavedResets::expiryText(int64_t now) const {
+    if (!earliestExpiry) return {};
+    return L"exp. " + (expiringSoon ? formatCountdown(*earliestExpiry, now) : dateText(localTime(*earliestExpiry)));
+}
+
+bool canUseSavedReset(const AccountRow& row, const ActiveSavedResets& active) {
+    return active.count > 0 && row.quota.error.empty() &&
            std::ranges::any_of(row.quota.windows, [](const auto& w) { return remainingPercent(w) < 100; });
 }
 
-MenuItems buildWidgetContextMenu(bool compact, const AccountRow* row, bool busy, bool taskbar) {
+MenuItems buildWidgetContextMenu(bool compact, const AccountRow* row, bool busy, bool taskbar, int64_t now) {
     auto items = buildTrayContextMenu(true, compact, taskbar);
-    if (!row || row->account.provider != ProviderKind::Codex || row->quota.savedResets <= 0)
-        return items;
-    const bool enabled = !busy && canUseSavedReset(*row);
-    const auto count = std::to_wstring(row->quota.savedResets);
+    if (!row) return items;
+    const auto active = activeSavedResets(*row, now);
+    if (!active.count) return items;
+    const bool enabled = !busy && canUseSavedReset(*row, active);
     const bool available = row->quota.error.empty() && !row->quota.windows.empty();
     const auto* disabledLabel = busy ? L"Refreshing…" : (available ? L"At 100%" : L"Unavailable");
+    const std::wstring label = enabled ? L"Use Reset" : disabledLabel;
     items.insert(items.begin(), {{enabled ? Action::UseReset : Action::Surface,
-                                  enabled ? L"Use Reset (" + count + L")"
-                                          : std::wstring(disabledLabel) + L" (" + count + L" saved)", Mark::Reset},
+                                  label + L" (" + std::to_wstring(active.count) + L")", Mark::Reset, false,
+                                  active.expiryText(now), active.expiringSoon},
                                  {Action::Surface, {}}});
     return items;
 }
 
-MenuItems buildResetConfirmation(const AccountRow& row) {
+MenuItems buildResetConfirmation(const AccountRow& row, int64_t now) {
     const auto& quota = row.quota;
     std::wstring account = L"Codex";
     for (const auto* part : {&quota.tier, &quota.email})
         if (!part->empty()) account += L" · " + utf8ToWide(*part);
-    const auto expiry = std::ranges::min_element(quota.resetExpiries);
-    auto summary = expiry == quota.resetExpiries.end()
-                       ? L"Reset quota to 100%? (" + std::to_wstring(quota.savedResets) + L" saved)"
-                       : L"Reset to 100%? · exp. " + dateText(localTime(*expiry));
+    const auto active = activeSavedResets(row, now);
+    auto summary = active.earliestExpiry ? L"Reset to 100%? · " + active.expiryText(now)
+                                       : L"Reset quota to 100%? (" + std::to_wstring(active.count) + L" saved)";
     return {{Action::Surface, std::move(account)}, {Action::Surface, std::move(summary)},
             {Action::Surface, {}}, {Action::ConfirmReset, L"Confirm Reset", Mark::Check},
             {Action::CancelReset, L"Cancel", Mark::Close}};

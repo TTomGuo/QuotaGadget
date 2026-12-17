@@ -126,7 +126,7 @@ void overlayTests() {
         return static_cast<int64_t>(std::mktime(&date));
     };
     codex.quota.resetExpiries = {localDecember(10), localDecember(2)};
-    require(buildResetConfirmation(codex).at(1).label == L"Reset to 100%? · exp. Dec 2",
+    require(buildResetConfirmation(codex, 0).at(1).label == L"Reset to 100%? · exp. Dec 2",
             "confirmation shows the earliest local expiry without padding the day");
 
     AccountRow ag{{ProviderKind::Antigravity, {}}, {}};

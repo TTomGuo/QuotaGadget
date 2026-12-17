@@ -189,12 +189,22 @@ struct MenuItem {
     std::wstring label;
     Mark icon = Mark::Box;
     bool destructive = false;
+    std::wstring detail{};
+    bool warning = false;
     bool operator==(const MenuItem&) const = default;
 };
 using MenuItems = std::vector<MenuItem>;
-bool canUseSavedReset(const AccountRow&);
-MenuItems buildWidgetContextMenu(bool compact, const AccountRow* row = nullptr, bool busy = false, bool taskbar = false);
-MenuItems buildResetConfirmation(const AccountRow&);
+struct ActiveSavedResets {
+    int count{};
+    std::optional<int64_t> earliestExpiry;
+    bool expiringSoon{};
+    std::wstring expiryText(int64_t now) const;
+};
+ActiveSavedResets activeSavedResets(const AccountRow&, int64_t now);
+bool canUseSavedReset(const AccountRow&, const ActiveSavedResets&);
+MenuItems buildWidgetContextMenu(bool compact, const AccountRow* row = nullptr, bool busy = false, bool taskbar = false,
+                                 int64_t now = 0);
+MenuItems buildResetConfirmation(const AccountRow&, int64_t now);
 MenuItems buildTrayContextMenu(bool visible, bool compact, bool taskbar = false);
 std::string_view shortAccountLabel(const std::vector<AccountRow>&, size_t index);
 std::wstring formatTraySummary(const std::vector<AccountRow>&, size_t maxChars = 127, int64_t now = 0);
@@ -213,6 +223,7 @@ struct Builder {
     void box(Rect rect, Ink ink, float radius = 0);
     Item& text(Rect rect, std::wstring_view value, float size = 12, Ink ink = Ink::Primary, bool bold = false,
                Align align = Align::Left);
+    Item& detailText(Rect rect, std::wstring_view value, float size, bool warning);
     void region(Rect rect, Action action, std::wstring_view tip = {}, int index = -1);
     void control(Rect rect, Mark mark, Action action, const wchar_t* tip, float angle = 0);
     void focusRing(const View&);

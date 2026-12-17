@@ -296,12 +296,13 @@ void GadgetWindow::widgetMenu(HWND target, POINT point) {
     clearFeedback();
     POINT client = point;
     ScreenToClient(target, &client);
+    model.view.now = nowEpochSeconds();
     const auto* row = model.selectResetRow(hit(MAKELPARAM(client.x, client.y), target));
     const bool busy = model.view.resetting || (row && jobs.fetching(row->account));
     std::optional<RECT> compactCard;
     if ((model.config.compact || target == taskbarHwnd) && !GetWindowRect(target, &compactCard.emplace())) return;
     menu.show(hwnd, point, false, model.view.light,
-              buildWidgetContextMenu(model.config.compact, row, busy, model.config.taskbar), compactCard);
+              buildWidgetContextMenu(model.config.compact, row, busy, model.config.taskbar, model.view.now), compactCard);
 }
 
 void GadgetWindow::releasePointer() {
@@ -566,9 +567,10 @@ void GadgetWindow::activate(const Hit& button) {
     ActionEffects effects;
     switch (button.action) {
     case Action::UseReset: {
+        view.now = nowEpochSeconds();
         const auto* row = model.selectedResetRow();
         if (const auto* target = model.confirmResetRow(row && jobs.fetching(row->account)))
-            menu.replace(buildResetConfirmation(*target));
+            menu.replace(buildResetConfirmation(*target, view.now));
         else {
             menu.hide();
             showStatus(view.status);
@@ -576,6 +578,7 @@ void GadgetWindow::activate(const Hit& button) {
         return;
     }
     case Action::ConfirmReset: {
+        view.now = nowEpochSeconds();
         const auto* row = model.selectedResetRow();
         if (auto task = model.prepareReset(row && jobs.fetching(row->account))) {
             try {

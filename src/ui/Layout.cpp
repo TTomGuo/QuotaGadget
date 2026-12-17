@@ -111,6 +111,12 @@ Item& Builder::text(Rect r, std::wstring_view value, float size, Ink ink, bool b
     e.align = align;
     return e;
 }
+Item& Builder::detailText(Rect rect, std::wstring_view value, float size, bool warning) {
+    auto& detail = text(rect, value, size, Ink::SecondaryText, warning, Align::Right);
+    detail.mono = true;
+    if (warning) detail.rgb = out.light ? 0x9e4908 : 0xfbbf24;
+    return detail;
+}
 void Builder::region(Rect r, Action action, std::wstring_view tip, int i) {
     out.regions.push_back({r, {action, i, tip}, clipped});
 }
@@ -201,7 +207,13 @@ Layout buildPopupMenuLayout(std::span<const MenuItem> items, bool light, float s
         const Ink labelInk = accent ? Ink::Accent : (item.action == Action::Surface && !title ? Ink::SecondaryText : Ink::Primary);
         auto& label = menu.text({left, y, 0, height}, item.label, header ? 12.0f : 13.5f, labelInk, title);
         label.rgb = rgb;
-        const float width = std::ceil(measure(label, 65536).width);
+        float width = std::ceil(measure(label, 65536).width);
+        if (!item.detail.empty()) {
+            label.rect.w = width;
+            auto& detail = menu.detailText({0, y, 0, height}, item.detail, 11, item.warning);
+            detail.rect.w = std::ceil(measure(detail, 65536).width);
+            width += 14 + detail.rect.w;
+        }
         menu.out.width = std::max(menu.out.width, left + width + (header ? headerLeft : labelRight));
         y += height;
     }
@@ -209,7 +221,9 @@ Layout buildPopupMenuLayout(std::span<const MenuItem> items, bool light, float s
     menu.out.height = y + padding;
     for (auto& region : menu.out.regions) region.rect.w = menu.out.width - 2 * padding;
     for (auto& item : menu.out.items) {
-        if (item.mark == Mark::Text) {
+        if (item.mark == Mark::Text && item.align == Align::Right) {
+            item.rect.x = menu.out.width - labelRight - item.rect.w;
+        } else if (item.mark == Mark::Text && !item.rect.w) {
             const float right = item.rect.x == headerLeft ? headerLeft : labelRight;
             item.rect.w = menu.out.width - item.rect.x - right;
         } else if (item.ink == Ink::Divider) {

@@ -262,6 +262,7 @@ using namespace qg;
     switch (hit.action) {
     case Action::UseReset: [self showResetConfirmation]; return;
     case Action::ConfirmReset: {
+        model->view.now = nowEpochSeconds();
         if (auto task = model->prepareReset([self fetchingRow:model->selectedResetRow()]))
             [self startJob:std::move(*task)];
         else [self showStatus:model->view.status];

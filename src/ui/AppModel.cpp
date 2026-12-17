@@ -151,7 +151,7 @@ const AccountRow* AppModel::selectResetRow(Hit hit) {
     if (view.face != Face::Gadget || hit.action != Action::Detail || hit.index < 0 ||
         static_cast<size_t>(hit.index) >= config.rows.size()) return nullptr;
     const auto& row = config.rows[hit.index];
-    if (row.account.provider != ProviderKind::Codex || row.quota.savedResets <= 0) return nullptr;
+    if (!activeSavedResets(row, view.now).count) return nullptr;
     resetTarget = row.account;
     resetEmail = row.quota.email;
     resetAccountId = row.quota.codexAccountId;
@@ -169,9 +169,10 @@ std::wstring_view AppModel::resetBlockedReason(const AccountRow* row, bool fetch
     if (view.resetting) return L"A saved reset is already in progress.";
     if (!row) return L"Account changed — open the menu again.";
     if (fetching) return L"Still refreshing — try again in a moment.";
-    if (!canUseSavedReset(*row)) {
+    const auto active = activeSavedResets(*row, view.now);
+    if (!canUseSavedReset(*row, active)) {
         const auto& quota = row->quota;
-        if (quota.savedResets > 0 && quota.error.empty() && !quota.windows.empty())
+        if (active.count && quota.error.empty() && !quota.windows.empty())
             return L"Quota is already at 100%.";
         return L"Saved reset is no longer available.";
     }

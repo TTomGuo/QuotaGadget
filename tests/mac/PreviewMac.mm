@@ -126,8 +126,9 @@ int renderMacPreviews(const char* directory) {
                 save(dir / (prefix + "settings.png"), makeLayout(config, view));
                 save(dir / (prefix + "menu.png"), buildPopupMenuLayout(buildTrayContextMenu(true, true), light, 2.f, 0));
                 const auto& codex = config.rows.front();
-                save(dir / (prefix + "reset-menu.png"), buildPopupMenuLayout(buildWidgetContextMenu(true, &codex), light, 2.f));
-                save(dir / (prefix + "reset-confirm.png"), buildPopupMenuLayout(buildResetConfirmation(codex), light, 2.f));
+                const auto items = buildWidgetContextMenu(true, &codex, false, false, view.now);
+                save(dir / (prefix + "reset-menu.png"), buildPopupMenuLayout(items, light, 2.f));
+                save(dir / (prefix + "reset-confirm.png"), buildPopupMenuLayout(buildResetConfirmation(codex, view.now), light, 2.f));
             }
             renderStressPreviews(
                 [&](const std::string& name, const Layout& base, int dpi) {

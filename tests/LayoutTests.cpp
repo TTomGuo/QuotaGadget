@@ -66,7 +66,7 @@ void contextMenuTests() {
     const auto measure = [](const Item& item, float) -> TextExtent {
         return {static_cast<float>(item.text.size()) * 6.5f, item.size};
     };
-    const auto model = buildResetConfirmation(row);
+    const auto model = buildResetConfirmation(row, 0);
     require(model.size() == 5 && model[0].icon == Mark::Box && model[1].icon == Mark::Box &&
                 model[2].label.empty() && model[2].icon == Mark::Box &&
                 model[3].action == Action::ConfirmReset && model[3].icon == Mark::Check && model[3].label == L"Confirm Reset" &&
@@ -127,7 +127,7 @@ void savedResetBadgeTests() {
             const auto unknown = makeLayout(config, view);
             for (auto& row : config.rows) row.quota.savedResets = 0;
             const auto empty = makeLayout(config, view);
-            require(empty.items.size() == unknown.items.size() &&
+            require(empty == unknown &&
                         std::ranges::none_of(empty.items, [](const Item& item) {
                             return item.ink == Ink::Glass || item.ink == Ink::Accent || item.text == L"0";
                         }),
@@ -135,10 +135,10 @@ void savedResetBadgeTests() {
             for (int count : {2, 12}) {
                 for (auto& row : config.rows) row.quota.savedResets = count;
                 const auto layout = makeLayout(config, view);
-                require(layout.width == empty.width && layout.height == empty.height &&
-                            (compact ? layout.height == 30 : layout.width == normalCardWidth) &&
-                            layout.viewport == empty.viewport && layout.items.size() == empty.items.size() + 3,
-                        "Codex badges add only paint marks and preserve gadget dimensions");
+                require(layout.width == empty.width && layout.height == empty.height + (compact ? 0 : 20) &&
+                            (compact ? layout.viewport == empty.viewport : layout.width == normalCardWidth) &&
+                            layout.items.size() == empty.items.size() + (compact ? 3 : 5),
+                        "only the Codex popover gains a 20 DIP reset row when dates are unknown");
                 for (size_t i = 0; i < layout.items.size(); ++i) {
                     const auto& fill = layout.items[i];
                     if (fill.ink != Ink::Accent) continue;

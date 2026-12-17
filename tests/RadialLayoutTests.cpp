@@ -90,6 +90,86 @@ double contrast(uint32_t first, uint32_t second) {
     return (light + .05) / (dark + .05);
 }
 
+void savedResetExpiryTests() {
+    AppConfig cfg;
+    View view;
+    std::tm date{};
+    date.tm_year = 126;
+    date.tm_mon = 11;
+    date.tm_mday = 20;
+    date.tm_hour = 12;
+    date.tm_isdst = -1;
+    const auto expiry = static_cast<int64_t>(std::mktime(&date));
+    view.now = expiry - 86400;
+    auto& row = cfg.rows.emplace_back();
+    row.account.provider = ProviderKind::Codex;
+    auto& q = row.quota;
+    q.windows = {{"5h", 15, 0}, {"Week", 0, 0}};
+    q.fetchedEpoch = view.now;
+    for (bool light : {false, true}) {
+        view.light = light;
+        q.savedResets = 2;
+        q.resetExpiries = {-1, 0, expiry + 86400, expiry};
+        const auto normal = makeLayout(cfg, view);
+        const auto& count = textItem(normal, L"2 resets");
+        const auto& detail = textItem(normal, L"exp. Dec 20");
+        const auto icon = std::ranges::find(normal.items, Mark::Reset, &Item::mark);
+        require(icon != normal.items.end() && icon->rect == Rect{55, 99, 10, 10} &&
+                    count.rect.y == 97 && count.rect.h == 14 && count.size == 9.5f && count.ink == Ink::SecondaryText &&
+                    detail.rect.y == count.rect.y && detail.rect.x + detail.rect.w == normal.width - 12 &&
+                    detail.size == 9.5f && detail.mono && detail.align == Align::Right && !detail.bold &&
+                    !detail.rgb && detail.ink == Ink::SecondaryText && normal.hit(160, 103).action == Action::Detail,
+                "at 24 hours the quiet reset row shows the earliest local date on the metric rails");
+        for (bool full : {false, true}) {
+            q.windows.front().usedPercent = full ? 0 : 15;
+            const auto items = buildWidgetContextMenu(false, &row, false, false, view.now);
+            const auto& first = items.front();
+            const auto popup = buildPopupMenuLayout(items, light, 2);
+            const auto& label = textItem(popup, full ? L"At 100% (2)" : L"Use Reset (2)");
+            const auto& dateLabel = textItem(popup, L"exp. Dec 20");
+            require(!first.warning && first.detail == dateLabel.text && dateLabel.mono && !dateLabel.bold &&
+                        dateLabel.align == Align::Right && dateLabel.rect.x + dateLabel.rect.w == popup.width - 14 &&
+                        label.rect.x + label.rect.w + 14 <= dateLabel.rect.x &&
+                        popup.hit(dateLabel.rect.x, 20).action == (full ? Action::Surface : Action::UseReset),
+                    "enabled and full menus expose the same expiry inside the correct hit target");
+        }
+        q.windows.front().usedPercent = 15;
+        q.resetExpiries = {view.now, 0, -1, view.now + 14 * 3600 + 5 * 60};
+        const auto soon = makeLayout(cfg, view);
+        const auto& warning = textItem(soon, L"exp. 14h05m");
+        const auto items = buildWidgetContextMenu(false, &row, false, false, view.now);
+        const auto menu = buildPopupMenuLayout(items, light, 2);
+        const auto& menuWarning = textItem(menu, warning.text);
+        require(textItem(soon, L"1").bold && textItem(soon, L"1 reset").size == 9.5f &&
+                    items.front().label == L"Use Reset (1)" && items.front().warning &&
+                    warning.bold && warning.mono && warning.rgb && menuWarning.rgb == warning.rgb && menuWarning.bold &&
+                    (light ? contrast(0xdcdddf, *warning.rgb) >= 4.5 : *warning.rgb == 0xfbbf24) &&
+                    buildResetConfirmation(row, view.now).at(1).label == L"Reset to 100%? · exp. 14h05m",
+                "a partial expiry updates the badge, singular label, warning, menu and confirmation together");
+        q.resetExpiries = {view.now - 1, view.now, expiry};
+        require(buildWidgetContextMenu(false, &row, false, false, view.now) == buildWidgetContextMenu(false),
+                "expired credits remove the reset action and its separator even with surplus dates");
+        for (auto style : {DisplayStyle::Normal, DisplayStyle::Compact, DisplayStyle::Taskbar}) {
+            cfg.setDisplayStyle(style);
+            view.barFlyout = style == DisplayStyle::Taskbar;
+            q.savedResets = 2;
+            const auto expired = makeLayout(cfg, view);
+            q.savedResets = 0;
+            require(expired == makeLayout(cfg, view), "expired and zero credits have identical geometry and paint");
+        }
+        cfg.setDisplayStyle(DisplayStyle::Normal);
+        view.barFlyout = false;
+    }
+    for (auto provider : {ProviderKind::Claude, ProviderKind::Antigravity}) {
+        row.account.provider = provider;
+        q.savedResets = 0;
+        const auto empty = makeLayout(cfg, view);
+        q.savedResets = 3;
+        q.resetExpiries = {expiry};
+        require(empty == makeLayout(cfg, view), "non-Codex reset metadata never changes a layout");
+    }
+}
+
 template<class Render>
 void checkTogglePillContrast(bool light, Render render) {
     AppConfig config;
@@ -598,6 +678,7 @@ void freshnessTests() {
 }
 
 void compactLimitTests() {
+    savedResetExpiryTests();
     AppConfig cfg;
     View view;
     populatePreviewSample(cfg, view);
@@ -607,7 +688,7 @@ void compactLimitTests() {
     touchpad.scrollBy(-156.f, true, 104.f);
     require(touchpad.scroll == 0, "scroll clamps at the first account");
     const auto normal = makeLayout(cfg, view);
-    require(normal.width == 204 && normal.height == 291 && normal.cornerRadius == 14 &&
+    require(normal.width == 204 && normal.height == 311 && normal.cornerRadius == 14 &&
             std::ranges::count(normal.items, Mark::Hairline, &Item::mark) == 4, "flat glass sections");
     for (const auto& item : normal.items) {
         require(item.mark != Mark::Outline && (item.mark != Mark::Box || item.rect.w <= 15) &&

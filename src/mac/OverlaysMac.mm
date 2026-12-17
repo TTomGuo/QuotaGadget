@@ -1,5 +1,6 @@
 #import "MacApp.h"
 #include "RendererMac.h"
+#include "platform/FileSystem.h"
 #import <QuartzCore/CALayer.h>
 #include <algorithm>
 
@@ -75,6 +76,7 @@ NSPoint menuOrigin(NSPoint anchor, NSRect work, const Layout& menu, NSWindow* co
     showChild(statusPanel, cardPanel, {origin, size});
 }
 - (void)showResetConfirmation {
+    model->view.now = nowEpochSeconds();
     const auto* row = model->selectedResetRow();
     const auto* target = model->confirmResetRow([self fetchingRow:row]);
     if (!target) {
@@ -82,7 +84,7 @@ NSPoint menuOrigin(NSPoint anchor, NSRect work, const Layout& menu, NSWindow* co
         [self showStatus:model->view.status];
         return;
     }
-    menuLayout = buildPopupMenuLayout(buildResetConfirmation(*target), model->view.light, 2.f);
+    menuLayout = buildPopupMenuLayout(buildResetConfirmation(*target, model->view.now), model->view.light, 2.f);
     menuLayout.glass = false;
     const NSRect old = menuPanel.frame, work = menuPanel.screen.visibleFrame;
     const auto origin = menuOrigin(NSMakePoint(NSMinX(old), NSMaxY(old)), work, menuLayout,
@@ -102,10 +104,12 @@ NSPoint menuOrigin(NSPoint anchor, NSRect work, const Layout& menu, NSWindow* co
                                           : [source.window convertPointToScreen:event.locationInWindow];
     [self hideStatus];
     const NSPoint point = [source convertPoint:event.locationInWindow fromView:nil];
+    model->view.now = nowEpochSeconds();
     const auto* row = model->selectResetRow(source == card ? layout.hit(point.x, point.y) : Hit{});
     const bool busy = model->view.resetting || [self fetchingRow:row];
     const auto items = fromStatusItem ? buildTrayContextMenu(cardPanel.visible, model->config.compact, model->config.taskbar)
-                                      : buildWidgetContextMenu(model->config.compact, row, busy, model->config.taskbar);
+                                      : buildWidgetContextMenu(model->config.compact, row, busy, model->config.taskbar,
+                                                               model->view.now);
     menuLayout = buildPopupMenuLayout(items, model->view.light, 2.f);
     menuLayout.glass = false;
     auto view = [[QuickMenuView alloc] initWithFrame:NSMakeRect(0, 0, menuLayout.width, menuLayout.height)];
