@@ -120,6 +120,9 @@ void checkToolbarPointer(WidgetTestMacApp* app) {
     auto card = (NSView*)app->card;
     auto bar = card;
     const auto detail = actionPoint(app->layout, Action::Detail);
+    click(card, actionPoint(app->layout, Action::Freshness));
+    [app arrange];
+    require(app->statusPanel.visible, "a layout tick preserves explicit sync feedback");
     hover(card, detail);
     if (app->statusPanel.visible || NSCursor.currentCursor != NSCursor.arrowCursor)
         throw std::runtime_error("account hover must keep the pinned header with an arrow cursor");
@@ -271,7 +274,7 @@ void checkWidgetControls() {
     auto effect = (NSVisualEffectView*)container.subviews.firstObject;
     if (![effect isKindOfClass:[NSVisualEffectView class]] || effect.material != NSVisualEffectMaterialPopover ||
         effect.blendingMode != NSVisualEffectBlendingModeBehindWindow || effect.state != NSVisualEffectStateActive ||
-        !container.layer.masksToBounds || container.layer.cornerRadius != 16 || app->layout.glass)
+        !container.layer.masksToBounds || container.layer.cornerRadius != 14 || app->layout.glass)
         throw std::runtime_error("Normal widget must draw a single clipped native glass surface");
     auto surface = (NSView*)app->card;
     if (container.subviews.lastObject != surface || !NSEqualRects(surface.frame, container.bounds) ||
@@ -410,7 +413,9 @@ void checkMenuBarFlyout(bool alwaysOnTop) {
     WidgetFixture fixture;
     auto app = fixture.app;
     app->model->config.alwaysOnTop = alwaysOnTop;
-    app->model->config.rows.front().quota.windows = {{"Gemini 5h", 28, 0}, {"Claude Wk", 90, 0}};
+    auto& quota = app->model->config.rows.front().quota;
+    quota.windows = {{"Gemini 5h", 28, 0}, {"Claude Wk", 90, 0}};
+    quota.fetchedEpoch = nowEpochSeconds();
     fixture.launch();
     auto button = app->statusItem.button;
     auto panel = app->cardPanel;
@@ -423,7 +428,14 @@ void checkMenuBarFlyout(bool alwaysOnTop) {
         NSImage* strip = button.image;
         [app updateStatusItem];
         require(button.image == strip, "unchanged quota reuses the Retina strip");
-        auto& used = app->model->config.rows.front().quota.windows.front().usedPercent;
+        quota.fetchedEpoch = nowEpochSeconds() - 901;
+        [app updateStatusItem];
+        require(NSEqualSizes(button.image.size, NSMakeSize(58, 22)), "stale strip reserves six points for the status dot");
+        quota.fetchedEpoch = nowEpochSeconds();
+        [app updateStatusItem];
+        require(NSEqualSizes(button.image.size, NSMakeSize(52, 22)), "fresh quota removes the status dot");
+        strip = button.image;
+        auto& used = quota.windows.front().usedPercent;
         const auto previous = used;
         used = 100;
         [app updateStatusItem];
@@ -465,7 +477,7 @@ void checkMenuBarFlyout(bool alwaysOnTop) {
             NSStringFromRect(panel.frame), NSStringFromRect(anchor), NSStringFromRect(work)];
         throw std::runtime_error(reason.UTF8String);
     }
-    for (const auto point : {NSMakePoint(25, 5), actionPoint(app->layout, Action::Detail)}) {
+    for (const auto point : {NSMakePoint(25, 26), actionPoint(app->layout, Action::Detail)}) {
         require(app->layout.togglesOnDoubleClick(point.x, point.y, Face::Gadget), "double-click fixture must hit the card");
         click(app->card, point, 2);
         require(panel.visible && app->model->view.barFlyout && app->model->config.displayStyle() == DisplayStyle::Taskbar,
@@ -473,8 +485,11 @@ void checkMenuBarFlyout(bool alwaysOnTop) {
     }
     [NSWorkspace.sharedWorkspace.notificationCenter postNotificationName:NSWorkspaceDidWakeNotification object:nil];
     require(panel.visible && panel.level == NSStatusWindowLevel, "wake must retain the anchored flyout level");
+    click(app->card, actionPoint(app->layout, Action::Freshness));
+    require(app->statusPanel.visible, "flyout has visible sync feedback before Escape");
     escape(app->card);
-    require(!panel.visible && !app->model->view.barFlyout, "Escape dismisses the anchored card");
+    require(!panel.visible && !app->model->view.barFlyout && !app->statusPanel.visible,
+            "Escape dismisses the anchored card and its status");
     [app activate:{Action::Settings, -1, {}}];
     require(panel.visible && panel.level == NSStatusWindowLevel && app->model->view.face == Face::Settings,
             "Settings opens at the anchored level while docked");
@@ -633,6 +648,8 @@ void checkResetMenu() {
                         app->statusPanel.visible == !expected.empty(),
                     "dismissal or rejection closes the menu without spending a credit and only rejection shows status");
             if (!expected.empty()) {
+                [app arrange];
+                require(app->statusPanel.visible, "layout preserves reset feedback until the next pointer event");
                 auto status = (DrawingView*)app->statusPanel.contentView;
                 require(std::ranges::any_of(status->drawing->items, [&](const Item& item) {
                             return item.mark == Mark::Text && item.text == expected;

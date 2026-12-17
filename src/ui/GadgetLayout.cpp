@@ -167,8 +167,9 @@ struct GadgetBuilder : Builder {
         const QuotaWindow* week = nullptr;
         for (const auto& w : row.quota.windows) {
             if (!pool.empty() && quotaPool(w.name) != pool) continue;
-            if (quotaPeriod(w.name) == QuotaPeriod::FiveHour) five = &w;
-            if (quotaPeriod(w.name) == QuotaPeriod::Weekly) week = &w;
+            const auto period = quotaPeriod(w.name);
+            if (period == QuotaPeriod::FiveHour) five = &w;
+            if (period == QuotaPeriod::Weekly) week = &w;
         }
         const auto metric = [&](const QuotaWindow& w, std::wstring_view label, float top) {
             text({55, top, 18, 16}, label, 10.5f, Ink::SecondaryText).mono = true;
@@ -177,14 +178,13 @@ struct GadgetBuilder : Builder {
             text({out.width - 12 - 64, top, 64, 16}, formatCountdown(w.resetEpoch, v.now), 10, Ink::SecondaryText,
                  false, Align::Right).mono = true;
         };
-        if (five && week) {
-            metric(*five, L"5h", y);
-            metric(*week, L"Wk", y + 16);
-        } else if (five || week) metric(*limit, five ? L"5h" : L"Wk", y + 8);
-        else {
+        if (quotaPeriod(limit->name) == QuotaPeriod::Other) {
             text({55, y, 137, 16}, quotaWindowLabel(limit->name), 10.5f, Ink::SecondaryText);
             metric(*limit, {}, y + 16);
+            return;
         }
+        if (five) metric(*five, L"5h", week ? y : y + 8);
+        if (week) metric(*week, L"Wk", five ? y + 16 : y + 8);
     }
     void divider(float y, float inset = 12) {
         add(Mark::Hairline, {inset, y, out.width - 2 * inset, 1}, Ink::Divider);
@@ -216,9 +216,14 @@ struct GadgetBuilder : Builder {
             y += 6;
             add(Mark::Reset, {55, y + 2, 10, 10}, Ink::SecondaryText);
             const auto count = std::to_wstring(active.count) + (active.count == 1 ? L" reset" : L" resets");
-            text({69, y, active.earliestExpiry ? 54.f : right - 69, 14}, count, 9.5f, Ink::SecondaryText);
-            if (active.earliestExpiry)
-                detailText({right - 65, y, 65, 14}, active.expiryText(v.now), 9.5f, active.expiringSoon);
+            const auto countIndex = out.items.size();
+            text({69, y, right - 69, 14}, count, 9.5f, Ink::SecondaryText);
+            if (const auto expiry = active.expiryText(v.now); !expiry.empty()) {
+                auto& detail = detailText({0, y, 0, 14}, expiry, 9.5f, active.expiringSoon);
+                detail.rect.w = std::min(65.f, std::ceil(measureGadgetText(detail).width));
+                detail.rect.x = right - detail.rect.w;
+                out.items[countIndex].rect.w -= detail.rect.w + 4;
+            }
             y += 14;
         }
         if (limits.claude) {

@@ -32,11 +32,11 @@ NSPoint menuOrigin(NSPoint anchor, NSRect work, const Layout& menu, NSWindow* co
 - (void)hideStatus {
     if (statusPanel.visible) hideChild(statusPanel);
 }
-- (void)pointerChanged {
-    [self pointerChangedAt:NSEvent.mouseLocation];
-}
 - (void)pointerChangedAt:(NSPoint)mouse {
     [self hideStatus];
+    [self updatePointerAt:mouse];
+}
+- (void)updatePointerAt:(NSPoint)mouse {
     if (menuPanel.visible || !cardPanel.visible || card->moved || closing) {
         card.toolTip = nil;
         return;

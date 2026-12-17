@@ -125,6 +125,7 @@ using namespace qg;
 - (void)dismissFlyout {
     if (!model->config.taskbar || (!model->view.barFlyout && model->view.face != Face::Settings) ||
         model->view.signingIn || card->trackingPress) return;
+    [self hideStatus];
     model->view.barFlyout = false;
     [self activate:{Action::Done, -1, {}}];
 }
@@ -211,7 +212,7 @@ using namespace qg;
         } else if (!anchored && cardPanel.visible) [cardPanel orderOut:nil];
     }
     [self monitorClicks:anchored || menuPanel.visible];
-    [self pointerChanged];
+    [self updatePointerAt:NSEvent.mouseLocation];
 }
 - (void)setCardVisible:(BOOL)visible {
     if (model->config.taskbar && statusItem) {
@@ -255,6 +256,7 @@ using namespace qg;
 }
 - (void)applicationDidResignActive:(NSNotification*)notification {
     (void)notification;
+    [self hideStatus];
     [self hideQuickMenu];
     [self dismissFlyout];
 }

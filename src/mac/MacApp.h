@@ -74,7 +74,7 @@ Layout cardLayout(const AppConfig& config, const View& state);
 @interface MacApp (Overlays)
 - (void)monitorClicks:(BOOL)enabled;
 - (void)hideStatus;
-- (void)pointerChanged;
+- (void)updatePointerAt:(NSPoint)mouse;
 - (void)pointerChangedAt:(NSPoint)mouse;
 - (BOOL)fetchingRow:(const qg::AccountRow*)row;
 - (void)quickMenu:(NSEvent *)event inView:(NSView *)source;

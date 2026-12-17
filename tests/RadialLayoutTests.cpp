@@ -90,6 +90,27 @@ double contrast(uint32_t first, uint32_t second) {
     return (light + .05) / (dark + .05);
 }
 
+void mixedWindowTests() {
+    AppConfig cfg;
+    auto& quota = cfg.rows.emplace_back().quota;
+    View view;
+    view.now = quota.fetchedEpoch = 1000;
+    for (const auto name : {"5h", "Week"}) {
+        quota.windows = {{name, 20, view.now + 3600}, {"Day", 80, view.now + 7200}};
+        const auto daily = makeLayout(cfg, view);
+        const auto& value = textItem(daily, L"20%");
+        require(textItem(daily, L"Day").rect.y < value.rect.y && textItem(daily, L"2h00m").rect.y == value.rect.y &&
+                    std::ranges::none_of(daily.items, [&](const Item& item) {
+                        return item.rect.y == value.rect.y && (item.text == L"5h" || item.text == L"Wk");
+                    }), "a limiting Day window keeps its own name, percentage and countdown");
+        quota.windows.back().usedPercent = 10;
+        const auto standard = makeLayout(cfg, view);
+        const auto& label = textItem(standard, std::string_view(name) == "5h" ? L"5h" : L"Wk");
+        require(label.rect.y == textItem(standard, L"80%").rect.y && label.rect.y == textItem(standard, L"1h00m").rect.y,
+                "a limiting standard window shows its own value and countdown");
+    }
+}
+
 void savedResetExpiryTests() {
     AppConfig cfg;
     View view;
@@ -146,6 +167,16 @@ void savedResetExpiryTests() {
                     (light ? contrast(0xdcdddf, *warning.rgb) >= 4.5 : *warning.rgb == 0xfbbf24) &&
                     buildResetConfirmation(row, view.now).at(1).label == L"Reset to 100%? · exp. 14h05m",
                 "a partial expiry updates the badge, singular label, warning, menu and confirmation together");
+        q.savedResets = 123456;
+        q.resetExpiries = {view.now + 540};
+        const auto large = makeLayout(cfg, view);
+        const auto& many = textItem(large, L"123456 resets");
+        const auto& shortExpiry = textItem(large, L"exp. 9m");
+        require(measureGadgetText(many).width <= many.rect.w &&
+                    many.rect.x + many.rect.w + 4 <= shortExpiry.rect.x &&
+                    shortExpiry.rect.x + shortExpiry.rect.w == large.width - 12,
+                "a large count uses the space before a short right-aligned expiry");
+        q.savedResets = 2;
         q.resetExpiries = {view.now - 1, view.now, expiry};
         require(buildWidgetContextMenu(false, &row, false, false, view.now) == buildWidgetContextMenu(false),
                 "expired credits remove the reset action and its separator even with surplus dates");
@@ -423,7 +454,7 @@ void renderedInkContrast(bool light) {
     target->SetDpi(120, 120);
     drawCard(idle);
     const auto idlePixels = pixels();
-    view.setPointer({Action::Detail, 0});
+    view.setPointer({Action::Detail, 0, {}});
     auto hovered = makeLayout(config, view);
     drawCard(hovered);
     require(idlePixels == pixels(), "hover leaves every rendered card pixel unchanged at 125% scaling");
@@ -678,6 +709,7 @@ void freshnessTests() {
 }
 
 void compactLimitTests() {
+    mixedWindowTests();
     savedResetExpiryTests();
     AppConfig cfg;
     View view;
@@ -711,7 +743,7 @@ void compactLimitTests() {
             textItem(normal, L"6%").rect.x == textItem(normal, L"74%").rect.x &&
             textItem(normal, L"orbit@example.com").size == 9.5f, "Antigravity has one nested Claude mini-row");
     auto focusView = view;
-    focusView.focus = {Action::Detail, 2};
+    focusView.focus = {Action::Detail, 2, {}};
     const auto keyboard = makeLayout(cfg, focusView);
     const auto outline = std::ranges::find(keyboard.items, Mark::Outline, &Item::mark);
     require(outline != keyboard.items.end() &&
@@ -761,7 +793,7 @@ void compactLimitTests() {
         const auto first = makeTaskbarLayout(mixed, narrow);
         require(first.width == 144 && textItem(first, L"9%").rect.w == 14 && first.hit(91, 15).index == 1 && first.hit(92, 15).action != Action::Detail,
                 "two one-digit accounts fit exactly");
-        narrow.focus = {Action::Detail, 2};
+        narrow.focus = {Action::Detail, 2, {}};
         const auto focused = makeTaskbarLayout(mixed, narrow);
         require(focused.scroll == 92 && focused.hit(10, 15).index == 2 && textItem(focused, L"100%").rect.w == 27,
                 "keyboard focus reveals the entire wider slot");

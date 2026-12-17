@@ -116,7 +116,7 @@ Layout cardLayout(const AppConfig& config, const View& state) {
 - (void)mouseExited:(NSEvent*)event {
     (void)event;
     [NSCursor.arrowCursor set];
-    [app pointerChanged];
+    [app pointerChangedAt:NSEvent.mouseLocation];
 }
 - (void)rightMouseDown:(NSEvent*)event { [app quickMenu:event inView:self]; }
 - (void)mouseDown:(NSEvent*)event {
@@ -158,7 +158,7 @@ Layout cardLayout(const AppConfig& config, const View& state) {
         if (!moved && std::abs(dx) <= 4 && std::abs(dy) <= 4) return;
         moved = true;
         [self.window setFrameOrigin:NSMakePoint(originAtPress.x + dx, originAtPress.y + dy)];
-        [owner pointerChanged];
+        [owner pointerChangedAt:NSEvent.mouseLocation];
     } else [self mouseMoved:event];
 }
 - (void)mouseUp:(NSEvent*)event {
@@ -229,7 +229,7 @@ Layout cardLayout(const AppConfig& config, const View& state) {
     const auto step = event.hasPreciseScrollingDeltas ? 1.f : across ? compactPitch : 12.f;
     owner->model->view.scrollBy(-delta * step, across, drawing->maxScroll);
     [owner arrange];
-    [owner pointerChanged];
+    [owner pointerChangedAt:NSEvent.mouseLocation];
 }
 - (void)viewDidChangeEffectiveAppearance {
     [super viewDidChangeEffectiveAppearance];
