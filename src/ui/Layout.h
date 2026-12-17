@@ -74,6 +74,8 @@ struct Hit {
     Action action = Action::Surface;
     int index = -1;
     std::wstring_view tip;
+    bool movable() const { return action == Action::Surface || action == Action::Detail; }
+    bool sameTarget(const Hit& other) const { return action == other.action && index == other.index; }
     bool operator==(const Hit&) const = default;
 };
 
@@ -82,7 +84,8 @@ struct View {
     Face face = Face::Gadget;
     bool light = false, signingIn = false, hovered = false;
     Action hoveredAction = Action::Surface, pressedAction = Action::Surface;
-    int hoveredIndex = -1, pressedIndex = -1, hoveredRow = -1;
+    int hoveredIndex = -1, pressedIndex = -1;
+    int hoveredRow() const { return face == Face::Gadget && hoveredAction == Action::Detail ? hoveredIndex : -1; }
     bool setPointer(Hit target, Hit down = {});
     std::wstring_view tooltip(Hit target) const;
     void setFace(Face next);

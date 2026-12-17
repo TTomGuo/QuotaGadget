@@ -11,20 +11,12 @@ namespace {
 std::tm localTime(int64_t epoch) {
     std::tm local{};
 #ifdef _WIN32
-    if (epoch > 0) localtime_s(&local, &epoch);
+    if (epoch > 0 && localtime_s(&local, &epoch) != 0) return {};
 #else
     const time_t seconds = epoch;
-    if (epoch > 0) localtime_r(&seconds, &local);
+    if (epoch > 0 && !localtime_r(&seconds, &local)) return {};
 #endif
     return local;
-}
-std::wstring dateText(const std::tm& time) {
-    wchar_t month[32]{};
-    if (!time.tm_mday || !std::wcsftime(month, std::size(month), L"%b", &time)) return {};
-    std::wstring date(month);
-    date += L' ';
-    appendNumber(date, time.tm_mday);
-    return date;
 }
 std::wstring percent(const QuotaWindow& window) {
     auto label = std::to_wstring(remainingPercent(window));
@@ -109,8 +101,6 @@ struct PoolLimits {
         : primaryPool(row.account.provider == ProviderKind::Antigravity ? "Gemini" : ""),
           primary(limiting(row.quota, primaryPool)),
           claude(primaryPool.empty() ? nullptr : limiting(row.quota, "Claude")) {}
-
-    bool claudeLow() const { return claude && remainingPercent(*claude) <= 20; }
 };
 
 struct GadgetBuilder : Builder {
@@ -300,8 +290,10 @@ struct GadgetBuilder : Builder {
         const Rect value{gauge.x + gauge.w + 4, 0, valueWidth(limit), out.height};
         ring(row, limit, gauge, menu ? 2.f : 2.2f, menu ? 8.f : 10.f, true,
              menu ? 0 : activeSavedResets(row, v.now).count);
-        if (limits.claudeLow())
-            stripDot(gauge.x + gauge.w - 5, gauge.y, quotaGradient(v.light, remainingPercent(*limits.claude) / 100.f));
+        if (limits.claude) {
+            const int left = remainingPercent(*limits.claude);
+            if (left <= 20) stripDot(gauge.x + gauge.w - 5, gauge.y, quotaGradient(v.light, left / 100.f));
+        }
         if (!limit) {
             const bool unavailable = !q.windows.empty() || q.fetchedEpoch || !q.error.empty();
             text(value, unavailable ? L"!" : L"…", 11, Ink::SecondaryText, true, Align::Left);
@@ -375,7 +367,7 @@ struct GadgetBuilder : Builder {
             slot.x -= out.scroll;
             if (slot.x < left || (slot.x > left && slot.x + slot.w > left + available)) continue;
             out.viewport.w += slot.w;
-            const bool hot = static_cast<int>(i) == v.hoveredRow;
+            const bool hot = static_cast<int>(i) == v.hoveredRow();
             if (hot) box({slot.x, 2, slot.w, 26}, Ink::Tonal, 12);
             const auto& row = cfg.rows[i];
             stripAccount(row, PoolLimits(row), {slot.x + stripInset, 5, 20, 20}, false, hot);
@@ -515,7 +507,17 @@ ActiveSavedResets activeSavedResets(const AccountRow& row, int64_t now) {
 
 std::wstring ActiveSavedResets::expiryText(int64_t now) const {
     if (!earliestExpiry) return {};
-    return L"exp. " + (expiringSoon ? formatCountdown(*earliestExpiry, now) : dateText(localTime(*earliestExpiry)));
+    if (expiringSoon) return L"exp. " + formatCountdown(*earliestExpiry, now);
+    const auto local = localTime(*earliestExpiry);
+    wchar_t date[32]{};
+    if (local.tm_mday && std::wcsftime(date, std::size(date), L"exp. %b ", &local)) {
+        std::wstring text(date);
+        appendNumber(text, local.tm_mday);
+        return text;
+    }
+    // The Windows CRT's local calendar ends before the provider's ISO date range.
+    const auto utc = formatIsoTimestamp(*earliestExpiry);
+    return utc.empty() ? std::wstring{} : L"exp. " + utf8ToWide(utc.substr(5, 5));
 }
 
 bool canUseSavedReset(const AccountRow& row, const ActiveSavedResets& active) {
@@ -545,8 +547,9 @@ MenuItems buildResetConfirmation(const AccountRow& row, int64_t now) {
     for (const auto* part : {&quota.tier, &quota.email})
         if (!part->empty()) account += L" · " + utf8ToWide(*part);
     const auto active = activeSavedResets(row, now);
-    auto summary = active.earliestExpiry ? L"Reset to 100%? · " + active.expiryText(now)
-                                       : L"Reset quota to 100%? (" + std::to_wstring(active.count) + L" saved)";
+    const auto expiry = active.expiryText(now);
+    auto summary = expiry.empty() ? L"Reset quota to 100%? (" + std::to_wstring(active.count) + L" saved)"
+                                  : L"Reset to 100%? · " + expiry;
     return {{Action::Surface, std::move(account)}, {Action::Surface, std::move(summary)},
             {Action::Surface, {}}, {Action::ConfirmReset, L"Confirm Reset", Mark::Check},
             {Action::CancelReset, L"Cancel", Mark::Close}};

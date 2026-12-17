@@ -400,9 +400,7 @@ void GadgetWindow::keyboard(HWND window, WPARAM key, bool shift, bool alt) {
             stops.push_back(r.hit);
         }
         if (stops.empty()) return;
-        const auto it = std::ranges::find_if(stops, [&](Hit h) {
-            return h.action == action && h.index == current.index;
-        });
+        const auto it = std::ranges::find_if(stops, [&](const Hit& h) { return h.sameTarget(current); });
         const auto count = static_cast<int>(stops.size());
         int i = static_cast<int>(it - stops.begin());
         if (key == VK_HOME) i = 0;
@@ -417,7 +415,7 @@ void GadgetWindow::keyboard(HWND window, WPARAM key, bool shift, bool alt) {
     }
 
     const auto found = std::ranges::find_if(drawing.regions, [&](const Region& r) {
-        return r.hit.action == state.focus.action && r.hit.index == state.focus.index;
+        return r.hit.sameTarget(state.focus);
     });
     if (found == drawing.regions.end()) return;
     auto r = found->rect;
@@ -440,9 +438,6 @@ void GadgetWindow::keyboard(HWND window, WPARAM key, bool shift, bool alt) {
     }
 }
 
-bool GadgetWindow::movable(Action action) const {
-    return action == Action::Surface || action == Action::Detail;
-}
 void GadgetWindow::mouseMove(HWND targetWindow, LPARAM lp) {
     const bool strip = targetWindow == taskbarHwnd;
     auto& state = strip ? stripView : model.view;
@@ -466,7 +461,7 @@ void GadgetWindow::mouseMove(HWND targetWindow, LPARAM lp) {
         return;
     }
     updatePointer(hit(lp, targetWindow), false, targetWindow);
-    if (!movable(pressed.action) && pressed.action != Action::ReorderAccount) return;
+    if (!pressed.movable() && pressed.action != Action::ReorderAccount) return;
     POINT p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
     ClientToScreen(targetWindow, &p);
     if (!moved && (std::abs(dips(p.x - start.x, targetWindow)) > 4 || (!strip && std::abs(dips(p.y - start.y, targetWindow)) > 4))) {
@@ -489,7 +484,7 @@ void GadgetWindow::mouseMove(HWND targetWindow, LPARAM lp) {
         const POINT pos = resolveTaskbarPosition(tb, taskbarDockWidth(taskbarLayout, taskbarDpi), h, attachedToTaskbar, offset);
         SetWindowPos(taskbarHwnd, attachedToTaskbar ? HWND_TOP : HWND_TOPMOST, pos.x, pos.y, 0, 0,
                      SWP_NOSIZE | SWP_NOACTIVATE);
-    } else if (movable(pressed.action)) {
+    } else if (pressed.movable()) {
         SetWindowPos(hwnd, nullptr, atPress.left + p.x - start.x, atPress.top + p.y - start.y, 0, 0,
                      SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
     }
@@ -503,19 +498,19 @@ void GadgetWindow::mouseUp(HWND targetWindow, LPARAM lp) {
     const bool inside = Rect{0, 0, drawing.width, drawing.height}.contains(
         dips(GET_X_LPARAM(lp), targetWindow), dips(GET_Y_LPARAM(lp), targetWindow));
     if (!inside) state.hovered = false;
-    const bool savePosition = moved && (strip || movable(pressed.action));
+    const bool savePosition = moved && (strip || pressed.movable());
     const bool taskbarSave = savePosition && strip;
     const bool slider = pressed.action == Action::SetOpacity;
     if (slider) {
         model.dragOpacity(dips(GET_X_LPARAM(lp), targetWindow));
         model.finishOpacity(true);
     } else if (model.view.reorder.dragging()) {
-        model.view.reorder.move(dips(GET_Y_LPARAM(lp), targetWindow) - layout.cards.front().y, grabOffset, steadyMillis());
         const auto now = steadyMillis();
+        model.view.reorder.move(dips(GET_Y_LPARAM(lp), targetWindow) - layout.cards.front().y, grabOffset, now);
         model.commitAccountReorder(now);
         animationFrame(now);
     }
-    const bool click = inside && !slider && !moved && released.action == pressed.action && released.index == pressed.index;
+    const bool click = inside && !slider && !moved && released.sameTarget(pressed);
     if (taskbarSave) {
         RECT r{};
         const auto tb = getTaskbarBounds();
@@ -526,7 +521,7 @@ void GadgetWindow::mouseUp(HWND targetWindow, LPARAM lp) {
     releasePointer();
     if (click) {
         releaseWindow = targetWindow;
-        if (strip && (released.action == Action::Detail || released.action == Action::Surface)) released.action = Action::ToggleFlyout;
+        if (strip && released.movable()) released.action = Action::ToggleFlyout;
         releasePoint = lp;
         activate(released);
         // Most actions already consumed the release in rebuildLayout().

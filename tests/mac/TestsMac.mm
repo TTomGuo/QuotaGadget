@@ -160,7 +160,7 @@ void checkToolbarPointer(WidgetTestMacApp* app) {
     const auto refresh = actionPoint(app->layout, Action::Refresh);
     const auto menuBar = actionPoint(app->layout, Action::ModeTaskbar);
     hover(card, actionPoint(app->layout, Action::Detail));
-    if (app->statusPanel.visible || card.toolTip || app->model->view.hoveredRow != 0)
+    if (app->statusPanel.visible || card.toolTip || app->model->view.hoveredRow() != 0)
         throw std::runtime_error("Compact account hover must highlight the row without opening a panel");
     hover(card, refresh);
     if (![card.toolTip isEqualToString:@"Refresh"] || app->statusPanel.visible ||

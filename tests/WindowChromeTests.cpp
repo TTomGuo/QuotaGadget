@@ -237,10 +237,10 @@ void windowChrome() {
         require(ownedWindows() == beforeHover && !card.flyoutOpen(), "strip hover neither creates nor shows a popup");
     };
     hoverWithoutPopup(popup.hwnd, at(25));
-    require(card.model.view.hoveredRow == 0, "Compact hover highlights the account");
+    require(card.model.view.hoveredRow() == 0, "Compact hover highlights the account");
     for (auto target : {inlineRefresh, inlineTaskbar, inlineRefresh}) {
         hoverWithoutPopup(popup.hwnd, target);
-        require(card.model.view.hoveredRow == -1 && card.model.view.hoveredAction == card.hit(target).action,
+        require(card.model.view.hoveredRow() == -1 && card.model.view.hoveredAction == card.hit(target).action,
                 "Compact control hover clears the account highlight");
     }
     card.model.options.isolated = false;
@@ -493,7 +493,7 @@ void windowChrome() {
         SendMessageW(popup.hwnd, WM_LBUTTONUP, 0, dockPoint);
         require(card.model.config.taskbar && card.model.config.displayStyle() == DisplayStyle::Taskbar &&
                     card.taskbarHwnd != nullptr && IsWindow(card.taskbarHwnd) &&
-                    !IsWindowVisible(popup.hwnd) && card.taskbarLayout.height == 30 && card.movable(Action::Surface),
+                    !IsWindowVisible(popup.hwnd) && card.taskbarLayout.height == 30 && card.taskbarLayout.hit(25, 15).movable(),
                 "switching to Taskbar hides the floating card and creates the horizontally draggable taskbar strip");
         require(SendMessageW(card.taskbarHwnd, WM_MOUSEACTIVATE, 0, 0) == MA_ACTIVATE,
                 "clicking the taskbar strip permits keyboard focus");
@@ -506,7 +506,7 @@ void windowChrome() {
         const auto stripAt = [&](float x) { return MAKELPARAM(card.pixels(x, card.taskbarHwnd), card.pixels(21, card.taskbarHwnd)); };
         const LONG restWidth = stripWidth();
         hoverWithoutPopup(card.taskbarHwnd, stripAt(25));
-        require(card.stripView.hoveredRow == 0 && stripWidth() > restWidth, "Taskbar hover highlights and reveals controls");
+        require(card.stripView.hoveredRow() == 0 && stripWidth() > restWidth, "Taskbar hover highlights and reveals controls");
         hoverWithoutPopup(card.taskbarHwnd, stripAt(card.taskbarLayout.width - 36));
         hoverWithoutPopup(card.taskbarHwnd, stripAt(card.taskbarLayout.width - 14));
         SendMessageW(card.taskbarHwnd, WM_MOUSELEAVE, 0, 0);

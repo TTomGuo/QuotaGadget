@@ -44,7 +44,7 @@ void hoveredAccountRows() {
         const auto idle = makeLayout(config, view);
         require(std::ranges::none_of(idle.items, isHighlight), "idle rows have no hover highlight");
         for (int row = 0; row < 3; ++row) {
-            view.hoveredRow = row;
+            view.setPointer({Action::Detail, row, {}});
             const auto hovered = makeLayout(config, view);
             require(hovered.width == idle.width && hovered.height == idle.height &&
                         hovered.items.size() == idle.items.size() + (compact ? 1 : 0),

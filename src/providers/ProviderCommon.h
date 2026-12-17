@@ -33,7 +33,6 @@ AccountQuota claudeDesktopHistory(CancelToken);
 bool hasAntigravityDesktop();
 bool authenticateAntigravity(const std::wstring& cli, const std::wstring& home, CancelToken);
 bool signInCodex(const std::wstring& cli, const std::wstring& profile, CancelToken);
-using Reply = HttpReply;
 using OAuthRequest = decltype(&httpsRequest);
 std::optional<AccountQuota> fetchCodexCli(const AccountSpec&, const std::wstring& home, CancelToken);
 std::string localCodexEmail(const AccountSpec&, const std::wstring& home);

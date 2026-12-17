@@ -152,7 +152,7 @@ Layout cardLayout(const AppConfig& config, const View& state) {
     } else if (owner->model->view.reorder.dragging() && !drawing->cards.empty()) {
         owner->model->view.reorder.move(p.y - drawing->cards.front().y, grab, steadyMillis());
         [owner arrange];
-    } else if (pressed.action == Action::Detail || pressed.action == Action::Surface) {
+    } else if (pressed.movable()) {
         const NSPoint now = [self.window convertPointToScreen:event.locationInWindow];
         const CGFloat dx = now.x - start.x, dy = now.y - start.y;
         if (!moved && std::abs(dx) <= 4 && std::abs(dy) <= 4) return;
@@ -195,7 +195,7 @@ Layout cardLayout(const AppConfig& config, const View& state) {
     } else {
         const NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
         const Hit hit = drawing->hit(p.x, p.y);
-        if (hit.action == down.action && hit.index == down.index) {
+        if (hit.sameTarget(down)) {
             if (!owner->model->view.barFlyout && event.clickCount == 2 &&
                 drawing->togglesOnDoubleClick(p.x, p.y, owner->model->view.face))
                 [owner activate:{Action::ToggleCompact, -1, {}}];

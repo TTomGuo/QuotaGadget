@@ -371,7 +371,7 @@ void renderedInkContrast(bool light) {
             for (bool hot : {false, true}) {
                 config.setDisplayStyle(bar ? DisplayStyle::Taskbar : DisplayStyle::Compact);
                 view.hovered = hot;
-                view.hoveredRow = hot ? 0 : -1;
+                view.setPointer(hot ? Hit{Action::Detail, 0, {}} : Hit{});
                 config.rows.front().quota.error = "offline";
                 auto strip = makeTaskbarLayout(config, view);
                 const auto& label = textItem(strip, L"100%");
@@ -393,7 +393,7 @@ void renderedInkContrast(bool light) {
         config.rows.front().quota.error.clear();
         config.setDisplayStyle(DisplayStyle::Normal);
         view.hovered = false;
-        view.hoveredRow = -1;
+        view.setPointer({});
     }
 
     view.face = Face::Gadget;
@@ -519,7 +519,7 @@ void requireLayoutTextFit(Measure measure) {
                 textItem(normal, L"9+").mono, "normal percentage, countdown and badge fit their columns");
 
     cfg.compact = true;
-    view.hoveredRow = 0;
+    view.setPointer({Action::Detail, 0, {}});
     const auto compact = checkedLayout();
     const auto& value = textItem(compact, L"100%");
     const auto pill = std::ranges::find_if(compact.items,

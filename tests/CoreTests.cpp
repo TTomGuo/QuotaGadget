@@ -134,12 +134,16 @@ void jsonRoundTrip() {
     require(doc["values"].items()[4].value == std::string("\0\n\xf0\x9f\x92\xab", 6), "JSON escape decoding");
     require(doc["values"].items()[3].value == "-7.50e+21", "unknown number precision");
     require(Json::parse(encoded).dump() == encoded, "DOM round trip");
+    constexpr auto members = R"({"a":false,"a":true,"b":null,"c":[{"d":"text"}]})";
+    const auto parsed = Json::parse(members);
+    require(parsed.dump() == members && parsed["a"].flag() && parsed.contains("b") &&
+                parsed["c"].items().size() == 1 && parsed["c"].items()[0]["d"].text() == "text", "retain member names, duplicates and lookup order");
 }
 void invalidJson() {
     constexpr auto file = "\xef\xbb\xbf{\"key\":[{}]}";
     require(Json::parseFileBytes(file)["key"].items().size() == 1, "file-backed JSON accepts the UTF-8 BOM");
     rejects([&] { Json::parse(file); }, "wire JSON must not accept file-only prefixes");
-    for (auto* bad : {"01", "1.", "-.5", "1E", "null true", "[1,]", "{\"a\":1,}", "\"\\udc00\"", "\"\\ud800!\"",
+    for (auto* bad : {"01", "1.", "-.5", "1E", "null true", "nul", "falsex", "truE", "[1,]", "{\"a\":1,}", "\"\\udc00\"", "\"\\ud800!\"",
                       "\"\xc0\x80\"", "\"\xed\xa0\x80\""})
         rejects([&] { Json::parse(bad); }, "accepted malformed JSON");
     for (int depth : {127, 128, 129}) {

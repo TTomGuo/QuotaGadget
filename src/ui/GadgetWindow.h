@@ -7,8 +7,6 @@
 
 namespace qg {
 
-namespace test { void windowChrome(); }
-
 class GadgetWindow {
 public:
     explicit GadgetWindow(AppOptions);
@@ -100,7 +98,6 @@ private:
     void cancelDrag();
     void moveRow(float clientY);
     void keyboard(HWND, WPARAM key, bool shift, bool alt);
-    bool movable(Action) const;
     void mouseMove(HWND window, LPARAM);
     void mouseUp(HWND window, LPARAM);
     void releasePointer();

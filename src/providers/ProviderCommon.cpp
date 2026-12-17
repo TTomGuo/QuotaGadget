@@ -8,8 +8,7 @@ namespace qg {
 
 bool sameAccountEmail(const std::string& a, const std::string& b) {
 #ifdef __APPLE__
-    return !a.empty() && std::equal(a.begin(), a.end(), b.begin(), b.end(),
-                                    [](char l, char r) { return provider::lowerAscii(l) == provider::lowerAscii(r); });
+    return !a.empty() && std::ranges::equal(a, b, {}, provider::lowerAscii, provider::lowerAscii);
 #else
     return !a.empty() && !b.empty() &&
            CompareStringOrdinal(utf8ToWide(a).c_str(), -1, utf8ToWide(b).c_str(), -1, TRUE) == CSTR_EQUAL;

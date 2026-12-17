@@ -44,11 +44,7 @@ struct SettingsBuilder : Builder {
         add(Mark::Grip, {20, r.y + 6, 16, 22}, hot ? Ink::Primary : Ink::Secondary);
         add(providerMark(row.account.provider), {43, r.y + 9, 16, 16});
         text({67, r.y, 169, 34}, utf8ToWide(shortAccountLabel(cfg.rows, static_cast<size_t>(i))), 12, Ink::Primary, true);
-#ifdef _WIN32
-        region(r, Action::Account, L"Alt+Up or Alt+Down to reorder · Delete to remove", i);
-#else
         region(r, Action::Account, {}, i);
-#endif
         region({18, r.y + 3, 21, 28}, Action::ReorderAccount, L"Drag to reorder", i);
         destructive({240, r.y + 4, 28, 26}, Action::Remove, i);
     }
@@ -87,7 +83,7 @@ struct SettingsBuilder : Builder {
         box({x - radius, centerY - radius, 2 * radius, 2 * radius}, v.light ? Ink::White : Ink::LightInk, radius);
         region({94, y, 140, 34}, Action::SetOpacity);
     }
-    void togglePill(Rect r, const wchar_t* label, bool on, Action action, float radius, std::wstring_view tip = {}) {
+    void togglePill(Rect r, const wchar_t* label, bool on, Action action, float radius) {
         if (on) {
             const float opacity = down(action) ? .28f : over(action) ? .22f : .16f;
             add(Mark::Box, r, Ink::Accent, radius).opacity = v.light ? opacity - .02f : opacity;
@@ -98,7 +94,7 @@ struct SettingsBuilder : Builder {
             add(Mark::Box, r, over(action) ? Ink::Elevated : idle, radius).opacity = down(action) ? .65f : 1.f;
             text(r, label, 11, Ink::SecondaryText, false, Align::Center);
         }
-        region(r, action, tip);
+        region(r, action);
     }
     void statusRow(float y) {
         box({14, y, 258, statusHeight}, Ink::Tonal, 8);

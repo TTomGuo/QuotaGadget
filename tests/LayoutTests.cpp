@@ -1,8 +1,5 @@
 #include "Test.h"
 #include "ui/Layout.h"
-#ifdef _WIN32
-#include "ui/Overlays.h"
-#endif
 #include <algorithm>
 #include <cmath>
 
@@ -66,6 +63,19 @@ void contextMenuTests() {
     const auto measure = [](const Item& item, float) -> TextExtent {
         return {static_cast<float>(item.text.size()) * 6.5f, item.size};
     };
+    for (size_t labelSize : {1u, 20u, 64u, 320u}) {
+        for (size_t detailSize : {1u, 12u, 64u, 320u}) {
+            const MenuItems items{{Action::UseReset, std::wstring(labelSize, L'L'), Mark::Reset, false,
+                                   std::wstring(detailSize, L'D')}};
+            const auto menu = buildPopupMenuLayout(items, false, 1, -1, measure);
+            const auto& label = menu.items.at(2).rect;
+            const auto& detail = menu.items.at(3).rect;
+            require(menu.width <= 440 && label.w > 0 && detail.w > 0 &&
+                        label.x + label.w + 14 <= detail.x && detail.x + detail.w == menu.width - 14 &&
+                        menu.hit(detail.x, 20).action == Action::UseReset,
+                    "capped menu keeps both text columns inside the action with a clear gap");
+        }
+    }
     const auto model = buildResetConfirmation(row, 0);
     require(model.size() == 5 && model[0].icon == Mark::Box && model[1].icon == Mark::Box &&
                 model[2].label.empty() && model[2].icon == Mark::Box &&
@@ -108,6 +118,33 @@ void contextMenuTests() {
                     "reset icon and text show availability in both themes");
         }
     }
+}
+
+void savedResetBoundaryTests() {
+    AccountRow row;
+    auto& q = row.quota;
+    constexpr int64_t now = 100000;
+    q.savedResets = 3;
+    q.resetExpiries = {now + 86400, now, 0, now + 86399, -1, now};
+    for (int i = 0; i < 6; ++i) {
+        const auto active = activeSavedResets(row, now);
+        require(active.count == 1 && active.earliestExpiry == now + 86399 && active.expiringSoon,
+                "each duplicate expires independently, regardless of order");
+        std::rotate(q.resetExpiries.begin(), q.resetExpiries.begin() + 1, q.resetExpiries.end());
+    }
+    for (int64_t unknown : {-1, 0}) {
+        const auto active = activeSavedResets(row, unknown);
+        require(active.count == 3 && active.earliestExpiry == now && !active.expiringSoon,
+                "unknown clock ignores invalid timestamps and suppresses urgency");
+    }
+    q.savedResets = 1;
+    const auto exhausted = activeSavedResets(row, now);
+    require(!exhausted.count && !exhausted.earliestExpiry && !exhausted.expiringSoon,
+            "surplus expired credits clear both count and date");
+    q.resetExpiries = {parseIsoTimestamp("9999-12-31T23:59:59Z")};
+    const auto detail = activeSavedResets(row, now).expiryText(now);
+    require(detail.starts_with(L"exp. ") && detail.size() > 5,
+            "the last provider timestamp retains a date outside the Windows local calendar");
 }
 
 void savedResetBadgeTests() {
@@ -408,6 +445,7 @@ void layoutTests() {
     require(std::ranges::count(layout.items, utf8ToWide(cfg.rows[0].quota.email), &Item::text) == 1 &&
                 std::ranges::count(layout.items, L"Pro", &Item::text) == 1,
             "account row retains full Unicode identity and tier");
+    savedResetBoundaryTests();
     savedResetBadgeTests();
     contextMenuTests();
     pinnedHeaderTests();

@@ -23,12 +23,8 @@ bool workArea(HMONITOR display, RECT& work) {
 bool windowArea(HWND window, RECT& bounds, RECT& work) {
     return GetWindowRect(window, &bounds) && workArea(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), work);
 }
-bool position(HWND window, HWND z, RECT r, UINT flags) {
-    return SetWindowPos(window, z, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOACTIVATE | flags) != FALSE;
-}
-Hit pixelHit(const Layout& layout, LPARAM point, UINT dpi) {
-    const float scale = 96.0f / dpi;
-    return layout.hit(GET_X_LPARAM(point) * scale, GET_Y_LPARAM(point) * scale);
+void position(HWND window, HWND z, RECT r, UINT flags) {
+    SetWindowPos(window, z, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOACTIVATE | flags);
 }
 ScreenEdges<LONG> edges(RECT rect) {
     return {rect.left, rect.top, rect.right, rect.bottom};
@@ -206,7 +202,8 @@ void PopupMenuWindow::replace(const MenuItems& model) {
 }
 
 int PopupMenuWindow::hit(LPARAM point) const {
-    return pixelHit(layout, point, dpi).index;
+    const float scale = 96.0f / dpi;
+    return layout.hit(GET_X_LPARAM(point) * scale, GET_Y_LPARAM(point) * scale).index;
 }
 
 void PopupMenuWindow::highlight(int index) {

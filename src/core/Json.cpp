@@ -265,36 +265,43 @@ class JsonReader {
         if (!digit()) invalid();
         while (digit()) ++pos;
     }
-    Json node(unsigned depth) {
+    void node(Json& result, unsigned depth) {
         space();
         if (depth > 128) invalid();
         const bool object = take('{');
         if (object || take('[')) {
             const char close = object ? '}' : ']';
-            Json result = object ? Json::object() : Json::array();
+            result.kind = object ? Json::Object : Json::Array;
             space();
-            if (take(close)) return result;
+            if (take(close)) return;
             do {
-                std::string name;
+                auto& child = result.children.emplace_back();
                 if (object) {
                     space();
-                    name = string();
+                    child.name = string();
                     space();
                     if (!take(':')) invalid();
                 }
-                auto& child = result.children.emplace_back(node(depth + 1));
-                child.name = std::move(name);
+                node(child, depth + 1);
                 space();
             } while (take(','));
             if (!take(close)) invalid();
-            return result;
+            return;
         }
-        if (peek() == '"') return Json::str(string());
-        for (auto word : {std::string_view("null"), std::string_view("false"), std::string_view("true")}) {
-            if (input.substr(pos, word.size()) == word) {
-                pos += word.size();
-                return word == "null" ? Json{} : Json::boolean(word == "true");
+        if (peek() == '"') {
+            result.kind = Json::String;
+            result.value = string();
+            return;
+        }
+        static constexpr std::string_view literals[]{"null", "false", "true"};
+        for (const auto word : literals) {
+            if (peek() != word.front() || !input.substr(pos).starts_with(word)) continue;
+            pos += word.size();
+            if (word != "null") {
+                result.kind = Json::Boolean;
+                result.value = word;
             }
+            return;
         }
         size_t start = pos;
         take('-');
@@ -304,16 +311,15 @@ class JsonReader {
             if (!take('-')) take('+');
             digits();
         }
-        Json n;
-        n.kind = Json::Number;
-        n.value = input.substr(start, pos - start);
-        return n;
+        result.kind = Json::Number;
+        result.value = input.substr(start, pos - start);
     }
 
 public:
     explicit JsonReader(std::string_view s) : input(s) {}
     Json read() {
-        Json result = node(0);
+        Json result;
+        node(result, 0);
         space();
         if (pos != input.size()) invalid();
         return result;

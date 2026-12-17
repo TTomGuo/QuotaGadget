@@ -54,13 +54,11 @@ std::wstring_view View::tooltip(Hit target) const {
 }
 
 bool View::setPointer(Hit target, Hit down) {
-    if (down.action != Action::SetOpacity && (target.action != down.action || target.index != down.index)) down = {};
-    const int row = face == Face::Gadget && target.action == Action::Detail ? target.index : -1;
-    if (hoveredAction == target.action && hoveredIndex == target.index && hoveredRow == row &&
+    if (down.action != Action::SetOpacity && !target.sameTarget(down)) down = {};
+    if (hoveredAction == target.action && hoveredIndex == target.index &&
         pressedAction == down.action && pressedIndex == down.index) return false;
     hoveredAction = target.action;
     hoveredIndex = target.index;
-    hoveredRow = row;
     pressedAction = down.action;
     pressedIndex = down.index;
     return true;
@@ -127,7 +125,7 @@ void Builder::control(Rect r, Mark m, Action a, const wchar_t* tip, float angle)
 void Builder::focusRing(const View& v) {
     if (v.focus.action == Action::Surface) return;
     for (const auto& region : out.regions) {
-        if (region.hit.action != v.focus.action || region.hit.index != v.focus.index) continue;
+        if (!region.hit.sameTarget(v.focus)) continue;
         auto r = region.rect;
         const float inset = region.hit.action == Action::Detail ? 1.5f : 0.f;
         r = {r.x + inset, r.y + inset, r.w - 2 * inset, r.h - 2 * inset};
@@ -170,15 +168,17 @@ Hit Layout::hit(float x, float y) const {
 
 bool Layout::togglesOnDoubleClick(float x, float y, Face face) const {
     if (face != Face::Gadget || !Rect{0, 0, width, height}.contains(x, y)) return false;
-    const auto action = hit(x, y).action;
-    return action == Action::Surface || action == Action::Detail;
+    return hit(x, y).movable();
 }
 
 Layout buildPopupMenuLayout(std::span<const MenuItem> items, bool light, float scale, int active,
                             TextMeasureFn measure) {
     constexpr float padding = 5, rowHeight = 28, labelLeft = 30, labelRight = 14;
     constexpr float headerLeft = padding + 8, headerRowHeight = 21;
+    constexpr float maxWidth = 440, detailGap = 14;
     Builder menu(light);
+    menu.out.regions.reserve(items.size());
+    menu.out.items.reserve(1 + 2 * items.size()); // Selection, then typically a glyph and label per row.
     // Reserve the first item for selection so changing it leaves the rest of the layout intact.
     menu.box({}, light ? Ink::Tonal : Ink::Elevated, 7);
     menu.out.glassInk = Ink::MenuGlass;
@@ -207,17 +207,23 @@ Layout buildPopupMenuLayout(std::span<const MenuItem> items, bool light, float s
         const Ink labelInk = accent ? Ink::Accent : (item.action == Action::Surface && !title ? Ink::SecondaryText : Ink::Primary);
         auto& label = menu.text({left, y, 0, height}, item.label, header ? 12.0f : 13.5f, labelInk, title);
         label.rgb = rgb;
-        float width = std::ceil(measure(label, 65536).width);
+        float width = std::max(1.f, std::ceil(measure(label, 65536).width));
         if (!item.detail.empty()) {
-            label.rect.w = width;
+            const auto labelIndex = menu.out.items.size() - 1;
             auto& detail = menu.detailText({0, y, 0, height}, item.detail, 11, item.warning);
-            detail.rect.w = std::ceil(measure(detail, 65536).width);
-            width += 14 + detail.rect.w;
+            // Keep a short expiry intact. Split the available space if both columns overflow.
+            const float space = maxWidth - left - labelRight - detailGap;
+            const float maxDetail = space - std::min(width, space / 2);
+            detail.rect.w = std::clamp(std::ceil(measure(detail, 65536).width), 1.f, maxDetail);
+            width = std::min(width, space - detail.rect.w);
+            menu.out.items[labelIndex].rect.w = width;
+            width += detailGap + detail.rect.w;
         }
-        menu.out.width = std::max(menu.out.width, left + width + (header ? headerLeft : labelRight));
+        const float right = header && item.detail.empty() ? headerLeft : labelRight;
+        menu.out.width = std::max(menu.out.width, left + width + right);
         y += height;
     }
-    menu.out.width = std::min(menu.out.width, 440.0f);
+    menu.out.width = std::min(menu.out.width, maxWidth);
     menu.out.height = y + padding;
     for (auto& region : menu.out.regions) region.rect.w = menu.out.width - 2 * padding;
     for (auto& item : menu.out.items) {

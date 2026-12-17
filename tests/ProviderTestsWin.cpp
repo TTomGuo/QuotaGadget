@@ -13,8 +13,8 @@ int64_t testEpoch() {
     return antigravityEpoch;
 }
 
-provider::Reply fakeOAuth(const wchar_t* host, const std::wstring& path, const std::wstring& headers,
-                          const std::string& body, CancelToken) {
+HttpReply fakeOAuth(const wchar_t* host, const std::wstring& path, const std::wstring& headers,
+                    const std::string& body, CancelToken) {
     const std::wstring_view domain = host;
     if (path == L"/oauth/token") {
         require(domain == L"auth.openai.com", "refresh transport host");
@@ -83,15 +83,12 @@ void desktopHistoryTests() {
     const auto migrated = t.root / L"local/Claude-Data/claude_fixture/plan-usage-history.json";
     const auto credential = joinPath(defaults.profileDir, L".credentials.json");
     writeFileAtomic(credential, "synthetic unreadable credential");
-    struct Locked {
-        HANDLE file;
-        ~Locked() { if (file != INVALID_HANDLE_VALUE) CloseHandle(file); }
-    } locked{CreateFileW(credential.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr)};
-    require(locked.file != INVALID_HANDLE_VALUE, "lock synthetic Claude credentials against readers");
+    KernelHandle locked{CreateFileW(credential.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr)};
+    require(static_cast<bool>(locked), "lock synthetic Claude credentials against readers");
     require(!canImport(defaults) && addDefault(defaults, t.root).error == "Open Claude Desktop to add Claude.",
           "a CLI profile alone cannot add Claude Desktop");
     require(provider::fetchOAuth(defaults, t.root, {}, [](const wchar_t*, const std::wstring&, const std::wstring&,
-                                                       const std::string&, CancelToken) -> provider::Reply {
+                                                       const std::string&, CancelToken) -> HttpReply {
               throw std::runtime_error("unexpected OAuth call for Claude");
           }).error == "Invalid profile", "Claude cannot use the OAuth transport");
     writeFileAtomic(t.root / L"user/.claude.json", R"({"oauthAccount":{"emailAddress":"fixture@example.test"}})");
