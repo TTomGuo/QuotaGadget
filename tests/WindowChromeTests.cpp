@@ -771,6 +771,30 @@ void windowChrome() {
         SendMessageW(strip, WM_CANCELMODE, 0, 0);
         SendMessageW(strip, WM_LBUTTONUP, 0, stripAt(20));
         require(!card.flyoutOpen(), "a late release after cancellation does not toggle");
+        // USER32 can cancel the capture owner synchronously when hiding the active foreground flyout.
+        // Exercise that sequence even if this test process could not claim the foreground.
+        toggle(stripAt(20));
+        SendMessageW(strip, WM_LBUTTONDOWN, MK_LBUTTON, stripAt(20));
+        static bool cancelOnHide;
+        cancelOnHide = false;
+        const auto emulateCancel = +[](HWND window, UINT msg, WPARAM w, LPARAM l) -> LRESULT {
+            if (msg == WM_SHOWWINDOW && !w && GetCapture()) {
+                cancelOnHide = true;
+                SendMessageW(GetCapture(), WM_CANCELMODE, 0, 0);
+            }
+            return GadgetWindow::proc(window, msg, w, l);
+        };
+        const auto previousProc =
+            SetWindowLongPtrW(popup.hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(emulateCancel));
+        require(previousProc != 0, "install the foreground hide sequence");
+        SendMessageW(strip, WM_MOUSEMOVE, MK_LBUTTON, stripAt(25));
+        SetWindowLongPtrW(popup.hwnd, GWLP_WNDPROC, previousProc);
+        require(cancelOnHide && card.captured && card.moved && GetCapture() == strip && !card.flyoutOpen() &&
+                    !card.flyoutHook,
+                "hiding the flyout keeps the strip drag latched");
+        SendMessageW(strip, WM_CANCELMODE, 0, 0);
+        require(!card.captured && !card.moved && GetCapture() != strip,
+                "a later explicit cancel still stops the drag");
         bar.dpi = dpi;
         card.arrange();
         for (WPARAM keyCode : {VK_RETURN, VK_SPACE}) {

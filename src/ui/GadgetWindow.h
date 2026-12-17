@@ -57,6 +57,7 @@ private:
     bool attachedToTaskbar = false;
     bool autoHidden = false;
     bool taskbarTimerActive = false;
+    bool hidingForStripDrag = false;
     bool flyoutActivated = false;
     UniqueHandle<HHOOK, UnhookWindowsHookEx> flyoutHook;
     WPARAM flyoutSession = 0;

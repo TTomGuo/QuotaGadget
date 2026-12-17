@@ -347,6 +347,8 @@ LRESULT GadgetWindow::inputMessage(HWND window, UINT msg, WPARAM wParam, LPARAM 
             activate({Action::Done, -1, {}});
         [[fallthrough]];
     case WM_CANCELMODE:
+        if (strip && hidingForStripDrag) return 0;
+        [[fallthrough]];
     case WM_CAPTURECHANGED:
         if (captured) {
             cancelDrag();

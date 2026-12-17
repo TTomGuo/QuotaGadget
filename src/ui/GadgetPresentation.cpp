@@ -200,7 +200,12 @@ void GadgetWindow::arrange(bool transition) {
         syncTaskbar(true, transition);
         if (!flyoutOpen() || !GetWindowRect(taskbarHwnd, &anchor)) {
             stopWatchingFlyout();
-            if (IsWindowVisible(hwnd)) ShowWindow(hwnd, SW_HIDE);
+            if (IsWindowVisible(hwnd)) {
+                // Hiding a foreground card can synchronously send WM_CANCELMODE to the strip.
+                hidingForStripDrag = moved && captured && GetCapture() == taskbarHwnd;
+                ShowWindow(hwnd, SW_HIDE);
+                hidingForStripDrag = false;
+            }
             return;
         }
     } else if (savedFloatingOrigin || taskbarHwnd || taskbarTimerActive) {
