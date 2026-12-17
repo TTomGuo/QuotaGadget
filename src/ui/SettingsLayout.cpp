@@ -153,7 +153,7 @@ struct SettingsBuilder : Builder {
             const auto idle = action == Action::AutoUpdateApp ? Ink::Tonal : Ink::Track;
             add(Mark::Box, rect, over(action) ? Ink::Elevated : idle, radius).opacity =
                 colors::controlAlpha(down(action));
-            text(rect, label, kLabelSize, Ink::SecondaryText, false, Align::Center);
+            text(rect, label, kLabelSize, over(action) ? Ink::Primary : Ink::SecondaryText, false, Align::Center);
         }
         region(rect, action);
     }

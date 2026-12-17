@@ -13,13 +13,13 @@ struct Swatch {
 };
 
 // Indexed by Ink. Ratios use the same Normal swatches as Pair in Layout.h.
-// Secondary serves icons and the scroll thumb. SecondaryText keeps small Light type above 4.5.
+// Secondary serves icons and the scroll thumb. SecondaryText also has to work on tinted rows.
 constexpr Swatch palette[]{
     {{0xfafbfe, AppConfig::defaultOpacity / 100.f}, {0x16181e, .86f}}, // Glass
     {{0xfbfcfe, .97f}, {0x181a20, .96f}},                              // MenuGlass
     {{0x14171f}, {0xf3f5f8}},                                          // Primary 17.18 / 16.12
     {{0x0f172a, .54f}, {white, .52f}},                                 // Secondary 3.83 / 5.57
-    {{0x0f172a, .69f}, {white, .52f}},                                 // SecondaryText 6.30 / 5.57
+    {{0x0f172a, .69f}, {white, .64f}},                                 // SecondaryText
     {{0x0f172a, .10f}, {0x03060b, .36f}},                              // Track
     {{0x0f172a, .07f}, {white, .07f}},                                 // Divider
     {{white, .92f}, {white, .15f}},                                    // Elevated

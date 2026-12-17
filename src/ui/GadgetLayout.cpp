@@ -137,11 +137,11 @@ struct GadgetBuilder : Builder {
     Item& quotaPercent(Rect rect, const QuotaWindow& window, float size, Align align, bool dim = false) {
         auto& value = text(rect, percent(window), size, Ink::Primary, true, align);
         value.mono = true;
-        value.rgb = quotaGradient(view.light, static_cast<float>(remainingPercent(window)) / 100);
-        if (dim) {
-            // Muted colored ink washes out on light glass. Keep the arc in color.
-            if (view.light) value.rgb.reset();
+        if (dim)
             value.opacity = colors::dimmedQuotaAlpha;
+        else {
+            const auto rgb = quotaGradient(view.light, static_cast<float>(remainingPercent(window)) / 100);
+            value.rgb = view.light ? colors::scaleRgbSevenEighths(rgb) : rgb;
         }
         return value;
     }
@@ -218,8 +218,7 @@ struct GadgetBuilder : Builder {
         }
         const auto metric = [&](const QuotaWindow& window, std::wstring_view label, float top) {
             text({kMetricX, top, labelWidth, kRowHeight}, label, kLabelSize, Ink::SecondaryText).mono = true;
-            auto& value = quotaPercent({valueX, top, percentWidth, kRowHeight}, window, kValueSize, Align::Right);
-            if (view.light) value.rgb = colors::scaleRgbSevenEighths(*value.rgb);
+            quotaPercent({valueX, top, percentWidth, kRowHeight}, window, kValueSize, Align::Right);
             auto& timer = text({out.width - kCardPad - timerWidth, top, timerWidth, kRowHeight},
                                formatCountdown(window.resetEpoch, view.now), kCaptionSize, Ink::SecondaryText,
                                false, Align::Right);
@@ -371,7 +370,7 @@ struct GadgetBuilder : Builder {
         add(Mark::Box, {x, y, kDotSize, kDotSize}, Ink::Primary, kDotSize / 2).rgb = color;
     }
 
-    void stripAccount(const AccountRow& row, const PoolLimits& limits, Rect gauge, bool menu, bool hot = false) {
+    void stripAccount(const AccountRow& row, const PoolLimits& limits, Rect gauge, bool menu) {
         constexpr float menuStroke = 2, stripStroke = 2.2f, menuIcon = 8, stripIcon = 10;
         const auto& quota = row.quota;
         const auto* limit = limits.primary;
@@ -390,11 +389,7 @@ struct GadgetBuilder : Builder {
             return;
         }
         const bool dim = !quota.error.empty() || isQuotaStale(quota, view.now);
-        auto& ink = quotaPercent(value, *limit, kStripText, Align::Left, dim).rgb;
-        if (view.light && ink && (hot || menu || config.taskbar || config.opacity < AppConfig::defaultOpacity)) {
-            // Darken the gradient on translucent system bars and under the hover tint.
-            *ink = colors::scaleRgbSevenEighths(*ink);
-        }
+        quotaPercent(value, *limit, kStripText, Align::Left, dim);
     }
 
     void statusDot(bool hasControls, float controlsX = 0) {
@@ -469,10 +464,13 @@ struct GadgetBuilder : Builder {
             slot.x -= out.scroll;
             if (slot.x < left || (slot.x > left && slot.x + slot.w > left + available)) continue;
             out.viewport.w += slot.w;
-            const bool hot = static_cast<int>(i) == view.hoveredRow();
-            if (hot) box({slot.x, hoverInset, slot.w, height - 2 * hoverInset}, Ink::Tonal, hoverRadius);
+            if (static_cast<int>(i) == view.hoveredRow()) {
+                const Rect pill{slot.x, hoverInset, slot.w, height - 2 * hoverInset};
+                auto& tint = add(Mark::Box, pill, Ink::Tonal, hoverRadius);
+                if (!config.taskbar) tint.opacity = colors::compactHoverAlpha(view.light);
+            }
             const auto& row = config.rows[i];
-            stripAccount(row, PoolLimits(row), {slot.x + stripInset, ringY, kStripRing, kStripRing}, false, hot);
+            stripAccount(row, PoolLimits(row), {slot.x + stripInset, ringY, kStripRing, kStripRing}, false);
         }
         if (config.rows.empty()) {
             out.viewport.w = emptyWidth + 2 * stripInset;
