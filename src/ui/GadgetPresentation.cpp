@@ -20,8 +20,15 @@ bool GadgetWindow::flyoutOpen() const {
     return model.config.taskbar && (model.view.barFlyout || model.view.face == Face::Settings);
 }
 
+void GadgetWindow::stopWatchingFlyout() noexcept {
+    if (watchedFlyout == this) watchedFlyout = nullptr;
+    flyoutHook.close();
+    flyoutActivated = false;
+}
+
 void GadgetWindow::dismissFlyout() {
     if (!flyoutOpen()) return;
+    stopWatchingFlyout();
     model.view.barFlyout = false;
     activate({Action::Done, -1, {}});
 }
@@ -58,6 +65,7 @@ void GadgetWindow::destroyTaskbarWindow() {
 }
 
 void GadgetWindow::stopTaskbarMode() {
+    stopWatchingFlyout();
     if (taskbarTimerActive && hwnd) {
         KillTimer(hwnd, taskbarTimer);
         taskbarTimerActive = false;
@@ -185,6 +193,7 @@ void GadgetWindow::arrange(bool transition) {
         if (!taskbarTimerActive) taskbarTimerActive = SetTimer(hwnd, taskbarTimer, 500, nullptr) != 0;
         syncTaskbar(true, transition);
         if (!flyoutOpen() || !GetWindowRect(taskbarHwnd, &anchor)) {
+            stopWatchingFlyout();
             if (IsWindowVisible(hwnd)) ShowWindow(hwnd, SW_HIDE);
             return;
         }
@@ -256,11 +265,21 @@ void GadgetWindow::arrange(bool transition) {
     } else {
         InvalidateRect(hwnd, nullptr, FALSE);
     }
-    if (anchorToTaskbar && !IsWindowVisible(hwnd)) {
-        ShowWindow(hwnd, SW_SHOW);
-        requestForeground(hwnd);
-        // Hiding the active popup can clear focus without changing the active HWND.
-        if (GetActiveWindow() == hwnd && GetFocus() != hwnd) SetFocus(hwnd);
+    if (anchorToTaskbar) {
+        if (!IsWindowVisible(hwnd)) {
+            ShowWindow(hwnd, SW_SHOW);
+            requestForeground(hwnd);
+            // Hiding the active popup can clear focus without changing the active HWND.
+            if (GetActiveWindow() == hwnd && GetFocus() != hwnd) SetFocus(hwnd);
+        }
+        if (!flyoutHook && flyoutOpen() && IsWindowVisible(hwnd)) {
+            flyoutActivated = foregroundWindow() == hwnd;
+            flyoutHook.value = SetWindowsHookExW(WH_MOUSE_LL, mouseHook, GetModuleHandleW(nullptr), 0);
+            if (flyoutHook) {
+                ++flyoutSession;
+                watchedFlyout = this;
+            }
+        }
     } else if (restoreFloating) {
         ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         ensureTopmost();

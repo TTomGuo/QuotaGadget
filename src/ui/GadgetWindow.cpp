@@ -9,6 +9,34 @@
 
 namespace qg {
 
+thread_local GadgetWindow* GadgetWindow::watchedFlyout{};
+
+bool GadgetWindow::outsideFlyout(POINT point) const {
+    RECT bounds{};
+    return !captured && !model.view.signingIn && !menu.contains(point) &&
+           !(GetWindowRect(hwnd, &bounds) && PtInRect(&bounds, point)) &&
+           !(GetWindowRect(taskbarHwnd, &bounds) && PtInRect(&bounds, point));
+}
+
+LRESULT CALLBACK GadgetWindow::mouseHook(int code, WPARAM button, LPARAM data) noexcept {
+    auto* card = watchedFlyout;
+    if (code == HC_ACTION && card &&
+        (button == WM_LBUTTONDOWN || button == WM_RBUTTONDOWN || button == WM_MBUTTONDOWN ||
+         button == WM_XBUTTONDOWN) &&
+        card->outsideFlyout(reinterpret_cast<const MSLLHOOKSTRUCT*>(data)->pt)) {
+        // Never paint, close windows or consume input in the hook. Ignore queued presses from a prior opening.
+        PostMessageW(card->hwnd, outsidePress, card->flyoutSession, 0);
+    }
+    return CallNextHookEx(nullptr, code, button, data);
+}
+
+void GadgetWindow::deactivateFlyout(HWND next) {
+    if (!flyoutActivated || !next || next == hwnd || next == taskbarHwnd || menu.ownsPointWindow(next) ||
+        menu.visible() || captured || model.view.signingIn || next == taskbarBounds().trayWindow)
+        return;
+    dismissFlyout();
+}
+
 void GadgetWindow::ensureTopmost() {
     if (!hwnd || closing || raisingTopmost || model.config.taskbar || !model.config.alwaysOnTop ||
         !IsWindowVisible(hwnd) || menu.visible())
@@ -53,6 +81,9 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wParam, LPARAM lParam) {
         return 0;
     case WM_ERASEBKGND:
         return 1;
+    case WM_SHOWWINDOW:
+        if (!wParam) stopWatchingFlyout();
+        break;
     case WM_PAINT: {
         PAINTSTRUCT ps{};
         BeginPaint(hwnd, &ps);
@@ -81,10 +112,6 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wParam, LPARAM lParam) {
             arrange();
         } else if (wParam == taskbarTimer) {
             syncTaskbar();
-            // A denied foreground request leaves no future WA_INACTIVE to wait for.
-            if (flyoutOpen() && !captured && !model.view.signingIn && !menu.visible() &&
-                foregroundWindow() != hwnd)
-                dismissFlyout();
         } else if (wParam == clockTimer) {
             if (widgetVisible()) {
                 arrange();
@@ -127,14 +154,24 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wParam, LPARAM lParam) {
         updateTray();
         return 0;
     }
-    case WM_ACTIVATE: {
-        const auto next = reinterpret_cast<HWND>(lParam);
-        if (LOWORD(wParam) != WA_INACTIVE || next == hwnd || menu.ownsPointWindow(next)) break;
-        [[fallthrough]];
-    }
-    case PopupMenuWindow::outside:
-        if (!model.view.signingIn) dismissFlyout();
+    case WM_ACTIVATE:
+        if (LOWORD(wParam) == WA_INACTIVE)
+            deactivateFlyout(reinterpret_cast<HWND>(lParam));
+        else if (flyoutOpen() && foregroundWindow() == hwnd)
+            flyoutActivated = true;
         break;
+    case outsidePress:
+        if (flyoutHook && wParam == flyoutSession && !captured && !model.view.signingIn) {
+            menu.hide();
+            dismissFlyout();
+        }
+        return 0;
+    case PopupMenuWindow::outside:
+        if (!wParam)
+            deactivateFlyout(reinterpret_cast<HWND>(lParam));
+        else if (flyoutOpen() && outsideFlyout({GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)}))
+            dismissFlyout();
+        return 0;
     case WM_ACTIVATEAPP:
         if (!wParam) {
             if (captured && pressed.action == Action::SetOpacity) cancelDrag();

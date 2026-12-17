@@ -625,6 +625,7 @@ void windowChrome() {
         ShowWindow(peer.hwnd, SW_SHOWNOACTIVATE);
         const auto toggle = [&](LPARAM where) {
             const bool open = card.flyoutOpen();
+            const bool bodyClick = card.hit(where, strip).movable();
             const HWND focus = GetFocus();
             const auto response = SendMessageW(strip, WM_MOUSEACTIVATE, reinterpret_cast<WPARAM>(peer.hwnd),
                                                MAKELPARAM(HTCLIENT, WM_LBUTTONDOWN));
@@ -632,9 +633,25 @@ void windowChrome() {
             require(response == MA_NOACTIVATE && GetFocus() == focus && open == card.flyoutOpen(),
                     "strip down retains the prior focus and visibility");
             SendMessageW(strip, WM_LBUTTONUP, 0, where);
-            require(open != card.flyoutOpen(), "strip toggles exactly once on release");
+            if (bodyClick) require(open != card.flyoutOpen(), "strip toggles exactly once on release");
         };
         const auto tick = [&] { SendMessageW(popup.hwnd, WM_TIMER, GadgetWindow::taskbarTimer, 0); };
+        // Exercise the real hook filter and queued delivery without sending input to another application.
+        const auto press = [&](WPARAM button, HWND target = nullptr) {
+            MSLLHOOKSTRUCT event{};
+            event.pt = {-30000, -30000};
+            if (target) {
+                RECT bounds{};
+                require(GetWindowRect(target, &bounds), "read the hook exclusion rectangle");
+                event.pt = {(bounds.left + bounds.right) / 2, (bounds.top + bounds.bottom) / 2};
+            }
+            GadgetWindow::mouseHook(HC_ACTION, button, reinterpret_cast<LPARAM>(&event));
+            MSG msg{};
+            if (!PeekMessageW(&msg, popup.hwnd, GadgetWindow::outsidePress, GadgetWindow::outsidePress, PM_REMOVE))
+                return false;
+            DispatchMessageW(&msg);
+            return true;
+        };
         const auto deactivate = [&](HWND next) {
             SendMessageW(popup.hwnd, WM_ACTIVATE, WA_INACTIVE, reinterpret_cast<LPARAM>(next));
         };
@@ -654,13 +671,30 @@ void windowChrome() {
                 tick();
             require(card.flyoutOpen() && IsWindowVisible(popup.hwnd) && requests == 1,
                     "a denied handoff survives multiple tray ticks without refocusing");
+            require(!card.flyoutActivated && card.flyoutHook && GadgetWindow::watchedFlyout == &card &&
+                        !press(WM_MOUSEMOVE) && !press(WM_LBUTTONUP) && !press(WM_RBUTTONDOWN, strip) &&
+                        !press(WM_LBUTTONDOWN, popup.hwnd),
+                    "only a press outside the card and strip requests dismissal");
             deactivate(trayParent.hwnd);
             SendMessageW(strip, WM_LBUTTONDOWN, MK_LBUTTON, downPt);
             deactivate(peer.hwnd);
             tick();
-            require(card.captured && card.flyoutOpen(), "deactivation cannot cancel the second press");
+            require(card.captured && card.flyoutOpen() && !press(WM_LBUTTONDOWN),
+                    "deactivation or outside input cannot cancel the second press");
             SendMessageW(strip, WM_LBUTTONUP, 0, downPt);
-            require(!card.flyoutOpen() && requests == 1, "second release closes without reopening");
+            require(!card.flyoutOpen() && requests == 1 && !card.flyoutHook && !GadgetWindow::watchedFlyout,
+                    "second release closes and unhooks without reopening");
+        }
+        for (WPARAM button : {WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_MBUTTONDOWN, WM_XBUTTONDOWN}) {
+            const auto previous = card.flyoutSession;
+            toggle(downPt);
+            SendMessageW(popup.hwnd, GadgetWindow::outsidePress, previous, 0);
+            card.model.view.signingIn = true;
+            require(card.flyoutOpen() && !press(button), "ignore stale posts and presses during sign-in");
+            card.model.view.signingIn = false;
+            require(press(button) && !card.flyoutOpen() && !IsWindowVisible(popup.hwnd) && !card.flyoutHook &&
+                        !GadgetWindow::watchedFlyout,
+                    "an outside press dismisses and unhooks even without foreground acquisition");
         }
         foregroundOwner = popup.hwnd;
         card.requestForeground = SetForegroundWindow;
@@ -670,8 +704,9 @@ void windowChrome() {
             SendMessageW(strip, WM_MOUSEMOVE, MK_LBUTTON, stripAt(to));
             SendMessageW(strip, WM_LBUTTONUP, 0, stripAt(to));
         };
+        auto originalQuota = card.model.config.rows.front().quota;
         auto& first = card.model.config.rows.front().quota;
-        first.windows = {{"Week", 34, 0}};
+        first.windows = {{"Gemini 5h", 34, 0}};
         first.fetchedEpoch = nowEpochSeconds();
         card.model.config.rows.push_back({{ProviderKind::Codex, {}}, {}});
         card.arrange();
@@ -686,7 +721,7 @@ void windowChrome() {
         SendMessageW(strip, WM_LBUTTONUP, 0, stripAt(51));
         require(!card.flyoutOpen(), "a stationary release after relayout still toggles");
         card.model.config.rows.pop_back();
-        card.model.config.rows.front().quota.windows.front().usedPercent = 14;
+        card.model.config.rows.front().quota = std::move(originalQuota);
         card.arrange();
         across(20, 24);
         require(card.flyoutOpen(), "four DIPs still click");
@@ -747,11 +782,15 @@ void windowChrome() {
         require(!card.menu.visible() && GetFocus() == popup.hwnd && card.flyoutOpen(),
                 "closing the quick menu returns keyboard focus to the flyout");
         const HWND capturedMenu = quickMenu();
+        require(!press(WM_LBUTTONDOWN, capturedMenu), "the outside listener excludes the open menu");
+        SendMessageW(capturedMenu, WM_ACTIVATE, WA_INACTIVE, 0);
+        require(card.menu.visible() && card.flyoutOpen(), "a transient null handoff preserves the menu");
         static bool systemLight, appsLight;
         card.readTheme = [](const wchar_t* name) {
             return std::wstring_view(name) == L"SystemUsesLightTheme" ? systemLight : appsLight;
         };
         SendMessageW(capturedMenu, WM_KEYDOWN, VK_HOME, 0);
+        UpdateWindow(capturedMenu);
         const int selected = card.menu.active;
         require(selected >= 0, "menu starts with a keyboard selection");
         card.showStatus(L"Sync status\nDetails");
@@ -797,6 +836,11 @@ void windowChrome() {
         MapWindowPoints(popup.hwnd, capturedMenu, &onCard, 1);
         SendMessageW(capturedMenu, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(onCard.x, onCard.y));
         require(!card.menu.visible() && card.flyoutOpen(), "a captured click on the card closes only its menu");
+        const HWND stripMenu = quickMenu();
+        POINT onStrip{card.pixels(20, strip), card.pixels(15, strip)};
+        MapWindowPoints(strip, stripMenu, &onStrip, 1);
+        SendMessageW(stripMenu, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(onStrip.x, onStrip.y));
+        require(!card.menu.visible() && card.flyoutOpen(), "a captured click on the strip closes only the menu");
         SendMessageW(quickMenu(), WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(-3000, -3000));
         require(!card.menu.visible() && !card.flyoutOpen(),
                 "a captured click outside both dismisses menu and flyout");
@@ -827,7 +871,12 @@ void windowChrome() {
         foregroundOwner = popup.hwnd;
         SendMessageW(popup.hwnd, WM_ACTIVATE, WA_CLICKACTIVE, 0);
         deactivate(peer.hwnd);
-        require(!card.flyoutOpen(), "a confirmed external deactivation after acquisition closes the flyout");
+        require(!card.flyoutOpen() && !card.flyoutHook,
+                "a confirmed external deactivation after acquisition closes and unhooks the flyout");
+        SendMessageW(strip, WM_CONTEXTMENU, reinterpret_cast<WPARAM>(strip), -1);
+        require(card.menu.visible() && !card.flyoutOpen() && !card.flyoutHook,
+                "right-clicking a closed strip opens only the menu");
+        SendMessageW(card.menu.window, WM_KEYDOWN, VK_ESCAPE, 0);
 
         const auto savedOffset = card.model.config.taskbarOffset;
         card.model.config.taskbarOffset = 1'000'000;
@@ -922,7 +971,8 @@ void windowChrome() {
         RECT drop{}, detached{};
         GetWindowRect(popup.hwnd, &drop);
         SendMessageW(popup.hwnd, WM_LBUTTONUP, 0, body);
-        require(!card.taskbarHwnd && card.model.config.displayStyle() == DisplayStyle::Normal &&
+        require(!card.taskbarHwnd && !card.flyoutHook && !GadgetWindow::watchedFlyout &&
+                    card.model.config.displayStyle() == DisplayStyle::Normal &&
                     GetWindowRect(popup.hwnd, &detached) && EqualRect(&drop, &detached) &&
                     loadConfigFile(config).left == card.model.config.left,
                 "dragging the flyout detaches in place and saves its position");

@@ -176,12 +176,9 @@ void PopupMenuWindow::show(HWND parent, POINT anchor, bool tray, bool light, con
     position(window, HWND_TOPMOST, rect, SWP_NOREDRAW);
     if (!surface.paint(window, layout, dpi, true)) return;
     showing = true;
-    ShowWindow(window, SW_SHOWNOACTIVATE);
+    ShowWindow(window, SW_SHOW);
     SetForegroundWindow(window);
-    if (GetForegroundWindow() == window)
-        SetCapture(window);
-    else
-        hide();
+    if (showing) SetCapture(window);
 }
 
 void PopupMenuWindow::hide() {
@@ -281,7 +278,7 @@ LRESULT PopupMenuWindow::message(UINT msg, WPARAM wParam, LPARAM lParam) {
             // Capture routes even a click outside both windows to the menu.
             ClientToScreen(window, &point);
             hide();
-            if (GetWindowRect(owner, &bounds) && !PtInRect(&bounds, point)) SendMessageW(owner, outside, 0, 0);
+            SendMessageW(owner, outside, msg, MAKELPARAM(point.x, point.y));
         }
         return 0;
     }
@@ -305,9 +302,9 @@ LRESULT PopupMenuWindow::message(UINT msg, WPARAM wParam, LPARAM lParam) {
         }
         return 0;
     case WM_ACTIVATE:
-        if (showing && LOWORD(wParam) == WA_INACTIVE) {
+        if (showing && LOWORD(wParam) == WA_INACTIVE && lParam) {
             hide();
-            if (reinterpret_cast<HWND>(lParam) != owner) SendMessageW(owner, outside, 0, 0);
+            if (reinterpret_cast<HWND>(lParam) != owner) SendMessageW(owner, outside, 0, lParam);
         }
         break;
     case WM_CANCELMODE:

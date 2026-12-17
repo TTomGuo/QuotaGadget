@@ -16,6 +16,11 @@ class PopupHost {
 public:
     bool ownsPointWindow(HWND target) const { return window && target == window; }
 
+    bool contains(POINT point) const {
+        RECT bounds{};
+        return showing && GetWindowRect(window, &bounds) && PtInRect(&bounds, point);
+    }
+
     bool visible() const noexcept { return showing; }
 
 protected:
@@ -57,10 +62,11 @@ int stepMenuIndex(const MenuItems&, int active, WPARAM key);
 // Owns a copy of the menu model and holds mouse capture only while its popup is active.
 class PopupMenuWindow : public PopupHost {
 public:
-    // selected carries an Action in WPARAM. outside reports a captured press beyond both popup and owner.
+    // selected carries an Action in WPARAM. outside carries a mouse message and screen point,
+    // or zero and the next HWND for deactivation.
     static constexpr UINT selected = WM_APP + 4;
     static constexpr UINT outside = WM_APP + 5;
-    // Use the anchor monitor DPI. A foreground denial dismisses the popup before it can take capture.
+    // Use the anchor monitor DPI. Activation may lag presentation.
     void show(HWND owner, POINT anchor, bool tray, bool light, const MenuItems&, std::optional<RECT> card = {});
     // Swap in confirmation rows while the menu remains visible. Clear the old press and selection.
     void replace(const MenuItems&);

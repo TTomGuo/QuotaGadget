@@ -27,6 +27,7 @@ private:
     friend void test::resetMenuFixture(const std::wstring&, const AccountSpec&);
     static constexpr UINT trayEvent = WM_APP + 2;
     static constexpr UINT initialRefresh = WM_APP + 3;
+    static constexpr UINT outsidePress = WM_APP + 6;
     static constexpr UINT_PTR pollTimer = 1;
     static constexpr UINT_PTR clockTimer = 2;
     static constexpr UINT_PTR spinTimer = 3;
@@ -56,6 +57,11 @@ private:
     bool attachedToTaskbar = false;
     bool autoHidden = false;
     bool taskbarTimerActive = false;
+    bool flyoutActivated = false;
+    UniqueHandle<HHOOK, UnhookWindowsHookEx> flyoutHook;
+    WPARAM flyoutSession = 0;
+    // WH_MOUSE_LL runs on the installing UI thread. Only its open flyout borrows this slot.
+    static thread_local GadgetWindow* watchedFlyout;
     bool suppressDpiMove = false;
     Layout layout, taskbarLayout;
     View stripView;
@@ -84,6 +90,10 @@ private:
 
     static bool registerWindowClass(HINSTANCE module, const wchar_t* name, HICON icon);
     bool flyoutOpen() const;
+    void stopWatchingFlyout() noexcept;
+    void deactivateFlyout(HWND next);
+    bool outsideFlyout(POINT screenPoint) const;
+    static LRESULT CALLBACK mouseHook(int, WPARAM, LPARAM) noexcept;
     void dismissFlyout();
     bool widgetVisible() const;
     // Select the target DPI independently for the strip and card. A null target selects the card.
