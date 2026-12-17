@@ -24,6 +24,12 @@ using namespace qg;
     [self performSelector:@selector(arrange) withObject:nil afterDelay:0];
 }
 
+- (void)systemColorsChanged:(NSNotification*)notification {
+    (void)notification;
+    // A forced card appearance can stay fixed while the system status button changes.
+    [self setNeedsThemeUpdate];
+}
+
 - (void)applicationDidFinishLaunching:(NSNotification*)notification {
     (void)notification;
     card = [GadgetView new];
@@ -84,6 +90,10 @@ using namespace qg;
     [NSNotificationCenter.defaultCenter addObserver:self
                                            selector:@selector(recoverCard:)
                                                name:NSApplicationDidChangeScreenParametersNotification
+                                             object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self
+                                           selector:@selector(systemColorsChanged:)
+                                               name:NSSystemColorsDidChangeNotification
                                              object:nil];
 }
 
@@ -383,6 +393,7 @@ using namespace qg;
     [NSNotificationCenter.defaultCenter removeObserver:self
                                                   name:NSApplicationDidChangeScreenParametersNotification
                                                 object:nil];
+    [NSNotificationCenter.defaultCenter removeObserver:self name:NSSystemColorsDidChangeNotification object:nil];
 }
 
 - (void)fetch:(const AccountSpec&)account manual:(BOOL)manual {

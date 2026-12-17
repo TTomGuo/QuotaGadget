@@ -496,6 +496,14 @@ void checkMenuBarFlyout(bool alwaysOnTop) {
             [app updateStatusItem];
             require(button.image == strip, "forcing an app theme cannot recolor the system status item");
         }
+        NSAppearance* original = button.appearance;
+        button.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+        [app updateStatusItem];
+        NSImage* lightStrip = button.image;
+        button.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+        [app updateStatusItem];
+        require(button.image != lightStrip, "the button appearance determines the Retina strip palette");
+        button.appearance = original;
         quota.fetchedEpoch = nowEpochSeconds() - 901;
         [app updateStatusItem];
         require(NSEqualSizes(button.image.size, NSMakeSize(58, 22)),
