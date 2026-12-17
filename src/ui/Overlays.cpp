@@ -304,6 +304,8 @@ LRESULT PopupMenuWindow::message(UINT msg, WPARAM wParam, LPARAM lParam) {
         switch (wParam) {
         case VK_ESCAPE:
             hide();
+            // A denied foreground request can leave this hidden menu active on its own thread.
+            if (GetActiveWindow() == window && IsWindowVisible(owner)) SetFocus(owner);
             break;
         case VK_RETURN:
         case VK_SPACE:

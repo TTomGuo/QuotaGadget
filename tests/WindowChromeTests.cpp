@@ -696,13 +696,26 @@ void windowChrome() {
                         !GadgetWindow::watchedFlyout,
                     "an outside press dismisses and unhooks even without foreground acquisition");
         }
+        card.requestForeground = [](HWND window) -> BOOL {
+            foregroundOwner = window;
+            SendMessageW(window, WM_ACTIVATE, WA_ACTIVE, 0);
+            foregroundOwner = nullptr;
+            return FALSE;
+        };
+        toggle(downPt);
+        require(card.flyoutActivated, "a transient null after WA_ACTIVE preserves observed ownership");
+        deactivate(peer.hwnd);
+        require(!card.flyoutOpen(), "an observed acquisition arms confirmed external deactivation");
         foregroundOwner = popup.hwnd;
         card.requestForeground = SetForegroundWindow;
-        const auto across = [&](float from, float to) {
-            SendMessageW(strip, WM_LBUTTONDOWN, MK_LBUTTON, stripAt(from));
+        // Exercise exact DIP boundaries even on displays with fractional scaling.
+        bar.dpi = 96;
+        const auto across = [&](LPARAM from, LPARAM to) {
+            SendMessageW(strip, WM_LBUTTONDOWN, MK_LBUTTON, from);
             tick();
-            SendMessageW(strip, WM_MOUSEMOVE, MK_LBUTTON, stripAt(to));
-            SendMessageW(strip, WM_LBUTTONUP, 0, stripAt(to));
+            SendMessageW(popup.hwnd, WM_TIMER, GadgetWindow::clockTimer, 0);
+            SendMessageW(strip, WM_MOUSEMOVE, MK_LBUTTON, to);
+            SendMessageW(strip, WM_LBUTTONUP, 0, to);
         };
         auto originalQuota = card.model.config.rows.front().quota;
         auto& first = card.model.config.rows.front().quota;
@@ -712,28 +725,54 @@ void windowChrome() {
         card.arrange();
         require(card.hit(stripAt(51), strip).index == 0 && card.hit(stripAt(52), strip).index == 1,
                 "adjacent account hits straddle the 52 DIP boundary");
-        across(51, 52);
+        SendMessageW(strip, WM_MOUSEMOVE, 0, stripAt(51));
+        across(stripAt(51), stripAt(52));
         require(card.flyoutOpen(), "a one DIP move between account slots still opens the flyout");
+        require(card.stripView.hoveredRow() == 1 && card.stripView.pressedAction == Action::Surface,
+                "release keeps the hover pill on the account under the pointer");
         SendMessageW(strip, WM_LBUTTONDOWN, MK_LBUTTON, stripAt(51));
         card.model.config.rows.front().quota.windows.front().usedPercent = 99;
         card.arrange();
         require(card.hit(stripAt(51), strip).index == 1, "a live quota update shrinks the first slot");
         SendMessageW(strip, WM_LBUTTONUP, 0, stripAt(51));
         require(!card.flyoutOpen(), "a stationary release after relayout still toggles");
+        const float end = card.taskbarLayout.viewport.w;
+        require(card.hit(stripAt(end - 1), strip).action == Action::Detail &&
+                    card.hit(stripAt(end), strip).action == Action::Surface,
+                "last account borders the strip padding");
+        across(stripAt(end - 1), stripAt(end));
+        require(card.flyoutOpen(), "a one DIP move into the padding opens the flyout");
+        across(stripAt(end), stripAt(end - 1));
+        require(!card.flyoutOpen(), "a one DIP move from padding to the last slot closes the flyout");
+        const auto refreshPoint = stripAt(card.taskbarLayout.width - 36);
+        across(refreshPoint, stripAt(end));
+        require(!card.flyoutOpen(), "Refresh does not become a strip click on a mismatched release");
+        across(stripAt(1), stripAt(-1));
+        require(!card.flyoutOpen(), "a release outside the strip cancels a body click");
+        across(stripAt(20), MAKELPARAM(20, 13));
+        require(card.flyoutOpen(), "vertical jitter within the strip still toggles");
+        SendMessageW(popup.hwnd, WM_KILLFOCUS, 0, 0);
+        SendMessageW(popup.hwnd, WM_ACTIVATEAPP, FALSE, 0);
+        tick();
+        require(card.flyoutOpen(), "focus loss alone is not an outside activation");
+        toggle(stripAt(20));
+        SendMessageW(strip, WM_MOUSELEAVE, 0, 0);
         card.model.config.rows.pop_back();
         card.model.config.rows.front().quota = std::move(originalQuota);
         card.arrange();
-        across(20, 24);
+        across(stripAt(20), stripAt(24));
         require(card.flyoutOpen(), "four DIPs still click");
-        SendMessageW(strip, WM_LBUTTONDBLCLK, MK_LBUTTON, downPt);
-        SendMessageW(strip, WM_LBUTTONUP, 0, downPt);
+        SendMessageW(strip, WM_LBUTTONDBLCLK, MK_LBUTTON, stripAt(20));
+        SendMessageW(strip, WM_LBUTTONUP, 0, stripAt(20));
         require(!card.flyoutOpen(), "a second double-click press toggles once");
-        SendMessageW(strip, WM_LBUTTONDOWN, MK_LBUTTON, downPt);
+        SendMessageW(strip, WM_LBUTTONDOWN, MK_LBUTTON, stripAt(20));
         SendMessageW(strip, WM_MOUSEMOVE, MK_LBUTTON, stripAt(25));
         require(card.moved, "more than four horizontal DIPs latches drag");
         SendMessageW(strip, WM_CANCELMODE, 0, 0);
-        SendMessageW(strip, WM_LBUTTONUP, 0, downPt);
+        SendMessageW(strip, WM_LBUTTONUP, 0, stripAt(20));
         require(!card.flyoutOpen(), "a late release after cancellation does not toggle");
+        bar.dpi = dpi;
+        card.arrange();
         for (WPARAM keyCode : {VK_RETURN, VK_SPACE}) {
             SendMessageW(strip, WM_KEYDOWN, VK_TAB, 0);
             SendMessageW(strip, WM_KEYDOWN, keyCode, 0);

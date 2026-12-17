@@ -97,6 +97,12 @@ void GadgetWindow::prepareTaskbarLayout(const TaskbarBounds& taskbar) {
     stripView.spin = model.view.spin;
     stripView.resetting = model.view.resetting;
     taskbarLayout = makeTaskbarLayout(model.config, stripView);
+    if (releaseWindow && releaseWindow == taskbarHwnd) {
+        // The click spans the strip, but its hover pill belongs to the slot under the release.
+        releaseWindow = nullptr;
+        if (stripView.hovered && stripView.setPointer(hit(releasePoint, taskbarHwnd)))
+            taskbarLayout = makeTaskbarLayout(model.config, stripView);
+    }
     stripView.scroll = taskbarLayout.scroll;
 }
 
@@ -273,7 +279,7 @@ void GadgetWindow::arrange(bool transition) {
             if (GetActiveWindow() == hwnd && GetFocus() != hwnd) SetFocus(hwnd);
         }
         if (!flyoutHook && flyoutOpen() && IsWindowVisible(hwnd)) {
-            flyoutActivated = foregroundWindow() == hwnd;
+            flyoutActivated = flyoutActivated || foregroundWindow() == hwnd;
             flyoutHook.value = SetWindowsHookExW(WH_MOUSE_LL, mouseHook, GetModuleHandleW(nullptr), 0);
             if (flyoutHook) {
                 ++flyoutSession;
@@ -598,7 +604,7 @@ void GadgetWindow::mouseUp(HWND targetWindow, LPARAM lParam) {
         releaseWindow = targetWindow;
         releasePoint = lParam;
         activate(released);
-        // Most actions already consumed the release in rebuildLayout().
+        // Most actions already consumed the release when rebuilding the corresponding layout.
         if (releaseWindow && !closing && !model.config.hidden) arrange();
         releaseWindow = nullptr;
         return;
