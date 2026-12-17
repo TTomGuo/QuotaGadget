@@ -6,10 +6,13 @@
 #include "platform/FileSystem.h"
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace qg {
 
 namespace {
+constexpr float dragThreshold = 4;
+
 int taskbarDockWidth(const Layout& strip, UINT dpi) {
     // Keep room for the controls even at rest so clamping cannot move the strip on hover.
     return static_cast<int>(std::lround((strip.viewport.x + strip.viewport.w + compactControlsWidth) * dpi / 96));
@@ -20,15 +23,9 @@ bool GadgetWindow::flyoutOpen() const {
     return model.config.taskbar && (model.view.barFlyout || model.view.face == Face::Settings);
 }
 
-void GadgetWindow::stopWatchingFlyout() noexcept {
-    if (watchedFlyout == this) watchedFlyout = nullptr;
-    flyoutHook.close();
-    flyoutActivated = false;
-}
-
 void GadgetWindow::dismissFlyout() {
     if (!flyoutOpen()) return;
-    stopWatchingFlyout();
+    updateOutsideHook(false);
     model.view.barFlyout = false;
     activate({Action::Done, -1, {}});
 }
@@ -65,7 +62,7 @@ void GadgetWindow::destroyTaskbarWindow() {
 }
 
 void GadgetWindow::stopTaskbarMode() {
-    stopWatchingFlyout();
+    updateOutsideHook(false);
     if (taskbarTimerActive && hwnd) {
         KillTimer(hwnd, taskbarTimer);
         taskbarTimerActive = false;
@@ -199,7 +196,7 @@ void GadgetWindow::arrange(bool transition) {
         if (!taskbarTimerActive) taskbarTimerActive = SetTimer(hwnd, taskbarTimer, 500, nullptr) != 0;
         syncTaskbar(true, transition);
         if (!flyoutOpen() || !GetWindowRect(taskbarHwnd, &anchor)) {
-            stopWatchingFlyout();
+            updateOutsideHook(false);
             if (IsWindowVisible(hwnd)) {
                 // Hiding a foreground card can synchronously send WM_CANCELMODE to the strip.
                 hidingForStripDrag = moved && captured && GetCapture() == taskbarHwnd;
@@ -283,13 +280,9 @@ void GadgetWindow::arrange(bool transition) {
             // Hiding the active popup can clear focus without changing the active HWND.
             if (GetActiveWindow() == hwnd && GetFocus() != hwnd) SetFocus(hwnd);
         }
-        if (!flyoutHook && flyoutOpen() && IsWindowVisible(hwnd)) {
-            flyoutActivated = flyoutActivated || foregroundWindow() == hwnd;
-            flyoutHook.value = SetWindowsHookExW(WH_MOUSE_LL, mouseHook, GetModuleHandleW(nullptr), 0);
-            if (flyoutHook) {
-                ++flyoutSession;
-                watchedFlyout = this;
-            }
+        if (flyoutOpen() && IsWindowVisible(hwnd)) {
+            if (!flyoutActivated) flyoutActivated = foregroundWindow() == hwnd;
+            updateOutsideHook(true);
         }
     } else if (restoreFloating) {
         ShowWindow(hwnd, SW_SHOWNOACTIVATE);
@@ -371,13 +364,12 @@ void GadgetWindow::widgetMenu(HWND target, POINT point) {
 void GadgetWindow::releasePointer() {
     if (pressed.action == Action::SetOpacity) model.finishOpacity(false);
     if (moved) SetCursor(LoadCursorW(nullptr, IDC_ARROW));
-    captured = false;
+    const HWND target = std::exchange(captured, nullptr);
     pressed = {};
     model.view.setPointer({});
     stripView.setPointer({});
     moved = false;
-    const HWND target = GetCapture();
-    if (target == hwnd || (taskbarHwnd && target == taskbarHwnd)) ReleaseCapture();
+    if (target && GetCapture() == target) ReleaseCapture();
     if (target && (target == taskbarHwnd ? stripView.hovered : model.view.hovered)) {
         trackMouse(target, TME_LEAVE);
     }
@@ -541,8 +533,8 @@ void GadgetWindow::mouseMove(HWND targetWindow, LPARAM lParam) {
     if (!pressed.movable() && pressed.action != Action::ReorderAccount) return;
     POINT pointer{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
     ClientToScreen(targetWindow, &pointer);
-    if (!moved && (std::abs(dips(pointer.x - start.x, targetWindow)) > 4 ||
-                   (!strip && std::abs(dips(pointer.y - start.y, targetWindow)) > 4))) {
+    if (!moved && (std::abs(dips(pointer.x - start.x, targetWindow)) > dragThreshold ||
+                   (!strip && std::abs(dips(pointer.y - start.y, targetWindow)) > dragThreshold))) {
         moved = true;
         SetCursor(LoadCursorW(nullptr, IDC_SIZEALL));
         if (strip && flyoutOpen()) {
@@ -596,7 +588,12 @@ void GadgetWindow::mouseUp(HWND targetWindow, LPARAM lParam) {
         model.commitAccountReorder(now);
         animationFrame(now);
     }
-    const bool click = inside && !slider && !moved && released.sameTarget(clickTarget(pressed));
+    // Windows can coalesce the final move. Compare screen positions even if no move was delivered.
+    POINT end{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+    const bool withinThreshold =
+        !strip || !pressed.movable() ||
+        (ClientToScreen(targetWindow, &end) && std::abs(dips(end.x - start.x, targetWindow)) <= dragThreshold);
+    const bool click = inside && !slider && !moved && withinThreshold && released.sameTarget(clickTarget(pressed));
     if (taskbarSave) {
         RECT rect{};
         const auto taskbar = taskbarBounds();

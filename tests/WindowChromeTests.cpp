@@ -1,6 +1,7 @@
 #include "ui/GadgetWindow.h"
 #include "ProviderFixtures.h"
 #include <algorithm>
+#include <cstdio>
 #include <dwmapi.h>
 #include <objbase.h>
 #include <stdexcept>
@@ -95,12 +96,14 @@ void windowChrome() {
     require(GetMonitorInfoW(MonitorFromWindow(popup.hwnd, MONITOR_DEFAULTTONEAREST), &monitor) != FALSE,
             "query monitor work area for Settings anchor test");
     require(trayParent.hwnd &&
-                SetWindowPos(trayParent.hwnd, nullptr, monitor.rcWork.left, monitor.rcWork.bottom,
+                SetWindowPos(trayParent.hwnd, nullptr, monitor.rcWork.left,
+                             GetSystemMetrics(SM_YVIRTUALSCREEN) + GetSystemMetrics(SM_CYVIRTUALSCREEN),
                              monitor.rcWork.right - monitor.rcWork.left, MulDiv(48, dpi, 96),
                              SWP_NOZORDER | SWP_NOACTIVATE) &&
                 GetWindowRect(trayParent.hwnd, &bar.bar),
             "create the isolated taskbar");
     bar.trayWindow = trayParent.hwnd;
+    bar.monitor = monitor.rcMonitor;
     bar.dpi = dpi;
     card.taskbarBounds = [] { return bar; };
     card.model.config.rows.push_back({{ProviderKind::Codex, {}}, {}});
@@ -623,6 +626,7 @@ void windowChrome() {
 
         const HWND strip = card.taskbarHwnd;
         ShowWindow(peer.hwnd, SW_SHOWNOACTIVATE);
+        ShowWindow(trayParent.hwnd, SW_SHOWNOACTIVATE);
         const auto toggle = [&](LPARAM where) {
             const bool open = card.flyoutOpen();
             const bool bodyClick = card.hit(where, strip).movable();
@@ -662,6 +666,27 @@ void windowChrome() {
             ++requests;
             return FALSE;
         };
+        static int installs;
+        installs = 0;
+        card.installMouseHook = [](int id, HOOKPROC proc, HINSTANCE module, DWORD thread) -> HHOOK {
+            if (++installs == 1) return nullptr;
+            return SetWindowsHookExW(id, proc, module, thread);
+        };
+        requests = 0;
+        foregroundOwner = peer.hwnd;
+        toggle(downPt);
+        require(installs == 1 && !card.outsideHook && !GadgetWindow::watchedWidget && card.flyoutOpen(),
+                "a failed outside hook leaves an unactivated flyout open");
+        card.arrange();
+        require(installs == 2 && requests == 1 && card.outsideHook && press(WM_LBUTTONDOWN) && !card.flyoutOpen(),
+                "the next arrange retries the hook without repeating foreground acquisition");
+        card.installMouseHook = [](int, HOOKPROC, HINSTANCE, DWORD) -> HHOOK { return nullptr; };
+        toggle(downPt);
+        card.arrange();
+        toggle(downPt);
+        require(!card.flyoutOpen() && !card.outsideHook && !GadgetWindow::watchedWidget,
+                "second click closes even when hook installation keeps failing");
+        card.installMouseHook = SetWindowsHookExW;
         for (HWND prior : {peer.hwnd, trayParent.hwnd, HWND{}}) {
             requests = 0;
             foregroundOwner = prior;
@@ -671,7 +696,7 @@ void windowChrome() {
                 tick();
             require(card.flyoutOpen() && IsWindowVisible(popup.hwnd) && requests == 1,
                     "a denied handoff survives multiple tray ticks without refocusing");
-            require(!card.flyoutActivated && card.flyoutHook && GadgetWindow::watchedFlyout == &card &&
+            require(!card.flyoutActivated && card.outsideHook && GadgetWindow::watchedWidget == &card &&
                         !press(WM_MOUSEMOVE) && !press(WM_LBUTTONUP) && !press(WM_RBUTTONDOWN, strip) &&
                         !press(WM_LBUTTONDOWN, popup.hwnd),
                     "only a press outside the card and strip requests dismissal");
@@ -682,18 +707,18 @@ void windowChrome() {
             require(card.captured && card.flyoutOpen() && !press(WM_LBUTTONDOWN),
                     "deactivation or outside input cannot cancel the second press");
             SendMessageW(strip, WM_LBUTTONUP, 0, downPt);
-            require(!card.flyoutOpen() && requests == 1 && !card.flyoutHook && !GadgetWindow::watchedFlyout,
+            require(!card.flyoutOpen() && requests == 1 && !card.outsideHook && !GadgetWindow::watchedWidget,
                     "second release closes and unhooks without reopening");
         }
         for (WPARAM button : {WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_MBUTTONDOWN, WM_XBUTTONDOWN}) {
-            const auto previous = card.flyoutSession;
+            const auto previous = card.outsideSession;
             toggle(downPt);
             SendMessageW(popup.hwnd, GadgetWindow::outsidePress, previous, 0);
             card.model.view.signingIn = true;
             require(card.flyoutOpen() && !press(button), "ignore stale posts and presses during sign-in");
             card.model.view.signingIn = false;
-            require(press(button) && !card.flyoutOpen() && !IsWindowVisible(popup.hwnd) && !card.flyoutHook &&
-                        !GadgetWindow::watchedFlyout,
+            require(press(button) && !card.flyoutOpen() && !IsWindowVisible(popup.hwnd) && !card.outsideHook &&
+                        !GadgetWindow::watchedWidget,
                     "an outside press dismisses and unhooks even without foreground acquisition");
         }
         card.requestForeground = [](HWND window) -> BOOL {
@@ -725,6 +750,38 @@ void windowChrome() {
         card.arrange();
         require(card.hit(stripAt(51), strip).index == 0 && card.hit(stripAt(52), strip).index == 1,
                 "adjacent account hits straddle the 52 DIP boundary");
+        for (float delta : {4.f, -4.f, 5.f, -5.f}) {
+            SendMessageW(strip, WM_LBUTTONDOWN, MK_LBUTTON, stripAt(51));
+            SendMessageW(strip, WM_LBUTTONUP, 0, stripAt(51 + delta));
+            require(card.flyoutOpen() == (std::abs(delta) == 4) && !card.captured,
+                    "release checks the four DIP limit even without a mouse move");
+            if (card.flyoutOpen()) toggle(stripAt(51));
+        }
+        card.requestCapture = [](HWND) -> HWND { return nullptr; };
+        SendMessageW(strip, WM_LBUTTONDOWN, MK_LBUTTON, stripAt(51));
+        require(!card.captured && GetCapture() != strip, "failed capture never starts a strip gesture");
+        card.requestCapture = SetCapture;
+        SendMessageW(strip, WM_LBUTTONUP, 0, stripAt(51));
+        require(!card.flyoutOpen(), "a late release after failed capture cannot toggle");
+        // Simulate a missed capture change. Neither move nor release may use or free another HWND's capture.
+        for (UINT message : {WM_MOUSEMOVE, WM_LBUTTONUP}) {
+            SendMessageW(strip, WM_LBUTTONDOWN, MK_LBUTTON, stripAt(51));
+            const auto previous =
+                SetWindowLongPtrW(strip, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(DefWindowProcW));
+            require(previous != 0, "suppress capture notification on the private strip");
+            SetCapture(peer.hwnd);
+            SetWindowLongPtrW(strip, GWLP_WNDPROC, previous);
+            require(card.captured == strip && GetCapture() == peer.hwnd, "transfer capture without notification");
+            SendMessageW(strip, message, message == WM_MOUSEMOVE ? MK_LBUTTON : 0, stripAt(51));
+            require(!card.captured && !card.moved && !card.flyoutOpen() && GetCapture() == peer.hwnd,
+                    "lost capture cancels the old strip action without releasing the new owner");
+            ReleaseCapture();
+        }
+        SendMessageW(strip, WM_LBUTTONDOWN, MK_LBUTTON, stripAt(51));
+        SendMessageW(strip, WM_MOUSEMOVE, MK_LBUTTON, stripAt(60));
+        SendMessageW(strip, WM_MOUSEMOVE, 0, stripAt(66));
+        require(!card.captured && !card.moved && GetCapture() != strip && !card.flyoutOpen(),
+                "a move without the held button cancels a lost outside release");
         SendMessageW(strip, WM_MOUSEMOVE, 0, stripAt(51));
         across(stripAt(51), stripAt(52));
         require(card.flyoutOpen(), "a one DIP move between account slots still opens the flyout");
@@ -790,7 +847,7 @@ void windowChrome() {
         SendMessageW(strip, WM_MOUSEMOVE, MK_LBUTTON, stripAt(25));
         SetWindowLongPtrW(popup.hwnd, GWLP_WNDPROC, previousProc);
         require(cancelOnHide && card.captured && card.moved && GetCapture() == strip && !card.flyoutOpen() &&
-                    !card.flyoutHook,
+                    !card.outsideHook,
                 "hiding the flyout keeps the strip drag latched");
         SendMessageW(strip, WM_CANCELMODE, 0, 0);
         require(!card.captured && !card.moved && GetCapture() != strip,
@@ -834,16 +891,19 @@ void windowChrome() {
         SendMessageW(GetFocus(), WM_KEYDOWN, VK_ESCAPE, 0);
         require(!IsWindowVisible(popup.hwnd) && card.taskbarHwnd == strip, "Escape hides only the card");
         toggle(padding);
+        const auto sharedHook = card.outsideHook.value;
         const auto quickMenu = [&] {
             SendMessageW(popup.hwnd, WM_CONTEXTMENU, reinterpret_cast<WPARAM>(popup.hwnd), -1);
             const HWND menu = card.menu.window;
-            require(menu && card.menu.visible() && GetCapture() == menu && card.flyoutOpen(),
+            require(menu && card.menu.visible() && GetCapture() == menu && card.flyoutOpen() &&
+                        card.outsideHook.value,
                     "the owned quick menu takes capture without dismissing the flyout");
             return menu;
         };
         SendMessageW(quickMenu(), WM_KEYDOWN, VK_ESCAPE, 0);
-        require(!card.menu.visible() && GetFocus() == popup.hwnd && card.flyoutOpen(),
-                "closing the quick menu returns keyboard focus to the flyout");
+        require(!card.menu.visible() && GetFocus() == popup.hwnd && card.flyoutOpen() && sharedHook &&
+                    card.outsideHook.value == sharedHook,
+                "closing the quick menu returns focus and keeps the flyout's one listener");
         const HWND capturedMenu = quickMenu();
         require(!press(WM_LBUTTONDOWN, capturedMenu), "the outside listener excludes the open menu");
         SendMessageW(capturedMenu, WM_ACTIVATE, WA_INACTIVE, 0);
@@ -934,12 +994,32 @@ void windowChrome() {
         foregroundOwner = popup.hwnd;
         SendMessageW(popup.hwnd, WM_ACTIVATE, WA_CLICKACTIVE, 0);
         deactivate(peer.hwnd);
-        require(!card.flyoutOpen() && !card.flyoutHook,
+        require(!card.flyoutOpen() && !card.outsideHook,
                 "a confirmed external deactivation after acquisition closes and unhooks the flyout");
-        SendMessageW(strip, WM_CONTEXTMENU, reinterpret_cast<WPARAM>(strip), -1);
-        require(card.menu.visible() && !card.flyoutOpen() && !card.flyoutHook,
-                "right-clicking a closed strip opens only the menu");
+        const auto standalone = [&] {
+            SendMessageW(strip, WM_CONTEXTMENU, reinterpret_cast<WPARAM>(strip), -1);
+            require(card.menu.visible() && !card.flyoutOpen() && card.outsideHook &&
+                        !press(WM_LBUTTONDOWN, card.menu.window),
+                    "a standalone menu starts listening and excludes its own items");
+        };
+        standalone();
+        const auto oldMenu = card.outsideSession;
         SendMessageW(card.menu.window, WM_KEYDOWN, VK_ESCAPE, 0);
+        require(!card.menu.visible() && !card.outsideHook, "standalone menu Escape releases the hook");
+        standalone();
+        SendMessageW(popup.hwnd, GadgetWindow::outsidePress, oldMenu, 0);
+        require(card.menu.visible() && press(WM_LBUTTONDOWN) && !card.menu.visible() && !card.outsideHook,
+                "a reopened menu ignores a stale press but accepts a new outside press");
+        standalone();
+        ShowWindow(card.menu.window, SW_HIDE);
+        require(!card.menu.visible() && !card.outsideHook, "external menu hide unhooks immediately");
+        standalone();
+        SetWindowPos(card.menu.window, nullptr, 0, 0, 0, 0,
+                     SWP_HIDEWINDOW | SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        require(!card.menu.visible() && !card.outsideHook, "nonactivating hide also ends the menu session");
+        standalone();
+        DestroyWindow(card.menu.window);
+        require(!card.menu.visible() && !card.outsideHook, "external menu destruction unhooks immediately");
 
         const auto savedOffset = card.model.config.taskbarOffset;
         card.model.config.taskbarOffset = 1'000'000;
@@ -1034,13 +1114,325 @@ void windowChrome() {
         RECT drop{}, detached{};
         GetWindowRect(popup.hwnd, &drop);
         SendMessageW(popup.hwnd, WM_LBUTTONUP, 0, body);
-        require(!card.taskbarHwnd && !card.flyoutHook && !GadgetWindow::watchedFlyout &&
+        require(!card.taskbarHwnd && !card.outsideHook && !GadgetWindow::watchedWidget &&
                     card.model.config.displayStyle() == DisplayStyle::Normal &&
                     GetWindowRect(popup.hwnd, &detached) && EqualRect(&drop, &detached) &&
                     loadConfigFile(config).left == card.model.config.left,
                 "dragging the flyout detaches in place and saves its position");
+        ShowWindow(trayParent.hwnd, SW_HIDE);
+        bar.trayWindow = nullptr;
+        card.activate({Action::ModeTaskbar, -1, {}});
+        card.activate({Action::ToggleFlyout, -1, {}});
+        const auto fallback = card.taskbarHwnd;
+        require(!card.attachedToTaskbar && IsWindowVisible(fallback), "fallback strip is visible before hiding");
+        RECT visible{}, hidden{};
+        require(GetWindowRect(fallback, &visible) && !press(WM_LBUTTONDOWN, fallback),
+                "the visible fallback protects its screen rectangle");
+        bar.visible = false;
+        tick();
+        require(!IsWindowVisible(fallback) && GetWindowRect(fallback, &hidden) && EqualRect(&visible, &hidden) &&
+                    press(WM_LBUTTONDOWN, fallback) && !card.flyoutOpen() && !card.outsideHook,
+                "the same point dismisses after the fallback strip hides");
         ShowWindow(popup.hwnd, SW_HIDE);
     }
+}
+
+namespace {
+bool onPrivateDesktop() {
+    UniqueHandle<HDESK, CloseDesktop> input(OpenInputDesktop(0, FALSE, DESKTOP_READOBJECTS));
+    wchar_t active[128]{}, local[128]{};
+    DWORD bytes{};
+    return GetUserObjectInformationW(input.value, UOI_NAME, active, sizeof(active), &bytes) &&
+           GetUserObjectInformationW(GetThreadDesktop(GetCurrentThreadId()), UOI_NAME, local, sizeof(local),
+                                     &bytes) &&
+           std::wstring_view(active).starts_with(L"QuotaGadget.Test.") && std::wstring_view(active) == local;
+}
+
+// SendInput exercises USER32 routing. No command may direct a key or button to a particular HWND.
+struct RoutedInput {
+    UINT outsideMessage{};
+    HWND keyTarget{}, releaseTarget{};
+    int outsidePosts{}, refreshes{}, escapes{};
+    DWORD pendingUp{};
+
+    ~RoutedInput() {
+        // A failed assertion mid-drag must not leave a button down when the controller switches back.
+        if (pendingUp && onPrivateDesktop()) {
+            INPUT event{};
+            event.type = INPUT_MOUSE;
+            event.mi.dwFlags = pendingUp;
+            SendInput(1, &event, sizeof(event));
+        }
+    }
+
+    void pump(unsigned ms = 25) {
+        const auto until = steadyMillis() + ms;
+        do {
+            MSG msg{};
+            while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+                if (msg.message == WM_KEYDOWN) keyTarget = msg.hwnd;
+                if (msg.message == WM_LBUTTONUP) releaseTarget = msg.hwnd;
+                if (msg.message == outsideMessage) ++outsidePosts;
+                if (msg.message == WM_HOTKEY && HIWORD(msg.lParam) == VK_ESCAPE) ++escapes;
+                if (msg.message == PopupMenuWindow::selected && msg.wParam == static_cast<WPARAM>(Action::Refresh))
+                    ++refreshes;
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            if (steadyMillis() >= until) break;
+            MsgWaitForMultipleObjects(0, nullptr, FALSE, 5, QS_ALLINPUT);
+        } while (true);
+    }
+
+    template <class Ready> void await(Ready ready, const char* reason) {
+        const auto deadline = steadyMillis() + 1500;
+        while (!ready() && steadyMillis() < deadline)
+            pump(5);
+        require(ready(), reason);
+    }
+
+    void key(WORD code, HWND target) {
+        require(onPrivateDesktop() && (!target || GetFocus() == target), "verify focus before sending a key");
+        keyTarget = nullptr;
+        const auto previousEscapes = escapes;
+        INPUT input[2]{};
+        for (auto& event : input) {
+            event.type = INPUT_KEYBOARD;
+            event.ki.wVk = code;
+        }
+        input[1].ki.dwFlags = KEYEVENTF_KEYUP;
+        require(SendInput(2, input, sizeof(INPUT)) == 2, "route a key through Windows");
+        await([&] { return target ? keyTarget == target : escapes != previousEscapes; },
+              "Windows delivered the key to the focused window or registered shortcut");
+    }
+
+    void move(POINT point, HWND target) {
+        require(onPrivateDesktop() && SetCursorPos(point.x, point.y), "route a pointer move");
+        pump();
+        POINT current{};
+        require(GetCursorPos(&current) && current.x == point.x && current.y == point.y &&
+                    WindowFromPoint(current) == target,
+                "the pointer is over the expected private window");
+    }
+
+    void button(DWORD flags) {
+        INPUT input{};
+        input.type = INPUT_MOUSE;
+        input.mi.dwFlags = flags;
+        require(onPrivateDesktop() && SendInput(1, &input, sizeof(input)) == 1, "route a mouse button");
+        pendingUp = flags == MOUSEEVENTF_LEFTDOWN    ? MOUSEEVENTF_LEFTUP
+                    : flags == MOUSEEVENTF_RIGHTDOWN ? MOUSEEVENTF_RIGHTUP
+                                                     : 0;
+        pump();
+    }
+
+    void click(POINT point, HWND target, bool right = false) {
+        move(point, target);
+        button(right ? MOUSEEVENTF_RIGHTDOWN : MOUSEEVENTF_LEFTDOWN);
+        button(right ? MOUSEEVENTF_RIGHTUP : MOUSEEVENTF_LEFTUP);
+    }
+};
+} // namespace
+
+void routedTaskbarInput() {
+    RoutedInput input{GadgetWindow::outsidePress};
+    HWND peer{}, tray{};
+    for (unsigned n = 0; n < 100; ++n) {
+        peer = FindWindowW(L"STATIC", L"QuotaGadget.Test.Peer");
+        tray = FindWindowW(L"STATIC", L"QuotaGadget.Test.Tray");
+        if (onPrivateDesktop() && IsWindowVisible(peer) && IsWindowVisible(tray)) break;
+        input.pump(10);
+    }
+    DWORD peerPid{}, trayPid{};
+    const auto peerThread = GetWindowThreadProcessId(peer, &peerPid);
+    const auto trayThread = GetWindowThreadProcessId(tray, &trayPid);
+    require(onPrivateDesktop() && peerThread && trayThread && peerThread != trayThread && peerPid == trayPid &&
+                peerPid != GetCurrentProcessId(),
+            "require a private desktop and independent cross-process peer and tray threads");
+    require(SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED)), "initialize COM for routed input");
+
+    struct Apartment {
+        ~Apartment() { CoUninitialize(); }
+    } apartment;
+
+    FileFixture temp;
+    static TaskbarBounds bounds;
+    require(GetWindowRect(tray, &bounds.bar), "read the private taskbar bounds");
+    bounds.monitor = {0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
+    bounds.dpi = GetDpiForWindow(tray);
+    std::printf("Private desktop, widget PID %lu, peer PID %lu, peer TID %lu, tray TID %lu, %u DPI\n",
+                GetCurrentProcessId(), peerPid, peerThread, trayThread, bounds.dpi);
+    GadgetWindow card({(temp.root / L"test.json").wstring(), true, true});
+    card.taskbarBounds = [] { return bounds; };
+    auto& config = card.model.config;
+    config.setDisplayStyle(DisplayStyle::Compact);
+    config.left = 120;
+    config.top = 100;
+    config.rows.push_back({{ProviderKind::Codex, {}}, {}});
+    require(card.open(GetModuleHandleW(nullptr), L"QuotaGadget.Test.Input"), "open the private widget");
+    input.pump();
+    const auto point = [](HWND window) {
+        const auto dpi = GetDpiForWindow(window);
+        POINT pt{MulDiv(20, dpi, 96), MulDiv(15, dpi, 96)};
+        require(ClientToScreen(window, &pt), "convert test target to screen coordinates");
+        return pt;
+    };
+    const POINT outside{bounds.monitor.right - 90, 60};
+    const auto focusPeer = [&] {
+        input.click({outside.x, outside.y + 60}, peer);
+        require(GetForegroundWindow() == peer, "the external peer holds foreground");
+    };
+    const auto restorePeer = [&] {
+        // Without a shell, an activation veto can briefly leave the private desktop with no foreground.
+        if (!GetForegroundWindow()) SetForegroundWindow(peer);
+        input.pump();
+        require(GetForegroundWindow() == peer, "the peer retained foreground through the handoff");
+    };
+    const auto openWithoutActivation = [&](HWND target) {
+        focusPeer();
+        // Veto activation on this test thread alone. The peer, capture, hook and subsequent input are real.
+        const auto deny = +[](int code, WPARAM w, LPARAM l) -> LRESULT {
+            if (code == HCBT_ACTIVATE) return 1;
+            return CallNextHookEx(nullptr, code, w, l);
+        };
+        UniqueHandle<HHOOK, UnhookWindowsHookEx> veto(
+            SetWindowsHookExW(WH_CBT, deny, nullptr, GetCurrentThreadId()));
+        require(static_cast<bool>(veto), "install the local activation veto");
+        if (target)
+            input.click(point(target), target, true);
+        else {
+            input.move(point(peer), peer);
+            card.message(GadgetWindow::trayEvent, 0, WM_RBUTTONUP);
+        }
+        veto.close();
+        restorePeer();
+    };
+    HHOOK menuHook{};
+    const auto deniedMenu = [&](HWND target) {
+        openWithoutActivation(target);
+        require(card.menu.visible() && !card.flyoutOpen() && card.menu.ownsPointWindow(GetCapture()),
+                "a denied standalone menu is visible with local capture");
+        menuHook = card.outsideHook.value;
+        return GetCapture();
+    };
+    const auto closed = [&] {
+        require(!card.menu.visible() && !card.outsideHook && !GadgetWindow::watchedWidget && !GetCapture(),
+                "the standalone menu releases its outside hook and capture");
+        SetLastError(ERROR_SUCCESS);
+        require(menuHook && !UnhookWindowsHookEx(menuHook) && GetLastError() == ERROR_INVALID_HOOK_HANDLE,
+                "Windows confirms the old menu hook is invalid");
+        require(RegisterHotKey(card.hwnd, 1, MOD_NOREPEAT, VK_ESCAPE), "the Escape shortcut was released");
+        UnregisterHotKey(card.hwnd, 1);
+    };
+    const auto outsidePress = [&](HWND target) {
+        deniedMenu(target);
+        input.move(outside, peer);
+        require(card.menu.visible() && GetForegroundWindow() == peer && card.outsideHook.value == menuHook,
+                "the denied menu is still listening when the pointer reaches the peer");
+        const auto posts = input.outsidePosts;
+        const auto presses = SendMessageW(peer, WM_APP, 0, 0);
+        // SendInput queues work for two threads. Check dismissal on down, before allowing a release.
+        input.button(MOUSEEVENTF_LEFTDOWN);
+        input.await([&] { return input.outsidePosts != posts; }, "the outside hook posted the button down");
+        require(!card.menu.visible(), "the menu closed on the outside down, before release");
+        input.await([&] { return SendMessageW(peer, WM_APP, 0, 0) != presses; }, "the peer received the press");
+        input.button(MOUSEEVENTF_LEFTUP);
+        require(input.outsidePosts == posts + 1, "the live outside listener delivered exactly one post");
+        require(GetForegroundWindow() == peer, "the peer retained foreground during the outside press");
+        require(SendMessageW(peer, WM_APP, 0, 0) == presses + 1, "the peer received exactly one outside press");
+        closed();
+    };
+    outsidePress(card.hwnd);
+    outsidePress(nullptr);
+    card.installMouseHook = [](int, HOOKPROC, HINSTANCE, DWORD) -> HHOOK { return nullptr; };
+    openWithoutActivation(nullptr);
+    require(!card.menu.visible() && !card.outsideHook && !GetCapture(),
+            "a menu cannot remain stranded after both foreground and hook denial");
+    card.installMouseHook = SetWindowsHookExW;
+    const auto delayed = deniedMenu(nullptr);
+    SetForegroundWindow(delayed);
+    input.pump();
+    require(GetForegroundWindow() == delayed && RegisterHotKey(card.hwnd, 1, MOD_NOREPEAT, VK_ESCAPE),
+            "late menu activation releases the temporary Escape shortcut");
+    UnregisterHotKey(card.hwnd, 1);
+    input.key(VK_ESCAPE, delayed);
+    closed();
+    std::puts("PASS floating and tray menu dismissal, denied listener fallback and delayed activation");
+
+    for (bool child : {true, false}) {
+        bounds.trayWindow = child ? tray : nullptr;
+        focusPeer();
+        SetForegroundWindow(card.hwnd);
+        SetFocus(card.hwnd);
+        input.pump();
+        require(GetForegroundWindow() == card.hwnd, "begin keyboard docking with the floating card active");
+        input.key(VK_END, card.hwnd);
+        require(card.model.view.focus.action == Action::ModeTaskbar, "End selects Dock in Compact");
+        input.key(VK_RETURN, card.hwnd);
+        const auto strip = card.taskbarHwnd;
+        require(strip && GetParent(strip) == bounds.trayWindow && card.attachedToTaskbar == child &&
+                    (child || (GetWindowLongPtrW(strip, GWL_EXSTYLE) & WS_EX_TOPMOST)),
+                "the keyboard action created the requested strip host");
+        input.key(VK_TAB, strip);
+        require(card.stripView.focus.action == Action::Refresh, "Tab advances from the first account to Refresh");
+        input.key(VK_HOME, strip);
+        input.key(child ? VK_SPACE : VK_RETURN, strip);
+        require(card.flyoutOpen(), "a routed key opened the flyout");
+        input.key(VK_ESCAPE, card.hwnd);
+        require(!card.flyoutOpen(), "a routed Escape closed the flyout");
+
+        focusPeer();
+        const auto start = point(strip);
+        input.move(start, strip);
+        input.button(MOUSEEVENTF_LEFTDOWN);
+        restorePeer();
+        require(card.captured && GetCapture() == strip, "strip down acquires capture without foreground");
+        input.move({start.x + card.pixels(8, strip), start.y}, strip);
+        require(card.moved, "the real strip drag latched");
+        const POINT end{start.x + card.pixels(90, strip), start.y - card.pixels(80, strip)};
+        input.move(end, peer);
+        input.releaseTarget = nullptr;
+        input.button(MOUSEEVENTF_LEFTUP);
+        input.await([&] { return input.releaseTarget != nullptr; }, "Windows routed the outside release");
+        require(input.releaseTarget == strip && GetForegroundWindow() == peer && !card.captured && !card.moved &&
+                    !GetCapture() && !card.flyoutOpen() && point(strip).x > start.x,
+                "an outside release reaches the dragging strip and clears capture");
+        const auto dropped = point(strip);
+        input.move(dropped, strip);
+        input.move({dropped.x + card.pixels(8, strip), dropped.y}, strip);
+        require(!card.moved && !card.captured && point(strip).x == dropped.x, "re-entry cannot restart a drag");
+        input.click(dropped, strip);
+        require(card.flyoutOpen(), "the first click after dragging opens the flyout");
+        input.click(dropped, strip);
+        require(!card.flyoutOpen() && !card.captured && !GetCapture(), "the second click closes it");
+        std::printf(
+            "PASS %s keyboard dock, Tab, Home, activation, Escape, outside drag release, re-entry, two clicks\n",
+            child ? "attached child" : "topmost fallback");
+
+        outsidePress(strip);
+        deniedMenu(strip);
+        const auto escapes = input.escapes;
+        input.key(VK_ESCAPE, nullptr);
+        require(GetForegroundWindow() == peer && input.escapes == escapes + 1,
+                "Windows routed Escape to the unactivated menu");
+        closed();
+        const auto popup = deniedMenu(strip);
+        const auto selected = input.refreshes;
+        input.move(point(popup), popup);
+        input.button(MOUSEEVENTF_LEFTDOWN);
+        restorePeer();
+        input.button(MOUSEEVENTF_LEFTUP);
+        input.await([&] { return input.refreshes != selected; }, "the menu dispatched its selected action");
+        require(GetForegroundWindow() == peer && input.refreshes == selected + 1,
+                "the inside release selects Refresh once while the peer holds foreground");
+        closed();
+        std::printf(
+            "PASS %s standalone menu under foreground denial, outside press, Escape, inside selection, cleanup\n",
+            child ? "attached child" : "topmost fallback");
+        card.activate({Action::ModeCompact, -1, {}});
+        input.pump();
+    }
+    card.close();
 }
 
 void resetMenuFixture(const std::wstring& home, const AccountSpec& account) {

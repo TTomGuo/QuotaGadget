@@ -186,8 +186,21 @@ void PopupMenuWindow::show(HWND parent, POINT anchor, bool tray, bool light, con
     if (!surface.paint(window, layout, dpi, true)) return;
     showing = true;
     ShowWindow(window, SW_SHOW);
+    if (!showing) return;
     SetForegroundWindow(window);
-    if (showing) SetCapture(window);
+    if (!showing) return;
+    SetCapture(window);
+    const auto session = SendMessageW(owner, visibilityChanged, 0, 0);
+    if (showing && GetForegroundWindow() != window) {
+        // Background capture cannot guarantee delivery outside the menu. Never strand a topmost popup.
+        if (!session) {
+            hide();
+            return;
+        }
+        // Ask for Escape alone until activation. The session distinguishes a stale WM_HOTKEY after reopening.
+        const auto id = 1u + static_cast<UINT>(session & 0x3fff);
+        if (RegisterHotKey(window, id, MOD_NOREPEAT, VK_ESCAPE)) escapeHotkey = id;
+    }
 }
 
 void PopupMenuWindow::refreshTheme(bool light) {
@@ -198,15 +211,27 @@ void PopupMenuWindow::refreshTheme(bool light) {
     if (!repaint()) hide();
 }
 
-void PopupMenuWindow::hide() {
+void PopupMenuWindow::releaseEscape() {
+    if (escapeHotkey) UnregisterHotKey(window, escapeHotkey);
+    escapeHotkey = 0;
+}
+
+void PopupMenuWindow::endSession() {
     if (!showing) return;
     showing = false;
     pressed = -1;
+    releaseEscape();
+    SendMessageW(owner, visibilityChanged, 0, 0);
     if (tracking) {
         trackMouse(window, TME_CANCEL | TME_LEAVE);
         tracking = false;
     }
     if (GetCapture() == window) ReleaseCapture();
+}
+
+void PopupMenuWindow::hide() {
+    if (!showing) return;
+    endSession();
     ShowWindow(window, SW_HIDE);
 }
 
@@ -299,6 +324,10 @@ LRESULT PopupMenuWindow::message(UINT msg, WPARAM wParam, LPARAM lParam) {
         }
         return 0;
     }
+    case WM_HOTKEY:
+        if (!escapeHotkey || wParam != escapeHotkey) return 0;
+        wParam = VK_ESCAPE;
+        [[fallthrough]];
     case WM_KEYDOWN:
         if (!showing) return 0;
         switch (wParam) {
@@ -321,10 +350,21 @@ LRESULT PopupMenuWindow::message(UINT msg, WPARAM wParam, LPARAM lParam) {
         }
         return 0;
     case WM_ACTIVATE:
+        if (LOWORD(wParam) != WA_INACTIVE && GetForegroundWindow() == window) releaseEscape();
         if (showing && LOWORD(wParam) == WA_INACTIVE && lParam) {
             hide();
             if (reinterpret_cast<HWND>(lParam) != owner) SendMessageW(owner, outside, 0, lParam);
         }
+        break;
+    case WM_SHOWWINDOW:
+        if (!wParam) endSession();
+        break;
+    case WM_WINDOWPOSCHANGED:
+        // SWP_HIDEWINDOW can bypass WM_SHOWWINDOW without changing capture or activation.
+        if (lParam && (reinterpret_cast<const WINDOWPOS*>(lParam)->flags & SWP_HIDEWINDOW)) endSession();
+        break;
+    case WM_DESTROY:
+        endSession();
         break;
     case WM_CANCELMODE:
     case WM_CAPTURECHANGED:

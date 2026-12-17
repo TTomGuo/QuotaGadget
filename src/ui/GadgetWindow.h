@@ -10,6 +10,10 @@
 
 namespace qg {
 
+namespace test {
+void routedTaskbarInput();
+}
+
 // Both window procedures borrow this object. Keep it alive through destruction of the card and the strip.
 class GadgetWindow {
 public:
@@ -24,6 +28,7 @@ public:
 
 private:
     friend void test::windowChrome();
+    friend void test::routedTaskbarInput();
     friend void test::resetMenuFixture(const std::wstring&, const AccountSpec&);
     static constexpr UINT trayEvent = WM_APP + 2;
     static constexpr UINT initialRefresh = WM_APP + 3;
@@ -36,11 +41,13 @@ private:
     static constexpr UINT_PTR taskbarTimer = 7;
 
     AppModel model;
-    // Borrow desktop queries so native tests can use a private tray and simulate foreground denial.
+    // Borrow the desktop operations so native tests can use a private tray and exercise Win32 failures.
     decltype(&getTaskbarBounds) taskbarBounds = getTaskbarBounds;
     decltype(&systemUsesLightTheme) readTheme = systemUsesLightTheme;
     decltype(&GetForegroundWindow) foregroundWindow = GetForegroundWindow;
     decltype(&SetForegroundWindow) requestForeground = SetForegroundWindow;
+    decltype(&SetWindowsHookExW) installMouseHook = SetWindowsHookExW;
+    decltype(&SetCapture) requestCapture = SetCapture;
     HWND hwnd{};
     HWND taskbarHwnd{};
     // Borrowed only during click dispatch. releasePoint is a signed client-pixel LPARAM for the rebuilt layout.
@@ -59,10 +66,10 @@ private:
     bool taskbarTimerActive = false;
     bool hidingForStripDrag = false;
     bool flyoutActivated = false;
-    UniqueHandle<HHOOK, UnhookWindowsHookEx> flyoutHook;
-    WPARAM flyoutSession = 0;
-    // WH_MOUSE_LL runs on the installing UI thread. Only its open flyout borrows this slot.
-    static thread_local GadgetWindow* watchedFlyout;
+    UniqueHandle<HHOOK, UnhookWindowsHookEx> outsideHook;
+    WPARAM outsideSession = 0;
+    // WH_MOUSE_LL runs on the installing UI thread. The visible flyout and menu share its one listener.
+    static thread_local GadgetWindow* watchedWidget;
     bool suppressDpiMove = false;
     Layout layout, taskbarLayout;
     View stripView;
@@ -81,7 +88,7 @@ private:
 
     // Pre-dock screen position. A flyout move must not overwrite it until the user undocks.
     std::optional<POINT> savedFloatingOrigin;
-    bool captured = false;
+    HWND captured{};
     bool moved = false;
     bool animating = false;
     float grabOffset = 0;
@@ -91,9 +98,9 @@ private:
 
     static bool registerWindowClass(HINSTANCE module, const wchar_t* name, HICON icon);
     bool flyoutOpen() const;
-    void stopWatchingFlyout() noexcept;
+    void updateOutsideHook(bool flyoutVisible) noexcept;
     void deactivateFlyout(HWND next);
-    bool outsideFlyout(POINT screenPoint) const;
+    bool outsideWidget(POINT screenPoint) const;
     static LRESULT CALLBACK mouseHook(int, WPARAM, LPARAM) noexcept;
     void dismissFlyout();
     bool widgetVisible() const;

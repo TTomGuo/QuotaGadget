@@ -9,23 +9,39 @@
 
 namespace qg {
 
-thread_local GadgetWindow* GadgetWindow::watchedFlyout{};
+thread_local GadgetWindow* GadgetWindow::watchedWidget{};
 
-bool GadgetWindow::outsideFlyout(POINT point) const {
-    RECT bounds{};
-    return !captured && !model.view.signingIn && !menu.contains(point) &&
-           !(GetWindowRect(hwnd, &bounds) && PtInRect(&bounds, point)) &&
-           !(GetWindowRect(taskbarHwnd, &bounds) && PtInRect(&bounds, point));
+void GadgetWindow::updateOutsideHook(bool flyoutVisible) noexcept {
+    if (!flyoutVisible) flyoutActivated = false;
+    if (closing || (!flyoutVisible && !menu.visible())) {
+        if (watchedWidget == this) watchedWidget = nullptr;
+        outsideHook.close();
+    } else if (!outsideHook) {
+        outsideHook.value = installMouseHook(WH_MOUSE_LL, mouseHook, GetModuleHandleW(nullptr), 0);
+        if (outsideHook) {
+            ++outsideSession;
+            watchedWidget = this;
+        }
+    }
+}
+
+bool GadgetWindow::outsideWidget(POINT point) const {
+    const auto contains = [&](HWND window) {
+        RECT bounds{};
+        return IsWindowVisible(window) && GetWindowRect(window, &bounds) && PtInRect(&bounds, point);
+    };
+    return !captured && (!model.view.signingIn || menu.visible()) && !menu.contains(point) && !contains(hwnd) &&
+           !contains(taskbarHwnd);
 }
 
 LRESULT CALLBACK GadgetWindow::mouseHook(int code, WPARAM button, LPARAM data) noexcept {
-    auto* card = watchedFlyout;
+    auto* card = watchedWidget;
     if (code == HC_ACTION && card &&
         (button == WM_LBUTTONDOWN || button == WM_RBUTTONDOWN || button == WM_MBUTTONDOWN ||
          button == WM_XBUTTONDOWN) &&
-        card->outsideFlyout(reinterpret_cast<const MSLLHOOKSTRUCT*>(data)->pt)) {
+        card->outsideWidget(reinterpret_cast<const MSLLHOOKSTRUCT*>(data)->pt)) {
         // Never paint, close windows or consume input in the hook. Ignore queued presses from a prior opening.
-        PostMessageW(card->hwnd, outsidePress, card->flyoutSession, 0);
+        PostMessageW(card->hwnd, outsidePress, card->outsideSession, 0);
     }
     return CallNextHookEx(nullptr, code, button, data);
 }
@@ -82,7 +98,7 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wParam, LPARAM lParam) {
     case WM_ERASEBKGND:
         return 1;
     case WM_SHOWWINDOW:
-        if (!wParam) stopWatchingFlyout();
+        if (!wParam) updateOutsideHook(false);
         break;
     case WM_PAINT: {
         PAINTSTRUCT ps{};
@@ -122,6 +138,8 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wParam, LPARAM lParam) {
         }
         return 0;
     case WM_WINDOWPOSCHANGED:
+        if (lParam && (reinterpret_cast<const WINDOWPOS*>(lParam)->flags & SWP_HIDEWINDOW))
+            updateOutsideHook(false);
         if (!(GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST)) ensureTopmost();
         break;
     case WM_POWERBROADCAST:
@@ -160,16 +178,21 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wParam, LPARAM lParam) {
         else if (flyoutOpen() && foregroundWindow() == hwnd)
             flyoutActivated = true;
         break;
+    case PopupMenuWindow::visibilityChanged:
+        // A newly opened menu must not inherit a queued press from the card or its previous menu.
+        if (menu.visible() && outsideHook) ++outsideSession;
+        updateOutsideHook(flyoutOpen() && IsWindowVisible(hwnd));
+        return outsideHook ? static_cast<LRESULT>(outsideSession) : 0;
     case outsidePress:
-        if (flyoutHook && wParam == flyoutSession && !captured && !model.view.signingIn) {
+        if (outsideHook && wParam == outsideSession && !captured) {
             menu.hide();
-            dismissFlyout();
+            if (!model.view.signingIn) dismissFlyout();
         }
         return 0;
     case PopupMenuWindow::outside:
         if (!wParam)
             deactivateFlyout(reinterpret_cast<HWND>(lParam));
-        else if (flyoutOpen() && outsideFlyout({GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)}))
+        else if (flyoutOpen() && outsideWidget({GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)}))
             dismissFlyout();
         return 0;
     case WM_ACTIVATEAPP:
@@ -191,6 +214,7 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wParam, LPARAM lParam) {
         close();
         return 0;
     case WM_DESTROY: {
+        menu.hide();
         stopTaskbarMode();
         tray.remove(hwnd);
         PostQuitMessage(0);
@@ -274,19 +298,22 @@ LRESULT GadgetWindow::inputMessage(HWND window, UINT msg, WPARAM wParam, LPARAM 
         return 0;
     }
     case WM_LBUTTONDOWN:
+        if (captured) cancelDrag();
         state.focus = {};
         clearFeedback();
+        // SetCapture returns the previous owner. Only GetCapture confirms the new one.
+        requestCapture(window);
+        if (GetCapture() != window) return 0;
+        captured = window;
         start = {GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
         ClientToScreen(window, &start);
         pressed = hit(lParam, window);
-        captured = true;
         moved = false;
         if (pressed.action == Action::SetOpacity) model.beginOpacity(dips(GET_X_LPARAM(lParam)));
         if (pressed.action == Action::ReorderAccount && pressed.index >= 0)
             grabOffset = dips(GET_Y_LPARAM(lParam)) - drawing.cards.at(pressed.index).y -
                          model.view.reorder.offset(pressed.index);
         GetWindowRect(window, &atPress);
-        SetCapture(window);
         updatePointer(pressed, false, window);
         return 0;
     case WM_CONTEXTMENU:
@@ -304,7 +331,11 @@ LRESULT GadgetWindow::inputMessage(HWND window, UINT msg, WPARAM wParam, LPARAM 
         clearFeedback();
         break;
     case WM_MOUSEMOVE:
-        mouseMove(window, lParam);
+        if (captured && (GetCapture() != captured || !(wParam & MK_LBUTTON))) {
+            cancelDrag();
+            arrange();
+        }
+        if (!captured || captured == window) mouseMove(window, lParam);
         return 0;
     case WM_MOUSELEAVE: {
         const bool wasHovered = state.hovered;
@@ -314,7 +345,11 @@ LRESULT GadgetWindow::inputMessage(HWND window, UINT msg, WPARAM wParam, LPARAM 
         return 0;
     }
     case WM_LBUTTONUP:
-        mouseUp(window, lParam);
+        if (captured && (window != captured || GetCapture() != captured)) {
+            cancelDrag();
+            arrange();
+        } else
+            mouseUp(window, lParam);
         return 0;
     case WM_LBUTTONDBLCLK:
         // Treat a strip double-click as another press. Only a floating Gadget surface or detail may switch mode.
@@ -381,6 +416,7 @@ GadgetWindow::GadgetWindow(AppOptions opt)
     : model(std::move(opt)), firstLaunch(!fileExists(model.options.config)) {}
 
 GadgetWindow::~GadgetWindow() {
+    menu.hide();
     stopTaskbarMode();
 }
 

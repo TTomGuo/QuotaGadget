@@ -1,7 +1,10 @@
 #ifdef _WIN32
 #include "Preview.h"
 #include "PreviewScenes.h"
+#include "Test.h"
 #include "platform/AppInstall.h"
+#include "platform/FileSystem.h"
+#include "platform/Handles.h"
 #include "ui/Overlays.h"
 #include <chrono>
 #include <cmath>
@@ -9,6 +12,7 @@
 #include <fstream>
 #include <objbase.h>
 #include <psapi.h>
+#include <thread>
 #endif
 #include <cstdio>
 #include <exception>
@@ -57,6 +61,85 @@ void popupMenuLayout();
 void popupMenuNavigation();
 #ifdef _WIN32
 int smokeRelaunch(const std::wstring& path);
+void routedTaskbarInput();
+
+// Opt-in only. A private input desktop isolates real keys and pointer presses from the user's windows.
+// The controller stays on the original desktop so it can restore it even if the probe crashes or hangs.
+namespace {
+using Desktop = UniqueHandle<HDESK, CloseDesktop>;
+
+void inputPeer(std::stop_token stop, HDESK desktop, bool tray) {
+    if (!SetThreadDesktop(desktop)) return;
+    const int width = GetSystemMetrics(SM_CXSCREEN), height = GetSystemMetrics(SM_CYSCREEN);
+    HWND window = CreateWindowExW(WS_EX_TOOLWINDOW | (tray ? WS_EX_TOPMOST : 0), L"STATIC",
+                                  tray ? L"QuotaGadget.Test.Tray" : L"QuotaGadget.Test.Peer", WS_POPUP, 20,
+                                  tray ? height - 160 : 20, width - 40, tray ? 80 : height - 40, nullptr, nullptr,
+                                  GetModuleHandleW(nullptr), nullptr);
+    if (!window) return;
+    if (!tray) {
+        const auto count = +[](HWND w, UINT message, WPARAM wp, LPARAM lp) -> LRESULT {
+            static int presses{};
+            if (message == WM_LBUTTONDOWN || message == WM_LBUTTONDBLCLK) ++presses;
+            if (message == WM_APP) return presses;
+            return DefWindowProcW(w, message, wp, lp);
+        };
+        SetWindowLongPtrW(window, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(count));
+    }
+    ShowWindow(window, tray ? SW_SHOWNOACTIVATE : SW_SHOW);
+    while (!stop.stop_requested()) {
+        MSG msg{};
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE))
+            DispatchMessageW(&msg);
+        MsgWaitForMultipleObjects(0, nullptr, FALSE, 25, QS_ALLINPUT);
+    }
+    DestroyWindow(window);
+}
+
+int runPrivateInputTest() {
+    POINT saved{};
+    Desktop original(OpenInputDesktop(0, FALSE, DESKTOP_SWITCHDESKTOP | DESKTOP_READOBJECTS));
+    require(original && GetCursorPos(&saved), "read the current input desktop");
+    auto name = L"QuotaGadget.Test." + randomPathId();
+    Desktop desktop(CreateDesktopW(name.c_str(), nullptr, nullptr, 0, GENERIC_ALL, nullptr));
+    require(static_cast<bool>(desktop), "create a private input desktop");
+    // Cross-process SetParent attaches queues. Give the foreground peer its own independent thread.
+    std::jthread peer(inputPeer, desktop.value, false), tray(inputPeer, desktop.value, true);
+    std::wstring exe(32768, 0);
+    const auto length = GetModuleFileNameW(nullptr, exe.data(), static_cast<DWORD>(exe.size()));
+    require(length && length < exe.size(), "resolve the test executable");
+    exe.resize(length);
+    auto command = L"\"" + exe + L"\" --taskbar-input-child";
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    startup.lpDesktop = name.data();
+    startup.dwFlags = STARTF_USESTDHANDLES;
+    startup.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+    startup.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
+    startup.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+    PROCESS_INFORMATION child{};
+    require(CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr,
+                           &startup, &child),
+            "start the isolated input probe");
+    KernelHandle process(child.hProcess), thread(child.hThread);
+    const bool switched = SwitchDesktop(desktop.value) != FALSE;
+    DWORD result = 1;
+    if (switched && WaitForSingleObject(child.hProcess, 20000) == WAIT_OBJECT_0)
+        GetExitCodeProcess(child.hProcess, &result);
+    else
+        TerminateProcess(child.hProcess, 1);
+    require(switched, "activate the private input desktop");
+    Desktop current(OpenInputDesktop(0, FALSE, DESKTOP_READOBJECTS));
+    wchar_t active[128]{};
+    DWORD size{};
+    const bool stillPrivate =
+        GetUserObjectInformationW(current.value, UOI_NAME, active, sizeof(active), &size) && name == active;
+    // Respect a desktop switch or lock performed by the user while the fixture was running.
+    require(stillPrivate, "the private desktop remained active throughout the input test");
+    require(SwitchDesktop(original.value), "restore the original desktop");
+    require(SetCursorPos(saved.x, saved.y), "restore the cursor on the original desktop");
+    return static_cast<int>(result);
+}
+} // namespace
 
 // Run in a fresh process, using only the synthetic preview accounts.
 static int bench() {
@@ -215,6 +298,16 @@ int runAll() {
 int wmain(int argc, wchar_t** argv) {
     if (argc == 1) return qg::test::runAll();
     const std::wstring_view mode(argv[1]);
+    if (argc == 2 && (mode == L"--taskbar-input" || mode == L"--taskbar-input-child")) {
+        try {
+            if (mode == L"--taskbar-input") return qg::test::runPrivateInputTest();
+            qg::test::routedTaskbarInput();
+            return 0;
+        } catch (const std::exception& error) {
+            std::printf("FAIL routed taskbar input (%s)\n", error.what());
+            return 1;
+        }
+    }
     if (argc == 2 && mode == L"--bench") {
         if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 1;
         int result = 1;
