@@ -11,6 +11,8 @@ bool trackMouse(HWND window, DWORD flags);
 
 // GWLP_USERDATA borrows the derived object. The base destructor disconnects dispatch before HWND teardown.
 class PopupHost {
+    friend void test::windowChrome();
+
 public:
     bool ownsPointWindow(HWND target) const { return window && target == window; }
 

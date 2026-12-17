@@ -35,6 +35,11 @@ private:
     static constexpr UINT_PTR taskbarTimer = 7;
 
     AppModel model;
+    // Borrow desktop queries so native tests can use a private tray and simulate foreground denial.
+    decltype(&getTaskbarBounds) taskbarBounds = getTaskbarBounds;
+    decltype(&systemUsesLightTheme) readTheme = systemUsesLightTheme;
+    decltype(&GetForegroundWindow) foregroundWindow = GetForegroundWindow;
+    decltype(&SetForegroundWindow) requestForeground = SetForegroundWindow;
     HWND hwnd{};
     HWND taskbarHwnd{};
     // Borrowed only during click dispatch. releasePoint is a signed client-pixel LPARAM for the rebuilt layout.

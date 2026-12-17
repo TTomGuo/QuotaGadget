@@ -210,6 +210,89 @@ void savedResetExpiryTests() {
     }
 }
 
+template <class Render> void checkSurfaceContrast(bool light, Render render) {
+    // Preserve the actual stack of glass, tints and opacity. Sample flat ink and its adjacent background
+    // at 2x so that glyph coverage and antialiasing do not get mistaken for color contrast.
+    const auto check = [&](Layout frame, const char* surface, bool systemBar = false) {
+        for (auto& item : frame.items) {
+            if (item.mark != Mark::Text || item.text.empty()) continue;
+            auto& r = item.rect;
+            r = {std::floor(r.x + r.w / 2) - 2, std::floor(r.y + r.h / 2) - 1, 2, 2};
+            item.mark = Mark::Box;
+        }
+        for (bool desktop : {false, true}) {
+            if (systemBar && desktop != light) continue;
+            const auto pixel = render(frame, desktop ? 0xeef2f8u : 0x1c1f27u);
+            for (const auto& item : frame.items) {
+                if (item.mark != Mark::Box || item.text.empty()) continue;
+                const int x = static_cast<int>(item.rect.x * 2 + 2), y = static_cast<int>(item.rect.y * 2 + 2);
+                const auto ratio = contrast(pixel(x, y), pixel(x + 4, y));
+                if (ratio < 4.5)
+                    throw std::runtime_error(std::string(surface) + (light ? " Light" : " Dark") +
+                                             (desktop ? " on light " : " on dark ") + wideToUtf8(item.text) +
+                                             " contrast " + std::to_string(ratio));
+            }
+        }
+    };
+    AppConfig config;
+    View view;
+    view.light = light;
+    auto& quota = config.rows.emplace_back().quota;
+    view.now = quota.fetchedEpoch = 1000;
+    quota.windows = {{"Week", 0, 3600}};
+    for (int left = 0; left <= 100; ++left) {
+        quota.windows.front().usedPercent = 100 - left;
+        const auto expected = std::to_wstring(left) + L"%";
+        config.setDisplayStyle(DisplayStyle::Normal);
+        check(makeLayout(config, view), "Normal");
+        config.setDisplayStyle(DisplayStyle::Taskbar);
+        view.barFlyout = true;
+        check(makeLayout(config, view), "Flyout");
+        view.barFlyout = false;
+        check(makeMenuBarLayout(config, view), "Menu bar", true);
+        for (bool bar : {false, true}) {
+            config.setDisplayStyle(bar ? DisplayStyle::Taskbar : DisplayStyle::Compact);
+            for (int state : {0, 1, 2}) {
+                if (!bar && state == 1) continue;
+                view.hovered = state != 0;
+                view.setPointer(state == 2 ? Hit{Action::Detail, 0, {}} : Hit{});
+                const auto strip = makeTaskbarLayout(config, view);
+                require(textItem(strip, expected).rgb.has_value(), "fresh quota uses the health ramp");
+                check(strip, bar ? "Taskbar" : "Compact", bar);
+                quota.error = "offline";
+                const auto dim = makeTaskbarLayout(config, view);
+                check(dim, bar ? "Taskbar offline" : "Compact offline", bar);
+                require(!textItem(dim, expected).rgb, "offline quota uses neutral ink");
+                quota.error.clear();
+            }
+        }
+        view.hovered = false;
+        view.setPointer({});
+    }
+    config = AppConfig{};
+    populatePreviewSample(config, view);
+    check(makeLayout(config, view), "Provider labels");
+    view.face = Face::Settings;
+    view.status = L"Sync failed";
+    config.alwaysOnTop = config.autoUpdateApp = false;
+    for (auto action : {Action::Surface, Action::AlwaysOnTop, Action::AutoUpdateApp, Action::Quit,
+                        Action::UpdateApp, Action::ThemeAuto}) {
+        const Hit target{action, -1, {}};
+        for (bool pressed : {false, true}) {
+            view.setPointer(target, pressed ? target : Hit{});
+            view.manualUpdateFeedback = action == Action::UpdateApp;
+            view.appUpdateStatus = L"App check failed";
+            check(makeLayout(config, view), "Settings");
+        }
+    }
+    check(buildStatusLayout(L"Sync status\nDetails", light, 300, 100), "Status");
+    const auto menu = buildWidgetContextMenu(false, &config.rows.front(), false, false, view.now);
+    for (int active = -1; active < static_cast<int>(menu.size()); ++active)
+        check(buildPopupMenuLayout(menu, light, 2, active), "Quick Menu");
+    check(buildPopupMenuLayout(buildResetConfirmation(config.rows.front(), view.now), light, 2, 3),
+          "Confirmation");
+}
+
 template <class Render> void checkTogglePillContrast(bool light, Render render) {
     AppConfig config;
     config.alwaysOnTop = config.launchAtStartup = config.autoUpdateApp = true;
@@ -257,7 +340,7 @@ void renderedInkContrast(bool light) {
     } uninitialize;
 
     const auto arcs = arcScene(light);
-    PreviewBitmap image(320, std::max(400.f, arcs.height), 192);
+    PreviewBitmap image(440, std::max(440.f, arcs.height), 192);
     auto& target = image.target;
     auto& bitmap = image.bitmap;
     AppConfig config;
@@ -402,47 +485,18 @@ void renderedInkContrast(bool light) {
         require(contrast(glass, quotaGradient(light, static_cast<float>(percent) / 100)) >= 4.5,
                 "percentage ink meets 4.5:1 on composited preview glass");
 
-    checkTogglePillContrast(light, [&](const Layout& settings, uint32_t backdrop) {
+    const auto renderSurface = [&](const Layout& settings, uint32_t backdrop) {
         target->BeginDraw();
         target->Clear(D2D1::ColorF(backdrop));
         const auto drawn = renderer.draw(target.Get(), settings);
-        require(SUCCEEDED(target->EndDraw()) && SUCCEEDED(drawn), "draw active Settings pills");
+        require(SUCCEEDED(target->EndDraw()) && SUCCEEDED(drawn), "draw composited ink swatches");
         return [&](int x, int y) {
             const auto bgra = sample(x, y);
             return (uint32_t(bgra[2]) << 16) | (uint32_t(bgra[1]) << 8) | bgra[0];
         };
-    });
-
-    if (light) {
-        // Light stale text must stay readable on both a tinted capsule and bare taskbar.
-        for (bool bar : {false, true}) {
-            for (bool hot : {false, true}) {
-                config.setDisplayStyle(bar ? DisplayStyle::Taskbar : DisplayStyle::Compact);
-                view.hovered = hot;
-                view.setPointer(hot ? Hit{Action::Detail, 0, {}} : Hit{});
-                config.rows.front().quota.error = "offline";
-                auto strip = makeTaskbarLayout(config, view);
-                const auto& label = textItem(strip, L"100%");
-                auto& ink = strip.items[&label - strip.items.data()];
-                ink.mark = Mark::Box;
-                ink.rect = {ink.rect.x + 4, 12, 6, 6};
-                target->BeginDraw();
-                target->Clear(D2D1::ColorF(0xeef2f8));
-                const auto hr = renderer.draw(target.Get(), strip);
-                require(SUCCEEDED(target->EndDraw()) && SUCCEEDED(hr), "render dimmed strip percentage");
-                const int x = static_cast<int>(2 * ink.rect.x);
-                const auto rgb = [&](int px) {
-                    auto channels = sample(px, 30);
-                    return (uint32_t(channels[2]) << 16) | (uint32_t(channels[1]) << 8) | channels[0];
-                };
-                require(contrast(rgb(x + 4), rgb(x + 16)) >= 4.5, "dimmed Light value retains 4.5:1 contrast");
-            }
-        }
-        config.rows.front().quota.error.clear();
-        config.setDisplayStyle(DisplayStyle::Normal);
-        view.hovered = false;
-        view.setPointer({});
-    }
+    };
+    checkTogglePillContrast(light, renderSurface);
+    checkSurfaceContrast(light, renderSurface);
 
     view.face = Face::Gadget;
     config.rows.front().quota.windows = {{"5h", 14, 3600}, {"Week", 34, 86400}};
@@ -501,13 +555,15 @@ void renderedMacArcs(bool light) {
     const auto width = static_cast<size_t>(scene.width * 2);
     const auto pixels = renderCard(scene);
     checkArcPixels(scene, [&](int x, int y) { return pixels.at(y * width + x); });
-    checkTogglePillContrast(light, [](const Layout& layout, uint32_t backdrop) {
+    const auto renderSurface = [](const Layout& layout, uint32_t backdrop) {
         return [pixels = renderCard(layout, opaque(backdrop)),
-                stride = static_cast<int>(layout.width * 2)](int x, int y) {
+                stride = static_cast<int>(std::ceil(layout.width * 2))](int x, int y) {
             const auto rgba = pixels.at(y * stride + x);
             return (uint32_t(rgba[0]) << 16) | (uint32_t(rgba[1]) << 8) | rgba[2];
         };
-    });
+    };
+    checkTogglePillContrast(light, renderSurface);
+    checkSurfaceContrast(light, renderSurface);
 }
 #endif
 template <class Measure> void requireLayoutTextFit(Measure measure) {
@@ -909,9 +965,8 @@ void geminiCompactTests() {
                 "only primary quotas have percentages and arcs");
             if (label != L"!") {
                 const auto gradient = quotaGradient(view.light, fraction);
-                const bool readable = view.light && strip != &compact
-                                          ? contrast(0xdfe5eb, value.rgb.value()) >= 4.5
-                                          : value.rgb == gradient;
+                const bool readable =
+                    view.light ? contrast(0xdfe5eb, value.rgb.value()) >= 4.5 : value.rgb == gradient;
                 require(readable && value.mono && value.size == 11 && value.bold &&
                             std::ranges::any_of(strip->items,
                                                 [&](const Item& i) {

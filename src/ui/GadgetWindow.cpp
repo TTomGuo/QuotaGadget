@@ -83,7 +83,7 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wParam, LPARAM lParam) {
             syncTaskbar();
             // A denied foreground request leaves no future WA_INACTIVE to wait for.
             if (flyoutOpen() && !captured && !model.view.signingIn && !menu.visible() &&
-                GetForegroundWindow() != hwnd)
+                foregroundWindow() != hwnd)
                 dismissFlyout();
         } else if (wParam == clockTimer) {
             if (widgetVisible()) {

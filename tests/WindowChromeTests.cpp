@@ -21,7 +21,7 @@ void windowChrome() {
         ~Popup() {
             if (hwnd) DestroyWindow(hwnd);
         }
-    } popup;
+    } popup, trayParent;
 
     require(popup.hwnd && !IsWindowVisible(popup.hwnd), "create hidden popup for the DWM test");
     for (bool light : {false, true}) {
@@ -89,10 +89,21 @@ void windowChrome() {
     const auto config = joinPath(fixture.home, L"accounts.json");
     GadgetWindow card({config, true, true});
     card.hwnd = popup.hwnd;
-    card.model.config.rows.push_back({{ProviderKind::Codex, {}}, {}});
+    // A layered child on a private parent exercises docking without touching the live Explorer tray.
+    static TaskbarBounds bar;
     MONITORINFO monitor{sizeof(monitor), {}, {}, 0};
     require(GetMonitorInfoW(MonitorFromWindow(popup.hwnd, MONITOR_DEFAULTTONEAREST), &monitor) != FALSE,
             "query monitor work area for Settings anchor test");
+    require(trayParent.hwnd &&
+                SetWindowPos(trayParent.hwnd, nullptr, monitor.rcWork.left, monitor.rcWork.bottom,
+                             monitor.rcWork.right - monitor.rcWork.left, MulDiv(48, dpi, 96),
+                             SWP_NOZORDER | SWP_NOACTIVATE) &&
+                GetWindowRect(trayParent.hwnd, &bar.bar),
+            "create the isolated taskbar");
+    bar.trayWindow = trayParent.hwnd;
+    bar.dpi = dpi;
+    card.taskbarBounds = [] { return bar; };
+    card.model.config.rows.push_back({{ProviderKind::Codex, {}}, {}});
     card.model.view.setFace(Face::Gadget);
     card.dpi = dpi;
     const auto gadgetLayout = makeLayout(card.model.config, card.model.view);
@@ -537,8 +548,9 @@ void windowChrome() {
                 card.taskbarHwnd != nullptr && IsWindow(card.taskbarHwnd) && !IsWindowVisible(popup.hwnd) &&
                 card.taskbarLayout.height == 30 && card.taskbarLayout.hit(25, 15).movable(),
             "switching to Taskbar hides the floating card and creates the horizontally draggable taskbar strip");
-        require(SendMessageW(card.taskbarHwnd, WM_MOUSEACTIVATE, 0, 0) == MA_ACTIVATE,
-                "clicking the taskbar strip permits keyboard focus");
+        require(card.attachedToTaskbar && GetParent(card.taskbarHwnd) == trayParent.hwnd &&
+                    SendMessageW(card.taskbarHwnd, WM_MOUSEACTIVATE, 0, 0) == MA_NOACTIVATE,
+                "pressing the closed child strip keeps activation off its parent");
 
         const auto stripWidth = [&] {
             RECT rect{};
@@ -612,19 +624,88 @@ void windowChrome() {
         const HWND strip = card.taskbarHwnd;
         ShowWindow(peer.hwnd, SW_SHOWNOACTIVATE);
         const auto toggle = [&](LPARAM where) {
-            // SendMessage skips USER32's activation step. Use a same-thread stand-in for
-            // Shell_TrayWnd so the child-strip sequence also runs on headless builders.
             const bool open = card.flyoutOpen();
+            const HWND focus = GetFocus();
             const auto response = SendMessageW(strip, WM_MOUSEACTIVATE, reinterpret_cast<WPARAM>(peer.hwnd),
                                                MAKELPARAM(HTCLIENT, WM_LBUTTONDOWN));
-            if (open && response == MA_ACTIVATE) SetActiveWindow(peer.hwnd);
             SendMessageW(strip, WM_LBUTTONDOWN, MK_LBUTTON, where);
-            const bool retained = card.flyoutOpen() && GetFocus() == popup.hwnd;
+            require(response == MA_NOACTIVATE && GetFocus() == focus && open == card.flyoutOpen(),
+                    "strip down retains the prior focus and visibility");
             SendMessageW(strip, WM_LBUTTONUP, 0, where);
-            if (open)
-                require(response == MA_NOACTIVATE && retained && !card.flyoutOpen(),
-                        "strip retains flyout focus through mouse-down and closes exactly once on release");
+            require(open != card.flyoutOpen(), "strip toggles exactly once on release");
         };
+        const auto tick = [&] { SendMessageW(popup.hwnd, WM_TIMER, GadgetWindow::taskbarTimer, 0); };
+        const auto deactivate = [&](HWND next) {
+            SendMessageW(popup.hwnd, WM_ACTIVATE, WA_INACTIVE, reinterpret_cast<LPARAM>(next));
+        };
+        static HWND foregroundOwner;
+        static int requests;
+        card.foregroundWindow = [] { return foregroundOwner; };
+        card.requestForeground = [](HWND) -> BOOL {
+            ++requests;
+            return FALSE;
+        };
+        for (HWND prior : {peer.hwnd, trayParent.hwnd, HWND{}}) {
+            requests = 0;
+            foregroundOwner = prior;
+            toggle(downPt);
+            deactivate(prior);
+            for (int i = 0; i < 4; ++i)
+                tick();
+            require(card.flyoutOpen() && IsWindowVisible(popup.hwnd) && requests == 1,
+                    "a denied handoff survives multiple tray ticks without refocusing");
+            deactivate(trayParent.hwnd);
+            SendMessageW(strip, WM_LBUTTONDOWN, MK_LBUTTON, downPt);
+            deactivate(peer.hwnd);
+            tick();
+            require(card.captured && card.flyoutOpen(), "deactivation cannot cancel the second press");
+            SendMessageW(strip, WM_LBUTTONUP, 0, downPt);
+            require(!card.flyoutOpen() && requests == 1, "second release closes without reopening");
+        }
+        foregroundOwner = popup.hwnd;
+        card.requestForeground = SetForegroundWindow;
+        const auto across = [&](float from, float to) {
+            SendMessageW(strip, WM_LBUTTONDOWN, MK_LBUTTON, stripAt(from));
+            tick();
+            SendMessageW(strip, WM_MOUSEMOVE, MK_LBUTTON, stripAt(to));
+            SendMessageW(strip, WM_LBUTTONUP, 0, stripAt(to));
+        };
+        auto& first = card.model.config.rows.front().quota;
+        first.windows = {{"Week", 34, 0}};
+        first.fetchedEpoch = nowEpochSeconds();
+        card.model.config.rows.push_back({{ProviderKind::Codex, {}}, {}});
+        card.arrange();
+        require(card.hit(stripAt(51), strip).index == 0 && card.hit(stripAt(52), strip).index == 1,
+                "adjacent account hits straddle the 52 DIP boundary");
+        across(51, 52);
+        require(card.flyoutOpen(), "a one DIP move between account slots still opens the flyout");
+        SendMessageW(strip, WM_LBUTTONDOWN, MK_LBUTTON, stripAt(51));
+        card.model.config.rows.front().quota.windows.front().usedPercent = 99;
+        card.arrange();
+        require(card.hit(stripAt(51), strip).index == 1, "a live quota update shrinks the first slot");
+        SendMessageW(strip, WM_LBUTTONUP, 0, stripAt(51));
+        require(!card.flyoutOpen(), "a stationary release after relayout still toggles");
+        card.model.config.rows.pop_back();
+        card.model.config.rows.front().quota.windows.front().usedPercent = 14;
+        card.arrange();
+        across(20, 24);
+        require(card.flyoutOpen(), "four DIPs still click");
+        SendMessageW(strip, WM_LBUTTONDBLCLK, MK_LBUTTON, downPt);
+        SendMessageW(strip, WM_LBUTTONUP, 0, downPt);
+        require(!card.flyoutOpen(), "a second double-click press toggles once");
+        SendMessageW(strip, WM_LBUTTONDOWN, MK_LBUTTON, downPt);
+        SendMessageW(strip, WM_MOUSEMOVE, MK_LBUTTON, stripAt(25));
+        require(card.moved, "more than four horizontal DIPs latches drag");
+        SendMessageW(strip, WM_CANCELMODE, 0, 0);
+        SendMessageW(strip, WM_LBUTTONUP, 0, downPt);
+        require(!card.flyoutOpen(), "a late release after cancellation does not toggle");
+        for (WPARAM keyCode : {VK_RETURN, VK_SPACE}) {
+            SendMessageW(strip, WM_KEYDOWN, VK_TAB, 0);
+            SendMessageW(strip, WM_KEYDOWN, keyCode, 0);
+            require(card.flyoutOpen(), "keyboard activation survives a nonactivating pointer policy");
+            SendMessageW(popup.hwnd, WM_KEYDOWN, VK_ESCAPE, 0);
+            SendMessageW(strip, WM_KEYDOWN, VK_ESCAPE, 0);
+        }
         const auto verifyPinnedFlyout = [&] {
             RECT resting{}, hovered{}, left{}, stripResting{}, stripHovered{};
             const float restingDip = card.taskbarLayout.width;
@@ -656,17 +737,8 @@ void windowChrome() {
         require(!IsWindowVisible(popup.hwnd) && card.taskbarHwnd == strip, "Escape hides only the card");
         toggle(padding);
         const auto quickMenu = [&] {
-            const bool foreground = GetForegroundWindow() == popup.hwnd;
             SendMessageW(popup.hwnd, WM_CONTEXTMENU, reinterpret_cast<WPARAM>(popup.hwnd), -1);
             const HWND menu = card.menu.window;
-            if (!foreground && menu && !card.menu.visible()) {
-                // Background runners cannot claim the foreground. Exercise the same
-                // owned popup with thread-local activation and capture instead.
-                card.menu.showing = true;
-                ShowWindow(menu, SW_SHOW);
-                SetActiveWindow(menu);
-                SetCapture(menu);
-            }
             require(menu && card.menu.visible() && GetCapture() == menu && card.flyoutOpen(),
                     "the owned quick menu takes capture without dismissing the flyout");
             return menu;
@@ -675,6 +747,51 @@ void windowChrome() {
         require(!card.menu.visible() && GetFocus() == popup.hwnd && card.flyoutOpen(),
                 "closing the quick menu returns keyboard focus to the flyout");
         const HWND capturedMenu = quickMenu();
+        static bool systemLight, appsLight;
+        card.readTheme = [](const wchar_t* name) {
+            return std::wstring_view(name) == L"SystemUsesLightTheme" ? systemLight : appsLight;
+        };
+        SendMessageW(capturedMenu, WM_KEYDOWN, VK_HOME, 0);
+        const int selected = card.menu.active;
+        require(selected >= 0, "menu starts with a keyboard selection");
+        card.showStatus(L"Sync status\nDetails");
+        for (bool system : {false, true}) {
+            systemLight = system;
+            for (bool apps : {false, true}) {
+                appsLight = apps;
+                for (const auto* mode : {"auto", "light", "dark"}) {
+                    auto& prefs = card.model.config;
+                    prefs.theme = mode;
+                    const bool light = prefs.theme == "light" || (prefs.theme == "auto" && apps);
+                    SendMessageW(popup.hwnd, WM_SETTINGCHANGE, 0, reinterpret_cast<LPARAM>(L"ImmersiveColorSet"));
+                    require(card.lightTray == system && card.taskbarLayout.light == system &&
+                                card.model.view.light == light && card.layout.light == light,
+                            "system owns the strip and tray icon, apps own the docked card");
+                    require(card.menu.visible() && card.menu.window == capturedMenu &&
+                                GetCapture() == capturedMenu && card.menu.active == selected &&
+                                card.menu.layout.light == light &&
+                                card.menu.layout.items.front().rect == card.menu.layout.regions[selected].rect &&
+                                card.menu.surface.retains(card.menu.layout),
+                            "live theme refresh preserves menu selection, capture and window");
+                    const auto& status = card.statusWindow.surface.lastLayout;
+                    require(card.statusWindow.visible() && status && status->light == light &&
+                                status->items.back().text == L"Details",
+                            "live theme refresh retains the visible status message");
+                    prefs.taskbar = false;
+                    card.theme();
+                    require(card.model.view.light == light, "docking has no effect on app theme");
+                    prefs.taskbar = true;
+                }
+            }
+        }
+        card.model.config.theme = "auto";
+        appsLight = false;
+        SendMessageW(popup.hwnd, WM_THEMECHANGED, 0, 0);
+        require(!card.menu.layout.light && !card.statusWindow.surface.lastLayout->light,
+                "theme change refreshes both visible overlays in Auto");
+        card.statusWindow.hide();
+        card.readTheme = systemUsesLightTheme;
+        card.theme();
         SendMessageW(popup.hwnd, WM_TIMER, GadgetWindow::taskbarTimer, 0);
         POINT onCard{1, 1};
         MapWindowPoints(popup.hwnd, capturedMenu, &onCard, 1);
@@ -697,13 +814,20 @@ void windowChrome() {
         SendMessageW(strip, WM_LBUTTONUP, 0, downPt);
         require(!card.flyoutOpen() && !card.captured, "Escape during a strip press cancels the pending toggle");
         toggle(downPt);
-        SendMessageW(popup.hwnd, WM_ACTIVATE, WA_INACTIVE, 0);
-        require(!card.flyoutOpen(), "deactivation without a next HWND also closes the flyout");
-        toggle(downPt);
-        const bool foreground = GetForegroundWindow() == popup.hwnd;
-        SendMessageW(popup.hwnd, WM_TIMER, GadgetWindow::taskbarTimer, 0);
-        require(card.flyoutOpen() == foreground, "taskbar polling leaves only a foreground flyout open");
-        if (foreground) SendMessageW(GetFocus(), WM_KEYDOWN, VK_ESCAPE, 0);
+        foregroundOwner = nullptr;
+        deactivate(nullptr);
+        tick();
+        deactivate(strip);
+        deactivate(trayParent.hwnd);
+        require(card.flyoutOpen(), "transient null, strip or tray activation does not dismiss");
+        card.model.view.signingIn = true;
+        deactivate(peer.hwnd);
+        card.model.view.signingIn = false;
+        require(card.flyoutOpen(), "sign-in protects the flyout from external activation");
+        foregroundOwner = popup.hwnd;
+        SendMessageW(popup.hwnd, WM_ACTIVATE, WA_CLICKACTIVE, 0);
+        deactivate(peer.hwnd);
+        require(!card.flyoutOpen(), "a confirmed external deactivation after acquisition closes the flyout");
 
         const auto savedOffset = card.model.config.taskbarOffset;
         card.model.config.taskbarOffset = 1'000'000;

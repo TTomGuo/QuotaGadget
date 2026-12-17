@@ -94,7 +94,7 @@ void GadgetWindow::prepareTaskbarLayout(const TaskbarBounds& taskbar) {
 
 void GadgetWindow::syncTaskbar(bool refreshLayout, bool commit) {
     if (!closing && hwnd && model.config.taskbar && !model.config.hidden)
-        presentTaskbar(getTaskbarBounds(), refreshLayout, commit);
+        presentTaskbar(taskbarBounds(), refreshLayout, commit);
 }
 
 void GadgetWindow::presentTaskbar(const TaskbarBounds& taskbar, bool refreshLayout, bool commit) {
@@ -258,7 +258,7 @@ void GadgetWindow::arrange(bool transition) {
     }
     if (anchorToTaskbar && !IsWindowVisible(hwnd)) {
         ShowWindow(hwnd, SW_SHOW);
-        SetForegroundWindow(hwnd);
+        requestForeground(hwnd);
         // Hiding the active popup can clear focus without changing the active HWND.
         if (GetActiveWindow() == hwnd && GetFocus() != hwnd) SetFocus(hwnd);
     } else if (restoreFloating) {
@@ -278,8 +278,8 @@ void GadgetWindow::rebuildLayout() {
 }
 
 void GadgetWindow::theme() {
-    lightTray = systemUsesLightTheme(L"SystemUsesLightTheme");
-    const bool systemLight = model.config.taskbar ? lightTray : systemUsesLightTheme(L"AppsUseLightTheme");
+    lightTray = readTheme(L"SystemUsesLightTheme");
+    const bool systemLight = model.config.taskbar ? lightTray : readTheme(L"AppsUseLightTheme");
     model.view.light = model.config.lightTheme(systemLight);
     applyFramelessChrome(hwnd, model.view.light);
 }
@@ -525,7 +525,7 @@ void GadgetWindow::mouseMove(HWND targetWindow, LPARAM lParam) {
         if (!model.view.reorder.dragging()) model.view.reorder.begin(model.config.rows.size(), pressed.index);
         moveRow(dips(GET_Y_LPARAM(lParam), targetWindow));
     } else if (strip && taskbarHwnd) {
-        const auto taskbar = getTaskbarBounds();
+        const auto taskbar = taskbarBounds();
         const LONG h = atPress.bottom - atPress.top;
         const auto offset =
             dips(atPress.left + pointer.x - start.x - taskbar.placementBounds().left, targetWindow);
@@ -565,7 +565,7 @@ void GadgetWindow::mouseUp(HWND targetWindow, LPARAM lParam) {
     const bool click = inside && !slider && !moved && released.sameTarget(pressed);
     if (taskbarSave) {
         RECT rect{};
-        const auto taskbar = getTaskbarBounds();
+        const auto taskbar = taskbarBounds();
         if (GetWindowRect(taskbarHwnd, &rect))
             model.config.taskbarOffset = dips(rect.left - taskbar.placementBounds().left, targetWindow);
     }
