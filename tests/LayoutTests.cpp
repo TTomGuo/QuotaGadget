@@ -1,7 +1,9 @@
 #include "Test.h"
 #include "ui/Layout.h"
 #include <algorithm>
+#include <climits>
 #include <cmath>
+#include <random>
 
 namespace qg::test {
 
@@ -10,7 +12,123 @@ bool hasAction(const Layout& layout, Action action) {
     return std::ranges::any_of(layout.regions, [&](const Region& region) { return region.hit.action == action; });
 }
 
+void checkBounds(const Layout& layout) {
+    const auto inside = [&](Rect r) {
+        return r.x >= 0 && r.y >= 0 && r.w >= 0 && r.h >= 0 && r.x + r.w <= layout.width &&
+               r.y + r.h <= layout.height;
+    };
+    require(std::isfinite(layout.width) && std::isfinite(layout.height), "nonfinite layout size");
+    for (const auto& item : layout.items)
+        require(inside(item.rect), "invalid paint rectangle");
+    for (size_t i = 0; i < layout.regions.size(); ++i) {
+        const auto& region = layout.regions[i];
+        const auto a = region.rect;
+        require(inside(a), "invalid hit rectangle");
+        if (!a.w || !a.h) continue;
+        require(layout.hit(a.x + a.w / 2, a.y + a.h / 2) == region.hit, "hit center maps to wrong action");
+        for (size_t j = 0; j < i; ++j) {
+            const auto b = layout.regions[j].rect;
+            require(!b.w || !b.h || a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y,
+                    "overlapping hit targets");
+        }
+    }
+}
+
+void layoutSweep() {
+    std::mt19937 random(0x160);
+    constexpr double used[]{-1, 0, 0.5, 79.499, 79.5, 80, 99.9, 100, 101, INFINITY, NAN};
+    constexpr std::string_view names[]{"5h", "Week", "Gemini 5h", "Gemini Week", "Claude 5h", "Claude/GPT Week"};
+    constexpr int counts[]{-1, 0, 1, 2, 5, INT_MAX};
+    constexpr float scales[]{1, 1.25f, 1.5f, 1.75f, 2, 3, 4};
+    const auto measure = [](const Item& item, float) -> TextExtent {
+        return {static_cast<float>(item.text.size()) * 6.25f, item.size};
+    };
+    for (int i = 0; i < 1024; ++i) {
+        AppConfig config;
+        config.compact = true;
+        auto& row = config.rows.emplace_back();
+        row.account.provider = static_cast<ProviderKind>(random() % 3);
+        auto& quota = row.quota;
+        View view;
+        view.now = i % 5 ? 1893456000 : 0;
+        view.light = i % 2 != 0;
+        quota.fetchedEpoch = view.now;
+        quota.savedResets = counts[random() % std::size(counts)];
+        const int64_t dates[]{-1,
+                              0,
+                              view.now - 1,
+                              view.now,
+                              view.now + 1,
+                              view.now + 86399,
+                              view.now + 86400,
+                              view.now + 86401,
+                              INT64_MAX};
+        for (auto n = random() % 12; n; --n)
+            quota.resetExpiries.push_back(dates[random() % std::size(dates)]);
+        auto sorted = quota.resetExpiries;
+        std::erase_if(sorted, [](int64_t date) { return date <= 0; });
+        std::ranges::sort(sorted);
+        const auto future = std::ranges::upper_bound(sorted, view.now);
+        const int expired = static_cast<int>(future - sorted.begin());
+        const int count =
+            row.account.provider == ProviderKind::Codex ? std::max(0, quota.savedResets - expired) : 0;
+        const int64_t earliest = count && future != sorted.end() ? *future : 0;
+        const auto active = activeSavedResets(row, view.now);
+        require(active.count == count &&
+                    active.earliestExpiry == (earliest ? std::optional{earliest} : std::nullopt) &&
+                    active.expiringSoon == (view.now && earliest && earliest < view.now + 86400),
+                "reset projection disagrees with sorted expiries");
+
+        // Observe the private limiting-window choice through the unrounded strip arc.
+        std::optional<double> minimum;
+        for (auto n = random() % 10; n; --n) {
+            const auto name = names[random() % std::size(names)];
+            const double percent = used[random() % std::size(used)];
+            quota.windows.emplace_back(name, percent, 0);
+            if (row.account.provider == ProviderKind::Antigravity && !name.starts_with("Gemini ")) continue;
+            const auto left = std::isfinite(percent) ? 100 - std::clamp(percent, 0., 100.) : 0.;
+            minimum = std::min(minimum.value_or(100), left);
+        }
+        const auto strip = makeLayout(config, view);
+        checkBounds(strip);
+        const auto arc = std::ranges::find(strip.items, Mark::Arc, &Item::mark);
+        require(minimum ? arc != strip.items.end() && arc->fraction == static_cast<float>(*minimum / 100)
+                        : arc == strip.items.end(),
+                "wrong limiting pool or fraction");
+
+        MenuItems rows;
+        for (auto n = random() % 12; n; --n) {
+            if (random() % 5 == 0) {
+                rows.push_back({Action::Surface, {}});
+                continue;
+            }
+            const bool header = random() % 3 == 0;
+            rows.push_back({header ? Action::Surface : Action::UseReset, std::wstring(1 + random() % 320, L'L'),
+                            header ? Mark::Box : Mark::Reset, false, std::wstring(random() % 321, L'D')});
+        }
+        const auto selected = static_cast<int>(random() % (rows.size() + 2)) - 1;
+        const auto menu =
+            buildPopupMenuLayout(rows, view.light, scales[random() % std::size(scales)], selected, measure);
+        checkBounds(menu);
+        require(menu.regions.size() == rows.size() && menu.width >= 148 && menu.width <= 440,
+                "menu lost a row or exceeded width budget");
+        for (size_t j = 1; j < menu.items.size(); ++j) {
+            const auto& item = menu.items[j];
+            if (item.mark != Mark::Text) continue;
+            require(item.rect.w > 0, "empty text column");
+            if (item.align == Align::Right) {
+                const auto& label = menu.items[j - 1];
+                require(label.mark == Mark::Text && label.rect.y == item.rect.y &&
+                            label.rect.x + label.rect.w + 14 <= item.rect.x &&
+                            item.rect.x + item.rect.w == menu.width - 14,
+                        "menu columns overlap or escape the row");
+            }
+        }
+    }
+}
+
 void contextMenuTests() {
+    layoutSweep();
     AccountRow row{{ProviderKind::Codex, {}}, {}};
     row.quota.windows = {{"Week", 25, 0}};
     row.quota.savedResets = 2;

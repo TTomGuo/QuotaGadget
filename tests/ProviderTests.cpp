@@ -7,8 +7,12 @@
 #endif
 #include "ProviderFixtures.h"
 #include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <future>
+#include <random>
 #include <set>
 
 namespace qg::test {
@@ -274,7 +278,123 @@ void codexResetTests(const std::wstring& home, const AccountSpec& owned, const s
             "default profile fixture credentials preserved");
 }
 
+namespace {
+void checkQuota(const AccountQuota& quota) {
+    require(quota.savedResets >= -1, "invalid reset sentinel");
+    for (const auto& window : quota.windows)
+        require(!window.name.empty() && window.usedPercent >= 0 && window.usedPercent <= 100,
+                "invalid quota window");
+}
+
+template <class Parse> auto tryParse(Parse parse, std::string_view bytes) {
+    using Result = std::optional<decltype(parse(bytes))>;
+    try {
+        return Result(parse(bytes));
+    } catch (const std::runtime_error&) {
+        return Result{};
+    }
+}
+
+void parserSweep() {
+    const auto start = std::chrono::steady_clock::now();
+    std::mt19937 random(0x160);
+    constexpr std::string_view tokens[]{"null", "false",      "[]",     "{}",     R"("\u0000")",
+                                        "-1",   "0",          "0.5",    "1",      "100",
+                                        "101",  "2147483648", "1e9999", "5e-324", "-1.7976931348623157e308"};
+    // Keep the provider envelopes intact for most runs so mutations reach each numeric decoder.
+    constexpr std::string_view envelope = R"({"rate_limit":{"primary_window":{"used_percent":@,"reset_at":@}},
+        "rate_limit_reset_credits":{"available_count":@},"version":2,"samples":[{"org":"test","t":9000000,"u":{"fh":@}}],
+        "status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini","buckets":[{"window":"5h","remaining_fraction":@}]}]}},
+        "groups":[{"buckets":[{"bucketId":"3p-weekly","remainingFraction":@}]}],
+        "opacity":@,"left":@,"taskbar":true,"compact":true,"accounts":[{"provider":2,"profileDir":""}]})";
+    constexpr std::string_view entry =
+        R"([{"Account":{"Provider":2,"ProfileDir":""},"FetchedAt":"2030-01-01T00:00:00Z",
+        "Windows":[{"Name":"Week","UsedPercent":@}],"Resets":{"Count":@}}])";
+    const auto mutate = [&](std::string bytes, int mode) {
+        for (auto pos = bytes.find('@'); pos != bytes.npos; pos = bytes.find('@', pos)) {
+            if (random() % 2)
+                bytes.replace(pos, 1, tokens[random() % std::size(tokens)]);
+            else
+                bytes.replace(pos, 1, std::to_string(random() % 100001) + "e-3");
+        }
+        const auto at = random() % bytes.size();
+        switch (mode) {
+        case 0:
+            bytes.resize(at);
+            break;
+        case 1:
+            bytes[at] = static_cast<char>(random() % 256);
+            break;
+        case 2:
+            bytes.insert(at, "\xed\xa0\x80");
+            break;
+        case 3:
+            bytes.insert(at, 1, static_cast<char>(random() % 32));
+            break;
+        case 4:
+            bytes.insert(0, "\xef\xbb\xbf");
+            break;
+        case 5: {
+            const size_t depth = 125 + random() % 32;
+            bytes = std::string(depth, '[') + bytes + std::string(depth, ']');
+            break;
+        }
+        }
+        return bytes;
+    };
+    int decoded = 0, applied = 0;
+    constexpr int cases = 2304;
+    for (int i = 0; i < cases; ++i) {
+        const int mode = i % 64;
+        const auto bytes = mutate(std::string(envelope), mode);
+        const auto wire = tryParse(Json::parse, bytes);
+        const auto file = tryParse(Json::parseFileBytes, bytes);
+        const auto settings = tryParse(parseConfigJson, bytes);
+        require(wire.has_value() == (file && !bytes.starts_with("\xef\xbb\xbf")), "file-only BOM");
+        if (mode >= 6) require(settings.has_value(), "rejected a valid settings envelope");
+        if (mode == 2 || mode == 5) require(!file, "accepted invalid UTF-8 or excessive nesting");
+        if (file) {
+            const auto canonical = file->dump();
+            require((!wire || wire->dump() == canonical) && Json::parse(canonical).dump() == canonical,
+                    "unstable JSON round trip");
+            checkQuota(provider::parseUsage(ProviderKind::Codex, *file));
+            checkQuota(provider::historySample(*file, 9001));
+            checkQuota(provider::parseUsage(ProviderKind::Antigravity, *file));
+            checkQuota(provider::parseDaemon(*file, *file));
+            ++decoded;
+        }
+        if (settings) {
+            require(file && settings->opacity >= 0 && settings->opacity <= 100 &&
+                        !(settings->compact && settings->taskbar) && std::isfinite(settings->left.value_or(0)),
+                    "invalid settings bounds");
+            if (i % 8 == 7) {
+                const auto saved = parseConfigJson(serializeConfigJson(*settings).dump());
+                require(saved.opacity == settings->opacity && saved.rows.size() == settings->rows.size(),
+                        "settings changed on reload");
+            }
+        }
+        AppConfig cache;
+        cache.rows.push_back({{ProviderKind::Antigravity, {}}, {}});
+        const auto data = mutate(std::string(entry), mode);
+        try {
+            applyCacheJson(data, cache);
+        } catch (const std::runtime_error&) {
+            require(!tryParse(Json::parseFileBytes, data), "valid cache document threw");
+        }
+        const auto& quota = cache.rows.front().quota;
+        checkQuota(quota);
+        require(quota.windows.empty() == !quota.fetchedEpoch, "partially installed cache entry");
+        if (!quota.windows.empty()) ++applied;
+    }
+    require(decoded >= 2000 && applied > 1000, "mutation corpus failed to exercise decoders");
+    const auto elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - start);
+    std::printf("Parser sweep seed 0x160: %d cases, %d decoded, %d cache hits, %.3f s\n", cases, decoded, applied,
+                elapsed.count());
+}
+} // namespace
+
 void providerParserTests() {
+    parserSweep();
     auto codex = provider::parseUsage(ProviderKind::Codex, Json::parse(R"({
         "rate_limit":{"primary_window":{"used_percent":0,"limit_window_seconds":18000,"reset_at":2000000000},
                       "secondary_window":{"used_percent":100,"limit_window_seconds":604800}},

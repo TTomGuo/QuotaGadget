@@ -6,6 +6,7 @@
 #include "platform/Handles.h"
 #include "providers/ProviderCommon.h"
 #include "ui/Workers.h"
+#include <sddl.h>
 #include <winioctl.h>
 #endif
 #include <algorithm>
@@ -417,7 +418,105 @@ void cacheCompatibility() {
     require(Json::parse(readFileBytes(path)).items().empty(), "evict deleted accounts");
 }
 
+namespace {
+void persistenceFaults() {
+    Fixture files;
+    const auto cache = (files.root / "cache.json").wstring();
+    AppConfig config;
+    config.rows.push_back({{ProviderKind::Antigravity, {}}, {}});
+    auto& quota = config.rows.front().quota;
+    quota.fetchedEpoch = 1893456000;
+    quota.windows.emplace_back("Gemini Week", 42, 0);
+    saveConfigFile(files.config, config);
+    saveCacheFile(cache, config);
+    const auto settingsBytes = readFileBytes(files.config), cacheBytes = readFileBytes(cache);
+    files.write("accounts.json.bak", settingsBytes);
+    files.write("cache.json.bak", cacheBytes);
+    const auto checkBackups = [&] {
+        require(readFileBytes(files.config + L".bak") == settingsBytes &&
+                    readFileBytes(cache + L".bak") == cacheBytes,
+                "failed operation changed a backup");
+    };
+
+    for (const auto& damage :
+         {std::string{}, std::string("{bad}"), std::string("\0\xff\x80", 3), std::string("truncated")}) {
+        const auto brokenSettings =
+            damage == "truncated" ? settingsBytes.substr(0, settingsBytes.size() - 1) : damage;
+        const auto brokenCache = damage == "truncated" ? cacheBytes.substr(0, cacheBytes.size() - 1) : damage;
+        files.write("accounts.json", brokenSettings);
+        files.write("cache.json", brokenCache);
+        rejects([&] { loadConfigFile(files.config); }, "damaged settings silently accepted");
+        loadCacheFile(cache, config);
+        require(serializeCacheJson(config) == cacheBytes && readFileBytes(files.config) == brokenSettings &&
+                    readFileBytes(cache) == brokenCache,
+                "damaged input clobbered live state or changed on read");
+        checkBackups();
+    }
+
+    // Restore explicitly. The loader never owns or rewrites a user's backup.
+    files.write("accounts.json", readFileBytes(files.config + L".bak"));
+    files.write("cache.json", readFileBytes(cache + L".bak"));
+    auto restored = loadConfigFile(files.config);
+    loadCacheFile(cache, restored);
+    require(serializeCacheJson(restored) == cacheBytes, "reopen after recovery");
+    config.opacity = 7;
+    quota.windows.front().usedPercent = 88;
+
+#ifdef _WIN32
+    for (const auto& path : {files.config, cache}) {
+        require(SetFileAttributesW(path.c_str(), FILE_ATTRIBUTE_READONLY), "make destination read-only");
+        for (int attempt = 0; attempt < 2; ++attempt) {
+            rejects(
+                [&] {
+                    if (path == files.config)
+                        saveConfigFile(path, config);
+                    else
+                        saveCacheFile(path, config);
+                },
+                "read-only publish must fail");
+            require(config.original.dump() == settingsBytes && readFileBytes(files.config) == settingsBytes &&
+                        readFileBytes(cache) == cacheBytes,
+                    "failed save advanced a snapshot");
+            checkBackups();
+        }
+        require(SetFileAttributesW(path.c_str(), FILE_ATTRIBUTE_NORMAL), "restore destination attributes");
+    }
+    require(std::distance(fs::directory_iterator(files.root), fs::directory_iterator{}) == 4,
+            "failed save leaked a sibling");
+#endif
+    const auto directory = files.root / "blocked";
+#ifdef _WIN32
+    // A directory's read-only attribute does not prevent creation. Deny FILE_ADD_FILE on this fixture only.
+    PSECURITY_DESCRIPTOR descriptor{};
+    require(ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:(D;;0x2;;;WD)(A;;FA;;;OW)", SDDL_REVISION_1,
+                                                                 &descriptor, nullptr),
+            "create temporary directory permissions");
+    SECURITY_ATTRIBUTES attributes{sizeof(SECURITY_ATTRIBUTES), descriptor, FALSE};
+    const auto created = CreateDirectoryW(directory.c_str(), &attributes);
+    LocalFree(descriptor);
+    require(created, "create unwritable directory");
+    Variable temp(L"TMP", directory);
+    require(fs::equivalent(temporaryDirectory(), directory), "temporary path escaped the fixture");
+#else
+    files.write("blocked", "not a directory");
+#endif
+    rejects([&] { saveConfigFile((directory / "accounts.json").wstring(), config); }, "unwritable temp settings");
+    rejects([&] { saveCacheFile((directory / "cache.json").wstring(), config); }, "unwritable temp cache");
+    require(config.original.dump() == settingsBytes && readFileBytes(files.config) == settingsBytes &&
+                readFileBytes(cache) == cacheBytes,
+            "temporary failure changed prior state");
+    saveConfigFile(files.config, config);
+    saveCacheFile(cache, config);
+    auto reopened = loadConfigFile(files.config);
+    loadCacheFile(cache, reopened);
+    require(reopened.opacity == 7 && serializeCacheJson(reopened) == serializeCacheJson(config),
+            "retry did not publish both complete documents");
+    checkBackups();
+}
+} // namespace
+
 void atomicWrite() {
+    persistenceFaults();
     Fixture files;
     writeFileAtomic(files.config, "previous");
     {
