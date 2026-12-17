@@ -175,9 +175,8 @@ LRESULT GadgetWindow::taskbarMessage(HWND window, UINT msg, WPARAM wParam, LPARA
         return 0;
     }
     case WM_MOUSEACTIVATE:
-        // MA_NOACTIVATE keeps Shell_TrayWnd from taking activation through its child. Otherwise the
-        // flyout dismisses before mouse-up can toggle it, and the same click opens it again.
-        return flyoutOpen() ? MA_NOACTIVATE : MA_ACTIVATE;
+        // Pass the press through without activating Explorer through its child.
+        return MA_NOACTIVATE;
     case WM_DPICHANGED:
         taskbarDpi = HIWORD(wParam);
         arrange(true);
@@ -238,7 +237,6 @@ LRESULT GadgetWindow::inputMessage(HWND window, UINT msg, WPARAM wParam, LPARAM 
         return 0;
     }
     case WM_LBUTTONDOWN:
-        if (strip && !flyoutOpen()) SetFocus(window);
         state.focus = {};
         clearFeedback();
         start = {GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};

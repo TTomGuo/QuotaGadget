@@ -544,7 +544,11 @@ void GadgetWindow::mouseUp(HWND targetWindow, LPARAM lParam) {
     const bool strip = targetWindow == taskbarHwnd;
     auto& state = strip ? stripView : model.view;
     const auto& drawing = strip ? taskbarLayout : layout;
-    Hit released = hit(lParam, targetWindow);
+    // Keep the original hit for hover, drag and account menus. Only a strip click spans every body slot.
+    const auto clickTarget = [strip](Hit target) {
+        return strip && target.movable() ? Hit{Action::ToggleFlyout, -1, {}} : target;
+    };
+    const auto released = clickTarget(hit(lParam, targetWindow));
     const bool inside = Rect{0, 0, drawing.width, drawing.height}.contains(
         dips(GET_X_LPARAM(lParam), targetWindow), dips(GET_Y_LPARAM(lParam), targetWindow));
     if (!inside) state.hovered = false;
@@ -561,8 +565,7 @@ void GadgetWindow::mouseUp(HWND targetWindow, LPARAM lParam) {
         model.commitAccountReorder(now);
         animationFrame(now);
     }
-    // A drag or a release on another account cancels activation. Tip text can change during a press.
-    const bool click = inside && !slider && !moved && released.sameTarget(pressed);
+    const bool click = inside && !slider && !moved && released.sameTarget(clickTarget(pressed));
     if (taskbarSave) {
         RECT rect{};
         const auto taskbar = taskbarBounds();
@@ -573,8 +576,6 @@ void GadgetWindow::mouseUp(HWND targetWindow, LPARAM lParam) {
     releasePointer();
     if (click) {
         releaseWindow = targetWindow;
-        // Surface and Detail share the strip toggle gesture. Dedicated controls retain their own actions.
-        if (strip && released.movable()) released.action = Action::ToggleFlyout;
         releasePoint = lParam;
         activate(released);
         // Most actions already consumed the release in rebuildLayout().
