@@ -167,7 +167,8 @@ void windowChrome() {
         require(SetWindowPos(popup.hwnd, band, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) != FALSE,
                 "change the fixture z-order externally");
     };
-    const auto active = GetActiveWindow();
+    // Thread activation spans the recovery sequence. Other apps can change the desktop foreground at any time.
+    const auto activeBeforeRecovery = GetActiveWindow();
     Popup peer;
     require(peer.hwnd != nullptr, "create independent z-order fixture");
     const auto peerAbove = [&] {
@@ -216,11 +217,17 @@ void windowChrome() {
         order(HWND_NOTOPMOST);
         SendMessageW(popup.hwnd, WM_TIMER, GadgetWindow::clockTimer, 0);
         require(!topmost() && !IsWindowVisible(popup.hwnd), "topmost recovery leaves hidden windows alone");
-        const auto foreground = GetForegroundWindow();
+        const auto foregroundBeforeShow = GetForegroundWindow();
         card.visibility(true);
         require(IsWindowVisible(popup.hwnd) && topmost() == enabled, "show restores the configured z-order band");
-        require(GetActiveWindow() == active && GetForegroundWindow() == foreground,
-                "z-order recovery and show do not activate the fixture");
+        const auto activeAfterShow = GetActiveWindow();
+        const auto foregroundAfterShow = GetForegroundWindow();
+        require(activeAfterShow == activeBeforeRecovery,
+                "GetActiveWindow changed on the test thread during z-order recovery or show");
+        require(foregroundAfterShow == foregroundBeforeShow,
+                foregroundAfterShow == popup.hwnd
+                    ? "GetForegroundWindow switched to the fixture on show"
+                    : "GetForegroundWindow changed on show with stable thread activation");
         ShowWindow(popup.hwnd, SW_HIDE);
     }
 

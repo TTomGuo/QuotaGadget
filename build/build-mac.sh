@@ -12,8 +12,11 @@ elif [[ $# != 0 ]]; then
     exit 2
 fi
 
-# Git Bash translates CRLF before awk sees it unless binary input is requested.
-LC_ALL=C find src tests -type f -exec awk -v BINMODE=3 '
+# Both checks skip dotfiles and their subtrees. Keep the extensions in sync with Get-LintSourceFiles.
+native_sources=(-name '*.[hH]' -o -name '*.[cC][pP][pP]' -o -name '*.[mM][mM]')
+# The C locale keeps identifier boundaries ASCII. Git Bash needs binary input to preserve CRLF.
+LC_ALL=C find src tests -name '.*' -prune -o -type f \
+    \( "${native_sources[@]}" -o -name '*.[pP][sS]1' -o -name '*.[sS][hH]' \) -exec awk -v BINMODE=3 '
     function fail(reason) {
         print FILENAME ":" FNR ": " reason
         failed = 1
@@ -28,7 +31,7 @@ LC_ALL=C find src tests -type f -exec awk -v BINMODE=3 '
 echo 'Source hygiene lint passed'
 
 # Keep these source checks in sync with Assert-SourceArchitecture in build-cpp.ps1.
-LC_ALL=C find src -type f \( -name '*.[hH]' -o -name '*.[cC][pP][pP]' -o -name '*.[mM][mM]' \) -exec awk '
+LC_ALL=C find src -name '.*' -prune -o -type f \( "${native_sources[@]}" \) -exec awk '
     BEGIN { rank["core"]=0; rank["platform"]=1; rank["providers"]=2; rank["ui"]=3; rank["app"]=rank["mac"]=4 }
     function fail(message) {
         print FILENAME ":" FNR ": " message

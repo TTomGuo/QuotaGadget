@@ -461,7 +461,7 @@ using namespace qg;
             try {
                 executeWorkerTask(job->result, job->cancel.token());
             } catch (...) {
-                // Each task's initial result represents failure.
+                // Complete with the current payload. Discovery can retain accounts found before the exception.
             }
         }
         dispatch_async(dispatch_get_main_queue(), ^{

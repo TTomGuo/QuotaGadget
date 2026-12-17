@@ -141,7 +141,8 @@ Measure and draw with the same font, size and weight. Single-line overflow trims
 | Quick Menu | Label 13.5. Header 12, semibold only for the first title. Trailing detail 11. |
 | Status banner | First line 12 semibold when followed by a newline. Other lines and single-line feedback 11.5. |
 
-Use monospaced periods, percentages, timers, badge counts, expiries and slider values. The reset count in the card sub-row uses the normal face.
+Use monospaced type for `5h` and `Wk`, quota percentages, reset timers, badge counts, separate expiry columns and the opacity value.
+A nonstandard limiting period uses the regular UI face at 10.5 on its own line. Its monospaced percentage and timer go on the next line. The reset count in the card sub-row uses the regular UI face.
 [formatCountdown](src/core/Types.cpp) returns an empty label for a nonpositive reset, `due` for elapsed time and `<1m` for a positive interval below a minute.
 Truncate to whole minutes. Show `52m`, `4h08m` or `6d04h` with a two-digit trailing component once there is a larger unit.
 Settings abbreviates an email to its local part unless another distinct address has the same case-insensitive prefix. Missing email falls back to the provider name.
@@ -272,6 +273,8 @@ Pair color with text, a mark or an explicit action. The focus ring supports keyb
 
 `Hit::sameTarget` compares action and index. The borrowed `tip` string never decides focus or click identity. A captured opacity drag stays pressed outside the slider.
 The [focus ring](src/ui/Layout.cpp) uses Accent, stroke 1.75 and radius 6. A Detail target uses radius 10 with a further 1.5 inset. A menu uses its selection fill instead.
-[ReorderState](src/ui/Reorder.h) raises the dragged row above its siblings. Crossing a neighbor's midpoint changes the target. Neighbors ease over 140 ms, the released row settles over 100 ms and displacements below 0.25 snap to rest. Cancel restores the prior order. Done or a successful mode change clears the removal stack.
+[ReorderState](src/ui/Reorder.h) raises the dragged row above its siblings. Crossing a neighbor's midpoint changes the target. Neighbors ease over 140 ms, the released row settles over 100 ms and displacements below 0.25 snap to rest. Cancel restores the prior order.
+
+[AppModel::applyAction](src/ui/AppModel.cpp) clears the removal stack on Done or an accepted mode command, including Float. Dragging the docked card out calls `setDisplayStyle` directly and preserves Undo.
 
 For native event routing see [Windows input](src/ui/GadgetWindow.cpp), [keyboard and drag handling](src/ui/GadgetPresentation.cpp), [Windows overlays](src/ui/Overlays.cpp), [AppKit views](src/mac/ViewsMac.mm) and [AppKit overlays](src/mac/OverlaysMac.mm).

@@ -117,7 +117,7 @@ DWORD WINAPI WorkerQueue::execute(LPVOID data) noexcept {
     try {
         executeWorkerTask(job.payload, stop);
     } catch (...) {
-        // Default results carry an unsuccessful status for every task.
+        // Complete with the current payload. Discovery can retain accounts found before the exception.
     }
     PostMessageW(job.window, finishedMessage, 0, reinterpret_cast<LPARAM>(&job));
     return 0;

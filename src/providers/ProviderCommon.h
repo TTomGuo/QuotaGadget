@@ -10,11 +10,11 @@ namespace qg {
 
 // Two empty labels never establish identity. Windows uses ordinal case folding and macOS folds ASCII.
 bool sameAccountEmail(const std::string&, const std::string&);
-// Serializes work per provider. Failures travel in error. The UI decides whether to retain a prior sample.
+// The gate covers quota retrieval. Failures travel in error. The UI decides whether to retain a prior sample.
 AccountQuota fetchQuota(const AccountSpec&, const std::wstring& home, bool manual, CancelToken);
 // Probe default accounts only. Antigravity discovery can invoke the CLI when there are no installation markers.
 bool canImport(const AccountSpec&, CancelToken = {});
-// Read-only identity hint, empty on absence or failure. Never sufficient to authorize a saved reset.
+// Reads an email hint without acquiring the gate. Empty on failure and never sufficient to authorize a reset.
 std::string localEmail(const AccountSpec&, const std::wstring& home);
 // Codex sign-in requires a gadget-owned profile. Claude is import-only. Antigravity uses its own local CLI.
 bool login(const AccountSpec&, const std::wstring& home, CancelToken);

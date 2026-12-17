@@ -1,5 +1,6 @@
 // providers — Resolve Codex identity, quota and saved resets through HTTPS or the local CLI.
-// Workers serialize profile access through the Codex gate. Borrowed credentials stay within the operation.
+// Workers hold the Codex gate for import probes, login, quota requests and reset redemption.
+// Duplicate checks and email lookups after a failed fetch read the profile outside that gate.
 
 #include "ProviderCommon.h"
 #include "platform/Process.h"

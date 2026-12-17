@@ -169,7 +169,7 @@ bool Surface::paint(HWND hwnd, const Layout& layout, UINT dpi, bool commit) {
             return true;
         }
         releaseDevice();
-        // Device loss invalidates the shared generation. Other composition errors switch only this HWND.
+        // Only composition uses the shared device. A failed layered paint releases local buffers only.
         if (hr == D2DERR_RECREATE_TARGET || hr == DXGI_ERROR_DEVICE_RESET || hr == DXGI_ERROR_DEVICE_REMOVED) {
             if (!layered) graphics.resetDevice();
         } else if (!layered) {

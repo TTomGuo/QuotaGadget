@@ -43,7 +43,7 @@ struct AppModel {
     void saveCacheChecked();
     // Structural edits cancel row motion. A failed settings save restores the prior membership and order.
     bool insertAccountRow(const AccountSpec&, bool* cancelReorder = nullptr);
-    // Only committed removals enter the undo stack. Done or a successful mode change discards it.
+    // Only committed removals enter Undo. applyAction clears the stack on Done or an accepted mode command.
     void removeAccountRow(int index);
     // Restore the newest removal to its old index, clamped to the current end.
     bool undoRemoveAccount();
@@ -65,6 +65,7 @@ struct AppModel {
 
     // Restore the previous preference on persistence failure.
     bool toggleSetting(bool&);
+    // Dragging a docked card out calls this directly and preserves the removal stack.
     bool setDisplayStyle(DisplayStyle);
     // Capture the committed value once. Preview in Settings-local DIPs until release or cancellation.
     void beginOpacity(float dipX);

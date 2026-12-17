@@ -8,13 +8,23 @@ $dist = if ($OutDir) { $ExecutionContext.SessionState.Path.GetUnresolvedProvider
 $objDir = if ($OutDir) { Join-Path $dist 'obj' } else { Join-Path $root 'obj\cpp-release' }
 $previewDir = if ($RenderPreviews) { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($RenderPreviews) }
 
+# Match the regular files selected by find in build-mac.sh, even on Windows where a dot does not hide a file.
+function Get-LintSourceFiles([string]$directory) {
+    foreach ($entry in Get-ChildItem -LiteralPath $directory -Force -Attributes !ReparsePoint) {
+        if ($entry.Name.StartsWith('.')) { continue }
+        if ($entry.PSIsContainer) { Get-LintSourceFiles $entry.FullName }
+        elseif ($entry.Extension -in '.h', '.cpp', '.mm', '.ps1', '.sh') { $entry }
+    }
+}
+
 # Read the unmodified text before line splitting can discard carriage returns.
 function Assert-SourceHygiene {
     foreach ($folder in 'src', 'tests') {
-        foreach ($file in Get-ChildItem -LiteralPath (Join-Path $root $folder) -Recurse -File) {
+        # Use the C locale's ASCII identifier boundaries, including next to non-ASCII text.
+        $pattern = '\r|[ \t]+(?=\n|\z)'
+        if ($folder -eq 'src') { $pattern += '|(?<![A-Za-z0-9_])(TODO|FIXME|HACK|XXX)(?![A-Za-z0-9_])' }
+        foreach ($file in Get-LintSourceFiles (Join-Path $root $folder)) {
             $content = [IO.File]::ReadAllText($file.FullName)
-            $pattern = '\r|[ \t]+(?=\n|\z)'
-            if ($folder -eq 'src') { $pattern += '|\b(TODO|FIXME|HACK|XXX)\b' }
             $problem = [regex]::Match($content, $pattern)
             if (!$problem.Success) { continue }
             $line = 1 + [regex]::Matches($content.Substring(0, $problem.Index), '\n').Count
@@ -32,7 +42,7 @@ function Assert-SourceArchitecture {
     $rank = @{ core = 0; platform = 1; providers = 2; ui = 3; app = 4; mac = 4 }
     $winHeaders = '(^|/)(windowsx?|winhttp|d2d1[^/]*|dwrite[^/]*|d3d11|dxgi[^/]*|dcomp|dwmapi|wincodec|wrl/[^/]+|shellapi|bcrypt|objbase)\.h$'
     $macHeaders = '^(appkit|cocoa|foundation|coregraphics|coretext|imageio|security|servicemanagement|quartzcore|coreservices)(\.framework)?(/|$)'
-    foreach ($file in Get-ChildItem -LiteralPath $src -Recurse -File) {
+    foreach ($file in Get-LintSourceFiles $src) {
         if ($file.Extension -notin '.h', '.cpp', '.mm') { continue }
         $relative = $file.FullName.Substring($src.Length + 1)
         $layer = ($relative -split '\\', 2)[0]
@@ -60,7 +70,7 @@ function Assert-SourceArchitecture {
                 if ($rank.ContainsKey($layer) -and $rank[$layer] -lt 4 -and $header -match $macHeaders) {
                     throw "${location}: forbidden macOS framework header in shared code: $spelling"
                 }
-            } elseif ($line -cmatch '\bvirtual\b') {
+            } elseif ($line -cmatch '(?<![A-Za-z0-9_])virtual(?![A-Za-z0-9_])') {
                 throw "${location}: forbidden virtual declaration"
             }
         }

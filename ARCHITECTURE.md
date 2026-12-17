@@ -28,13 +28,14 @@ flowchart RL
 
 [Windows](build/build-cpp.ps1) and [macOS](build/build-mac.sh) enforce the following before compilation.
 
+- Both lints skip symbolic links and dot-prefixed files and directories. Extension matching ignores case.
 - For `.h`, `.cpp` and `.mm` under `src/`, strip `//` tails and inspect literal include/import directives.
   Match normalized paths case-insensitively after folding separators, resolving dot segments and stripping a leading `src/`.
   Reject upward edges and cross-host edges. Same-layer includes are allowed.
 - Keep the Win32 and DirectX header families matched by the build scripts out of core.
   Keep AppKit, Cocoa, Foundation, CoreGraphics, CoreText, ImageIO, Security, ServiceManagement, QuartzCore and CoreServices framework headers out of ranks 0–3.
 - Reject the standalone token `virtual` on other source lines. These are lexical checks. They cannot resolve macros or prove a transitive include graph.
-- Reject carriage returns and trailing spaces or tabs in every file under `src/` and `tests/`. Reject standalone `TODO`, `FIXME`, `HACK` and `XXX` in `src/`.
+- Check `.h`, `.cpp`, `.mm`, `.ps1` and `.sh` under `src/` and `tests/` for carriage returns and trailing spaces or tabs. In `src/` also reject standalone `TODO`, `FIXME`, `HACK` and `XXX`. Only ASCII letters, digits and underscores count as word characters, so `éTODO` fails.
 - Reject case-insensitive basename collisions in a flat object directory. Windows checks shared, entry and test translation units together. macOS checks the shared objects in each architecture slice.
 
 Windows compiles C++20 for x64 with `/W4 /WX /GR-` and links with `/WX`. `/GR-` disables C++ RTTI. The link uses `/MT` with `/NODEFAULTLIB:libucrt.lib` and `ucrt.lib` for the system Universal CRT.
@@ -98,7 +99,12 @@ The UI can inspect the stable tag and immutable fetch identity while the worker 
 | Shutdown | Windows cancels first and keeps the completion HWND alive until the queue drains. Destruction also waits for remaining handles. AppKit returns `NSTerminateLater` while jobs remain and replies after the last completion. Closing hosts discard results. |
 | Test-only thread | [ProviderTestsWin.cpp](tests/ProviderTestsWin.cpp) uses `std::jthread` for its login cancellation fixture. Production jobs use the native mechanisms above. |
 
-One non-recursive `providerGate` per `ProviderKind` serializes provider operations across accounts. Distinct providers can progress concurrently. Cancellation is cooperative, so a result may arrive after a stop request. At handoff the host treats a stopped sign-in as cancelled even if the worker reported success.
+One non-recursive `providerGate` per `ProviderKind` serializes import probes, login and quota requests across accounts. Codex reset redemption takes the same gate. Distinct providers can progress concurrently.
+`localEmail` acquires no gate. Codex duplicate checks and the email fallback after a failed fetch read identity outside the gate. These reads supply display and matching hints only.
+
+Cancellation is cooperative, so a result may arrive after a stop request. At handoff the host treats a stopped sign-in as cancelled even if the worker reported success.
+If a worker throws, both hosts keep its current payload for completion. Discovery can return accounts found before the exception.
+
 The [process contract](src/platform/Process.h) defaults to 90 seconds for usage and 600 seconds for login. A supplied monotonic deadline overrides those defaults. Codex app-server RPC uses 20 seconds. Partial lines survive reads, and one matching initialization reply permits exactly one follow-up request.
 
 ## Native presentation
@@ -111,9 +117,11 @@ The per-user installation target is `%LOCALAPPDATA%\Programs\QuotaGadget\QuotaGa
 - [GadgetPresentation.cpp](src/ui/GadgetPresentation.cpp) keeps separate card and strip windows, layouts and DPIs. Signed virtual-screen pixels can be negative. Client hits convert with `px × 96 / dpi` and keep fractions. Placement uses `std::lround(dip × dpi / 96)`. Popup extents use `std::ceil` to cover the final glyph. Saved floating coordinates use system-scale DIPs. The horizontal dock offset uses the strip DPI.
 - [Taskbar.cpp](src/platform/Taskbar.cpp) clamps the offset with room for expanded controls. A horizontal Explorer tray can host a layered child. Child coordinates subtract the tray origin. A vertical tray, missing tray, failed attachment or initial child paint failure uses a topmost popup in screen pixels. The fallback hides for a hidden tray or covering fullscreen window. `TaskbarCreated` resets the failed-attachment record and restores shell registration.
 - While a flyout or docked Settings is open, `WM_MOUSEACTIVATE` on the strip must return `MA_NOACTIVATE`. Activating `Shell_TrayWnd` through its child would dismiss the flyout before release, turning one close click into a reopen. A matching release on the strip body toggles once. The flyout anchors against the resting strip width even during hover expansion.
-- [PopupHost](src/ui/Overlays.cpp) stores the borrowed derived object in `GWLP_USERDATA` at `WM_NCCREATE`. External `WM_NCDESTROY` detaches the surface and clears the C++ window state. During C++ destruction the derived handler is already gone, so the base clears `GWLP_USERDATA` **before** `DestroyWindow` can reenter the procedure. Status banners pass through hits. Quick menus require foreground capture and dismiss on failure.
+- [PopupHost](src/ui/Overlays.cpp) stores the borrowed derived object in `GWLP_USERDATA` at `WM_NCCREATE`. External `WM_NCDESTROY` detaches the surface and clears the C++ window state. During C++ destruction the derived handler is already gone, so the base clears `GWLP_USERDATA` **before** `DestroyWindow` can reenter the procedure. Status banners pass through hits.
+- A Quick Menu requests the foreground and hides if `GetForegroundWindow` does not return its own HWND. Otherwise it calls `SetCapture`. The card and strip request capture on left press. Neither path verifies that capture succeeded. The menu handles `WM_CAPTURECHANGED` by hiding. The card and strip handle it by cancelling the active gesture.
 - [Renderer](src/ui/Renderer.cpp) shares DirectWrite formats, text layouts, geometry and icon sources. Target-specific brushes and bitmaps must be detached before resizing. A weak lookup lets the final renderer release shared resources before COM teardown.
-- [Surface](src/ui/Surface.cpp) normally presents premultiplied BGRA via Direct2D, a D3D11 WARP device, a DXGI swap chain and DirectComposition. A layered window uses a top-down DIB, a Direct2D DC target and `UpdateLayeredWindow`. The strip forces that path. Device loss advances a shared generation. Other composition errors switch the affected window to layered presentation. There are at most two attempts per paint. A successful unchanged frame can be reused at the same size and DPI unless a commit is requested.
+- [Surface](src/ui/Surface.cpp) normally presents premultiplied BGRA via Direct2D, a D3D11 WARP device, a DXGI swap chain and DirectComposition. A layered window uses a top-down DIB, a Direct2D DC target and `UpdateLayeredWindow`. The strip forces that path. An unchanged frame can be reused at the same size and DPI unless a commit is requested or the swap chain is stale.
+- `Surface::paint` makes at most two attempts. On the composition path, `D2DERR_RECREATE_TARGET`, `DXGI_ERROR_DEVICE_RESET` and `DXGI_ERROR_DEVICE_REMOVED` reset the shared device and advance its generation. Other failures in the composition loop switch that window to layered presentation. A failed `GraphicsContext::initDevice` also resets the shared device. A layered paint failure releases only local resources.
 
 ### macOS
 
