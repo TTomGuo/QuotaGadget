@@ -6,14 +6,14 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-Target `v1.6.0`. Inspect the local range with `git log --oneline v1.5.1..HEAD`.
-The executable still identifies itself as `1.5.1`.
+## [1.6.0] - 2026-12-17
 
 ### Added
 
 - Codex now shows the nearest saved-reset expiry in the card, Quick Menu and confirmation. The card and menu switch to a bold amber countdown inside the last 24 hours.
 - Windows users can focus and activate controls, reorder accounts and adjust opacity with the keyboard.
 - Settings keeps a stack of removals for Undo. The row grip isolates drag gestures from account controls.
+- Native tests now exercise malformed provider data, failed saves, reset expiry and menu layout with repeatable inputs.
 - Both builds check source hygiene alongside layer boundaries. The architecture and UI references describe the native hosts, data contracts, layout metrics and contrast measurements.
 
 ### Changed
@@ -119,6 +119,8 @@ The executable still identifies itself as `1.5.1`.
 
 - First tag in this repository. The Windows x64 widget and Universal macOS app already supported Codex, Claude and Antigravity, with Normal and Compact views and SHA-256-verified updates.
 
+[Unreleased]: https://github.com/TTomGuo/QuotaGadget/compare/v1.6.0...HEAD
+[1.6.0]: https://github.com/TTomGuo/QuotaGadget/compare/v1.5.1...v1.6.0
 [1.5.1]: https://github.com/TTomGuo/QuotaGadget/compare/v1.5.0...v1.5.1
 [1.5.0]: https://github.com/TTomGuo/QuotaGadget/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/TTomGuo/QuotaGadget/compare/v1.3.9...v1.4.0

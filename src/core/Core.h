@@ -12,8 +12,8 @@ namespace qg {
 [[noreturn]] void fail(const char* message);
 
 // The updater compares bare SemVer. The Settings label includes the display-only v prefix.
-inline constexpr std::string_view appVersion = "1.5.1";
-inline constexpr std::wstring_view appVersionWide = L"v1.5.1";
+inline constexpr std::string_view appVersion = "1.6.0";
+inline constexpr std::wstring_view appVersionWide = L"v1.6.0";
 
 namespace appUpdate {
 constexpr int64_t interval = 12 * 60 * 60, retryInterval = 60 * 60, startupDelay = 10;

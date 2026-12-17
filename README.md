@@ -36,7 +36,7 @@ Track **Codex**, **Claude** and **Antigravity** quotas on your desktop, Windows 
 </p>
 </details>
 
-<sub>Current Windows build at 192 DPI with sample accounts. These views include unreleased changes.</sub>
+<sub>Current Windows build at 192 DPI with sample accounts.</sub>
 
 ## Get started
 
