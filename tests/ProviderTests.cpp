@@ -17,6 +17,117 @@
 
 namespace qg::test {
 namespace {
+struct CodexProbe {
+    HttpReply usage, refresh;
+    int requests{}, exchanges{}, launches{};
+    std::optional<AccountQuota> fallback;
+};
+
+void codexDiagnostics() {
+    FileFixture files;
+    const auto home = files.root.wstring();
+    const AccountSpec owned{ProviderKind::Codex, joinPath(home, L"profiles/0123456789abcdef0123456789abcdef")};
+    const auto path = joinPath(owned.profileDir, L"auth.json");
+    static CodexProbe probe;
+    probe = {};
+    const auto send = [](const wchar_t*, const std::wstring& url, const std::wstring&, const std::string&,
+                         CancelToken) {
+        if (url == L"/oauth/token") {
+            ++probe.exchanges;
+            return probe.refresh;
+        }
+        ++probe.requests;
+        return probe.usage;
+    };
+    const auto cli = [](const AccountSpec&, const std::wstring&, CancelToken) {
+        ++probe.launches;
+        return probe.fallback;
+    };
+    const auto fetch = [&] { return provider::fetchOAuth(owned, home, {}, send, cli); };
+    require(fetch().error == "Sign in to load quota", "missing auth file");
+    for (const auto bytes : {"{broken", "[]", R"({"tokens":"invalid"})",
+                             R"({"tokens":{"access_token":false,"account_id":"fixture"}})",
+                             R"({"tokens":{"access_token":"secret\r\nCookie: raw","account_id":"fixture"}})"}) {
+        writeFileAtomic(path, bytes);
+        require(fetch().error == "Invalid profile", "corrupt auth file or invalid header material");
+    }
+    writeFileAtomic(path, "{}");
+    require(fetch().error == "Sign in to load quota" && !probe.requests && !probe.launches,
+            "absent credentials never launch a CLI");
+    constexpr auto auth =
+        R"({"tokens":{"access_token":"secret-access","refresh_token":"secret-refresh","account_id":"secret-id"}})";
+    constexpr auto body =
+        R"({"message":"<html>Cookie: secret-cookie Authorization: Bearer secret-access</html>"})";
+    writeFileAtomic(path, auth);
+    const auto check = [&](HttpReply reply, std::string_view expected, bool refresh, bool fallback) {
+        probe = {};
+        probe.usage = refresh ? HttpReply{401, {}} : reply;
+        probe.refresh = refresh ? reply : HttpReply{};
+        probe.fallback = provider::failed("codex CLI not found");
+        const auto quota = fetch();
+        require(quota.windows.empty() && quota.error == expected && probe.requests == 1 &&
+                    probe.exchanges == int(refresh) && probe.launches == int(fallback) &&
+                    readFileBytes(path) == auth,
+                "specific Codex failure, bounded fallback and unchanged profile");
+        const AccountRow row{owned, quota};
+        const auto detail = freshnessDetail({&row, 1}, {});
+        require(detail.find(utf8ToWide(expected)) != detail.npos && detail.find(L"secret") == detail.npos &&
+                    detail.find(L"Authorization") == detail.npos && detail.find(L"<html>") == detail.npos,
+                "only local reasons reach the detail banner");
+    };
+    for (const auto code : {400ul, 401ul, 403ul, 404ul, 429ul, 500ul, 503ul}) {
+        const auto reply = RawHttpReply{code, body}.json();
+        require(reply.status == code && reply.data.kind == Json::Null, "discard HTTP error bodies");
+        if (code != 401)
+            check(reply,
+                  code == 403   ? "Login expired — re-login"
+                  : code == 429 ? "Rate limited — try again later"
+                  : code >= 500 ? "Service error (HTTP " + std::to_string(code) + ")"
+                                : "Request failed (HTTP " + std::to_string(code) + ")",
+                  false, code != 403 && code != 429);
+        check(reply,
+              code >= 500   ? "Token refresh failed (HTTP " + std::to_string(code) + ")"
+              : code == 404 ? "Token refresh failed (HTTP 404)"
+              : code == 429 ? "Rate limited — try again later"
+                            : "Login expired — re-login",
+              true, false);
+    }
+    for (const auto bytes : {"", "<html>secret</html>", "{", "null", "[]", "{}", body}) {
+        const auto reply = RawHttpReply{200, bytes}.json();
+        check(reply, "Unexpected response format", false, true);
+        check(reply, "Unexpected response format", true, false);
+    }
+    for (const auto error : {HttpFailure::Network, HttpFailure::Timeout}) {
+        const auto reply = RawHttpReply::failed(error).json();
+        check(reply, error == HttpFailure::Network ? "Network error — check connection" : "Request timed out",
+              false, true);
+        check(reply,
+              error == HttpFailure::Network ? "Network error — check connection" : "Token refresh timed out", true,
+              false);
+    }
+    check(RawHttpReply::failed(HttpFailure::Cancelled).json(), "Refresh cancelled", false, false);
+    CancelSource cancelled;
+    cancelled.requestStop();
+    require(loopbackRequest(1, false, L"/fixture", L"", "", cancelled.token()).failure == HttpFailure::Cancelled,
+            "cancel before creating a transport");
+    probe = {};
+    probe.usage = {401, {}};
+    probe.refresh = {200, Json::parse(R"({"access_token":"replacement"})")};
+    require(fetch().error == "Login expired — re-login" && probe.requests == 2 && probe.exchanges == 1 &&
+                !probe.launches,
+            "a second 401 is final");
+    probe = {};
+    probe.usage = {503, {}};
+    probe.fallback.emplace().windows.emplace_back("5h", 25, 0);
+    require(fetch().windows.size() == 1 && probe.launches == 1, "successful CLI replaces unavailable usage");
+    writeFileAtomic(path, R"({"tokens":{"account_id":"secret-id"}})");
+    for (const auto reason : {"codex CLI not found", "codex CLI timed out"}) {
+        probe = {};
+        probe.fallback = provider::failed(reason);
+        require(fetch().error == reason && !probe.requests && probe.launches == 1, "CLI-only profile diagnostics");
+    }
+}
+
 using SocketHandle = decltype(socket(AF_INET, SOCK_STREAM, 0));
 
 struct Socket {
@@ -31,7 +142,8 @@ struct Socket {
     }
 };
 
-bool serve(SocketHandle listener, Socket& client, std::string_view method, std::string_view response) {
+bool serve(SocketHandle listener, Socket& client, std::string_view method, std::string_view response,
+           unsigned status = 200) {
     fd_set readers;
     FD_ZERO(&readers);
     FD_SET(listener, &readers);
@@ -91,9 +203,11 @@ bool serve(SocketHandle listener, Socket& client, std::string_view method, std::
         while (request.size() < body + bytes)
             if (!readMore()) return false;
     }
-    const auto message =
-        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: " +
-        std::to_string(response.size()) + "\r\n\r\n" + std::string(response);
+    // Hold the socket open without sending headers until the client's own transport deadline fires.
+    if (!status) return true;
+    const auto message = "HTTP/1.1 " + std::to_string(status) +
+                         " Test\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: " +
+                         std::to_string(response.size()) + "\r\n\r\n" + std::string(response);
     const auto size = static_cast<int>(message.size());
     return send(client.fd, message.data(), size, 0) == size;
 }
@@ -140,10 +254,10 @@ void daemonFetch(const std::wstring& root) {
     auto reply = std::async(std::launch::async, [&] { return serve(server.fd, get, "", R"({"ok":true})"); });
     auto response = loopbackRequest(port, false, L"/fixture", L"", "", {});
     require(reply.get() && response.status == 200 && response.data["ok"].flag(), "read local daemon JSON");
-    const auto fetch = [&](std::string_view summary, std::string_view status) {
+    const auto fetch = [&](std::string_view summary, std::string_view status, unsigned code = 200) {
         Socket first, second; // Keep sockets open until the client consumes both responses.
         auto served = std::async(std::launch::async, [&] {
-            return serve(server.fd, first, "RetrieveUserQuotaSummary", summary) &&
+            return serve(server.fd, first, "RetrieveUserQuotaSummary", summary, code) &&
                    serve(server.fd, second, "GetUserStatus", status);
         });
         auto quota = fetchQuota(account, root, false, {});
@@ -171,6 +285,39 @@ void daemonFetch(const std::wstring& root) {
                 daemonQuota.windows.size() == 1 && daemonQuota.windows[0].name == "Gemini 5h" &&
                 daemonQuota.windows[0].usedPercent == 75,
             "refresh Antigravity Desktop from the registered loopback daemon");
+    constexpr auto privateBody =
+        R"({"error":"<html>Authorization: Bearer secret-access Cookie: secret-cookie</html>"})";
+    for (const auto code : {401u, 403u, 429u, 500u, 503u}) {
+        const auto failure = fetch(privateBody, "{}", code);
+        require(failure.error == (code == 401 || code == 403
+                                      ? "Check agy login"
+                                      : "Antigravity error (HTTP " + std::to_string(code) + ")"),
+                "numeric loopback status without remote content");
+    }
+    require(fetch("{}", R"({"userStatus":{}})", 0).error == "Antigravity request timed out",
+            "a metadata-only status cannot mask a quota RPC timeout");
+    require(fetch(R"({"code":"unauthenticated","message":"secret-cookie"})", "{}").error == "Check agy login" &&
+                fetch(privateBody, "{}").error == "Antigravity RPC failed" &&
+                fetch("{}", "{}").error == "No quota windows returned" &&
+                fetch(R"({"error":{"code":"permission_denied","message":"secret"}})", "{}").error ==
+                    "Check agy login" &&
+                fetch("<html>secret</html>", "{}").error == "Unexpected response format" &&
+                fetch(R"({"groups":[]})", R"({"userStatus":{}})").error == "No quota windows returned",
+            "RPC errors and empty quota replies retain distinct local causes");
+    hub.setString("csrfToken", "");
+    writeFileAtomic(joinPath(root, hubPath), hub.dump());
+    require(fetchQuota(account, root, false, {}).error == "Check agy login",
+            "active daemon without authentication");
+    hub.setString("csrfToken", "synthetic-test");
+    Socket unreachable{socket(AF_INET, SOCK_STREAM, IPPROTO_TCP)};
+    addr.sin_port = 0;
+    require(bind(unreachable.fd, reinterpret_cast<sockaddr*>(&addr), size) == 0 &&
+                getsockname(unreachable.fd, reinterpret_cast<sockaddr*>(&addr), &size) == 0,
+            "reserve a non-listening loopback port");
+    hub.setNumber("httpPort", ntohs(addr.sin_port));
+    writeFileAtomic(joinPath(root, hubPath), hub.dump());
+    require(fetchQuota(account, root, false, {}).error == "Antigravity server unreachable",
+            "active daemon on an unreachable port");
 }
 
 AddAccountResult addDefault(const AccountSpec& account, const std::wstring& home) {
@@ -396,6 +543,7 @@ void parserSweep() {
 } // namespace
 
 void providerParserTests() {
+    codexDiagnostics();
     parserSweep();
     auto codex = provider::parseUsage(ProviderKind::Codex, Json::parse(R"({
         "rate_limit":{"primary_window":{"used_percent":0,"limit_window_seconds":18000,"reset_at":2000000000},
@@ -450,6 +598,19 @@ void providerParserTests() {
     const auto named = provider::parseDaemon({}, Json::parse(R"json({"userStatus":{
         "planStatus":{"planInfo":{"planName":"Pro"}},"userTier":{"name":"Google AI Ultra (5x)"}}})json"));
     require(named.tier == "Ultra 5×", "daemon subscription tier name uses ACP formatting");
+    for (const auto text : {"Authorization: Bearer secret", "Bearer secret", "Cookie: session=secret",
+                            "<html>secret</html>", R"({"refresh_token":"secret"})"}) {
+        auto status = Json::parse(R"({"userStatus":{"userTier":{}}})");
+        auto user = status["userStatus"];
+        user.setString("email", std::string(text) + "@example.test");
+        auto tier = Json::object();
+        tier.setString("name", text);
+        user.set("userTier", std::move(tier));
+        status.set("userStatus", std::move(user));
+        const auto rejected = provider::parseDaemon({}, status);
+        require(rejected.tier.empty() && rejected.email.empty() && rejected.error == "No quota windows returned",
+                "untrusted daemon fields cannot smuggle raw error content into labels");
+    }
     auto hist = Json::parse(
         R"({"version":2,"samples":[{"t":9000000,"org":"test","u":{"sd":65}},{"t":8000000,"org":"test","u":{"sd":42}}]})");
     auto desktop = provider::historySample(hist, 9001);
@@ -460,12 +621,12 @@ void providerParserTests() {
             "two-hour desktop history boundary");
     require(provider::historySample(hist, INT64_MAX).error == "Open Claude Desktop to refresh" &&
                 provider::historySample(hist, 8940).error.empty() &&
-                provider::historySample(hist, 8939).error == "Quota unavailable",
+                provider::historySample(hist, 8939).error == "Claude data unreadable",
             "history clock skew is inclusive at 60 seconds and never wraps");
     for (const auto token : {"-0.5", "9223372036854775808000", "1e300"}) {
         const auto invalid = Json::parse(std::string(R"({"version":2,"samples":[{"t":)") + token +
                                          R"(,"org":"test","u":{"sd":65}}]})");
-        require(provider::historySample(invalid, INT64_MAX).error == "Quota unavailable",
+        require(provider::historySample(invalid, INT64_MAX).error == "Claude data unreadable",
                 "reject negative or unrepresentable history times before conversion");
     }
     require(provider::integer(Json::parse("9223372036854775807"), INT64_MAX) == INT64_MAX &&
@@ -502,7 +663,17 @@ void providerParserTests() {
     hist.set("version", Json::num(1));
     require(provider::historySample(hist, 9001).windows.size() == 1, "legacy desktop history v1");
     hist.set("version", Json::num(3));
-    require(provider::historySample(hist, 9001).windows.empty(), "unsupported desktop history");
+    require(provider::historySample(hist, 9001).error == "Claude data unreadable", "unsupported desktop history");
+    require(provider::historySample(Json::parse(R"({"version":2,"samples":[]})"), 9001).error ==
+                    "Claude quota unavailable" &&
+                provider::historySample(Json::parse(R"({"version":2,"samples":[{"t":9000000,"org":"x","u":{}}]})"),
+                                        9001)
+                        .error == "Claude quota unavailable",
+            "missing Claude windows");
+    require(
+        provider::historySample(Json::parse(R"({"version":2,"samples":[{"t":9000000,"org":"","u":{}}]})"), 9001)
+                .error == "Check Claude Desktop login",
+        "missing active organization");
     require(provider::displayTier(
                 Json::parse(R"({"_meta":{"antigravity":{"tier":{"id":"g1-ultra-lite-tier"}}}})")) == "Ultra Lite",
             "ACP tier");

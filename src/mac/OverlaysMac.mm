@@ -84,7 +84,9 @@ NSPoint menuOrigin(NSPoint anchor, NSRect work, const Layout& menu, NSWindow* co
     if (state.reorder.dragging())
         [NSCursor.closedHandCursor set];
     else if (inside || card->trackingPress) {
-        [(hit.action == Action::ReorderAccount ? NSCursor.openHandCursor : NSCursor.arrowCursor) set];
+        [(hit.action == Action::ReorderAccount ? NSCursor.openHandCursor
+          : hit.action == Action::Freshness    ? NSCursor.pointingHandCursor
+                                               : NSCursor.arrowCursor) set];
     }
 }
 

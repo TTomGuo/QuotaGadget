@@ -114,6 +114,12 @@ void desktopHistoryTests() {
                 "Claude Desktop config alone supports discovery, add and refresh guidance");
         fs::remove(marker);
     }
+    writeFileAtomic(file, "<html>secret-cookie</html>");
+    require(fetchQuota(defaults, files.root, false, {}).error == "Claude data unreadable",
+            "broken local history is distinct from a missing file");
+    writeFileAtomic(file, R"({"version":2,"samples":[]})");
+    require(fetchQuota(defaults, files.root, false, {}).error == "Claude quota unavailable",
+            "empty history reaches the row");
     auto writeHistory = [](const fs::path& path, int version, int64_t ago, int weekly) {
         auto history = Json::parse(R"({"samples":[{"org":"fixture","u":{"fh":14}}]})");
         history.set("version", Json::num(version));
@@ -186,7 +192,14 @@ void antigravityTests() {
         "}}}}\r\n");
     const auto usagePath = files.root / L"bin/usage.json";
     writeFileAtomic(usagePath, R"({"status":"ERROR"})");
-    require(!canImport(desktop), "an unauthenticated agy CLI does not permit import");
+    require(!canImport(desktop) && fetchQuota(desktop, files.root, false, {}).error == "Check agy login",
+            "an unauthenticated agy CLI does not permit import");
+    writeFileAtomic(usagePath, "<html>secret-cookie</html>");
+    require(fetchQuota(desktop, files.root, false, {}).error == "Unexpected response format",
+            "malformed CLI output stays private");
+    writeFileAtomic(usagePath, R"({"status":"SUCCESS","command":{"name":"usage","data":{"groups":[]}}})");
+    require(fetchQuota(desktop, files.root, false, {}).error == "No quota windows returned",
+            "valid but empty usage response");
     auto usage =
         Json::parse(R"({"status":"SUCCESS","command":{"name":"usage","data":{"email":"fixture@example.test",
         "groups":[{"name":"Gemini Models","buckets":[{"window":"5h","remaining_fraction":0.8}]}]}}})");
@@ -239,15 +252,17 @@ void providerLoginTests() {
         codexKey(L"CODEX_API_KEY", L"synthetic-key");
     fs::create_directory(files.root / L"bin");
     const auto fake = files.root / L"bin" / L"codex.cmd";
-    writeFileAtomic(fake, "@echo off\r\nif /i \"%CD%\" neq \"%CODEX_HOME%\" exit /b 1\r\nif /i \"%1\" neq "
-                          "\"login\" exit /b 2\r\necho ok>success.txt\r\n");
     AccountSpec account{ProviderKind::Codex,
                         (files.root / L"profiles" / L"00112233445566778899aabbccddeeff").native()};
+    writeFileAtomic(joinPath(account.profileDir, L"auth.json"), R"({"tokens":{"account_id":"acct_fixture"}})");
+    require(fetchQuota(account, files.root, false, {}).error == "codex CLI not found",
+            "an owned CLI-only profile explains the missing executable");
+    writeFileAtomic(fake, "@echo off\r\nif /i \"%CD%\" neq \"%CODEX_HOME%\" exit /b 1\r\nif /i \"%1\" neq "
+                          "\"login\" exit /b 2\r\necho ok>success.txt\r\n");
     require(login(account, files.root, {}) && fs::exists(joinPath(account.profileDir, L"success.txt")),
             "isolated Codex login home");
     require(!login({ProviderKind::Codex, (files.root / L".codex").native()}, files.root, {}),
             "refuse default login write");
-    writeFileAtomic(joinPath(account.profileDir, L"auth.json"), R"({"tokens":{"account_id":"acct_fixture"}})");
     writeFileAtomic(
         fake, "@echo off\r\nif /i \"%CD%\" neq \"%CODEX_HOME%\" exit /b 1\r\n"
               "if defined OPENAI_API_KEY exit /b 1\r\nif defined CODEX_API_KEY exit /b 1\r\n"

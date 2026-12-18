@@ -322,6 +322,9 @@ using namespace qg;
     case Action::Freshness:
         [self showStatus:freshnessDetail(model->config.rows, model->view)];
         return;
+    case Action::Detail:
+        [self showStatus:compactSyncDetail(model->config, model->view, hit)];
+        return;
     case Action::Refresh:
         [self refresh:YES];
         break;

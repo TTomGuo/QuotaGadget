@@ -236,6 +236,7 @@ WorkerEffects AppModel::accept(FetchResult& task, int64_t now) {
     const auto row = config.findAccount(task.account);
     if (row == config.rows.end()) return {};
     auto& fresh = task.quota;
+    if (fresh.windows.empty() && fresh.error.empty()) fresh.error = "No quota windows returned";
     // An ordinary fetch failure leaves the prior windows visible. A known identity change must discard them.
     if (!fresh.windows.empty() ||
         (!row->quota.email.empty() && !fresh.email.empty() && !sameAccountEmail(row->quota.email, fresh.email))) {
@@ -243,7 +244,7 @@ WorkerEffects AppModel::accept(FetchResult& task, int64_t now) {
         row->quota = std::move(fresh);
         saveCacheChecked();
     } else {
-        row->quota.error = fresh.error.empty() ? "Quota unavailable" : fresh.error;
+        row->quota.error = fresh.error;
     }
     if (task.repeatManual) return {{&task.account, 1}, true};
     return {};

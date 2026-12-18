@@ -141,8 +141,9 @@ void GadgetWindow::presentTaskbar(const TaskbarBounds& taskbar, bool refreshLayo
                 return;
         }
 
-        const bool hide = !child && (!taskbar.visible || isFullscreenCoveringMonitor(taskbar.monitor, taskbarHwnd,
-                                                                                     taskbar.trayWindow));
+        const bool hide =
+            !child && (!taskbar.visible || isFullscreenCoveringMonitor(taskbar.monitor, taskbarHwnd,
+                                                                       taskbar.trayWindow, foregroundWindow()));
         const bool restored = autoHidden && !hide;
         if (hide && !autoHidden && !create) ShowWindow(taskbarHwnd, SW_HIDE);
         autoHidden = hide;
@@ -427,6 +428,10 @@ void GadgetWindow::keyboard(HWND window, WPARAM key, bool shift, bool alt) {
             activate({Action::ToggleFlyout, -1, {}});
             return;
         }
+        if (action == Action::Detail && model.config.isCompact()) {
+            activate(current);
+            return;
+        }
         if (action != Action::Detail && action != Action::Account && action != Action::SetOpacity) {
             activate(current);
             if (action == Action::ModeTaskbar && taskbarHwnd) {
@@ -516,7 +521,7 @@ void GadgetWindow::mouseMove(HWND targetWindow, LPARAM lParam) {
         state.hovered = true;
         const auto target = hit(lParam, targetWindow);
         updatePointer(target, strip && !wasHovered, targetWindow);
-        trackMouse(targetWindow, TME_LEAVE);
+        trackMouse(targetWindow, target.action == Action::Freshness ? TME_LEAVE | TME_HOVER : TME_LEAVE);
         return;
     }
     if (pressed.action == Action::SetOpacity) {
@@ -671,6 +676,9 @@ void GadgetWindow::activate(const Hit& button) {
     }
     case Action::Freshness:
         showStatus(freshnessDetail(config.rows, view));
+        return;
+    case Action::Detail:
+        showStatus(compactSyncDetail(config, view, button));
         return;
     case Action::Status:
         showStatus(view.status);

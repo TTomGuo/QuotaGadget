@@ -106,9 +106,8 @@ bool rectCoversMonitor(RECT window, RECT monitor) {
            window.bottom >= monitor.bottom;
 }
 
-bool isFullscreenCoveringMonitor(RECT monitor, HWND ownHwnd, HWND trayHwnd) {
+bool isFullscreenCoveringMonitor(RECT monitor, HWND ownHwnd, HWND trayHwnd, HWND fg) {
     if (!GetShellWindow()) return false;
-    HWND fg = GetForegroundWindow();
     if (!fg || fg == ownHwnd || fg == trayHwnd) return false;
     if (!IsWindowVisible(fg) || isWindowCloaked(fg)) return false;
     RECT rect{};

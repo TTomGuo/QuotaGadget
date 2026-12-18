@@ -39,7 +39,7 @@ RECT placeTaskbarPopupRect(RECT work, RECT anchor, SIZE size, LONG gap);
 bool isWindowCloaked(HWND hwnd);
 bool isIgnoredShellClass(std::wstring_view cls);
 // Only a visible, uncloaked foreground window outside the widget and shell may suppress the fallback.
-bool isFullscreenCoveringMonitor(RECT monitor, HWND ownHwnd, HWND trayHwnd);
+bool isFullscreenCoveringMonitor(RECT monitor, HWND ownHwnd, HWND trayHwnd, HWND foreground);
 bool rectCoversMonitor(RECT window, RECT monitor);
 bool hasSiblingAbove(HWND childHwnd);
 // Search at most 64 predecessors. Missing, identical or more distant handles yield false.

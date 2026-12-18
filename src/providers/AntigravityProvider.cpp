@@ -118,15 +118,68 @@ std::array<HubFile, 10> hubs() {
     return matches;
 }
 
-Json liveHub(const std::wstring& path) {
+// Keep the most actionable observation across both methods, ports and candidate hubs.
+struct RpcFailure {
+    enum Cause { None, Unreachable, Timeout, Invalid, Empty, Rpc, Http, Login } cause{};
+
+    unsigned long status{};
+
+    void observe(const HttpReply& reply) {
+        const auto code = reply.data["error"].kind == Json::Object ? reply.data["error"]["code"].stringView()
+                                                                   : reply.data["code"].stringView();
+        if (reply.status == 401 || reply.status == 403 || code == "unauthenticated" || code == "permission_denied")
+            cause = Login;
+        else if (reply.status && (reply.status < 200 || reply.status >= 300)) {
+            if (cause < Http) {
+                cause = Http;
+                status = reply.status;
+            }
+        } else if (reply.failure == HttpFailure::Timeout || code == "deadline_exceeded")
+            cause = std::max(cause, Timeout);
+        else if (reply.failure == HttpFailure::InvalidResponse ||
+                 (reply.status && reply.data.kind != Json::Object))
+            cause = std::max(cause, Invalid);
+        else if (!reply.status || code == "unavailable")
+            cause = std::max(cause, Unreachable);
+        else if (!code.empty() || reply.data["error"].kind != Json::Null)
+            cause = std::max(cause, Rpc);
+    }
+
+    std::string message() const {
+        switch (cause) {
+        case Login:
+            return "Check agy login";
+        case Http:
+            return "Antigravity error (HTTP " + std::to_string(status) + ")";
+        case Rpc:
+            return "Antigravity RPC failed";
+        case Invalid:
+            return "Unexpected response format";
+        case Empty:
+            return "No quota windows returned";
+        case Timeout:
+            return "Antigravity request timed out";
+        case Unreachable:
+            return "Antigravity server unreachable";
+        case None:
+            return "Open Antigravity Desktop to refresh";
+        }
+        return {};
+    }
+};
+
+Json liveHub(const std::wstring& path, RpcFailure& failure) {
     try {
         if (!isSafeIsolatedPath(path) || fileSize(path) > 65536) return {};
         auto record = readJsonFile(path);
         auto pid = integer(record["pid"], UINT32_MAX);
-        if (pid <= 0 || !visibleAscii(record["csrfToken"].stringView()) ||
-            (integer(record["httpPort"], 65535) <= 0 && integer(record["httpsPort"], 65535) <= 0))
-            return {};
-        if (liveProcess(pid)) return record;
+        if (pid <= 0 || !liveProcess(pid)) return {};
+        if (!visibleAscii(record["csrfToken"].stringView()))
+            failure.cause = RpcFailure::Login;
+        else if (integer(record["httpPort"], 65535) <= 0 && integer(record["httpsPort"], 65535) <= 0)
+            failure.cause = std::max(failure.cause, RpcFailure::Unreachable);
+        else
+            return record;
     } catch (const std::exception&) {
     }
     return {};
@@ -134,7 +187,10 @@ Json liveHub(const std::wstring& path) {
 } // namespace
 
 void provider::parseAntigravityUsage(AccountQuota& quota, const Json& json) {
-    if (json["status"].stringView() != "SUCCESS" || json["command"]["name"].stringView() != "usage") return;
+    if (json["status"].stringView() != "SUCCESS" || json["command"]["name"].stringView() != "usage") {
+        quota.error = json["status"].stringView() == "ERROR" ? "Check agy login" : "Unexpected response format";
+        return;
+    }
     const auto& data = json["command"]["data"];
     quota.email = address(data["email"]);
     groups(quota, data["groups"], false);
@@ -163,7 +219,7 @@ AccountQuota provider::parseDaemon(const Json& summary, const Json& data) {
         }
     }
     orderQuotaWindows(quota);
-    if (quota.windows.empty()) quota.error = "Quota unavailable";
+    if (quota.windows.empty()) quota.error = "No quota windows returned";
     return quota;
 }
 
@@ -172,11 +228,11 @@ std::string provider::displayTier(const Json& data) {
 }
 
 namespace {
-std::optional<AccountQuota> daemonQuota(CancelToken stop) {
+std::optional<AccountQuota> daemonQuota(CancelToken stop, RpcFailure& failure) {
     const auto deadline = steadyMillis() + 14000;
     for (const auto& hub : hubs()) {
         if (hub.path.empty() || stop.stop_requested() || steadyMillis() >= deadline) break;
-        const auto record = liveHub(hub.path);
+        const auto record = liveHub(hub.path, failure);
         if (record.kind != Json::Object) continue;
         auto headers =
             joinText({L"Content-Type: application/json\r\nConnect-Protocol-Version: 1\r\nX-Codeium-Csrf-Token: ",
@@ -190,16 +246,22 @@ std::optional<AccountQuota> daemonQuota(CancelToken stop) {
                                        headers,
                                        R"({"metadata":{"ideName":"antigravity",)"
                                        R"("extensionName":"quota-gadget","locale":"en"}})",
-                                       stop)
-                    .data;
+                                       stop);
             };
             auto summary = rpc(L"RetrieveUserQuotaSummary");
             auto status = rpc(L"GetUserStatus");
-            auto quota = provider::parseDaemon(summary, status);
+            auto quota = provider::parseDaemon(summary.data, status.data);
+            RpcFailure current;
+            current.observe(summary);
+            current.observe(status);
             // Recognized daemon replies stay authoritative even when this account has no quota windows.
-            if (status["userStatus"].kind == Json::Object || summary["groups"].kind == Json::Array ||
-                summary["response"]["groups"].kind == Json::Array)
+            if (status.data["userStatus"].kind == Json::Object || summary.data["groups"].kind == Json::Array ||
+                summary.data["response"]["groups"].kind == Json::Array) {
+                if (quota.windows.empty() && current.cause) quota.error = current.message();
                 return quota;
+            }
+            if (!current.cause) current.cause = RpcFailure::Empty;
+            if (current.cause > failure.cause) failure = current;
         }
     }
     return {};
@@ -305,13 +367,20 @@ std::string provider::agyCommand(const std::wstring& cli, bool tier, CancelToken
 }
 
 AccountQuota provider::fetchAntigravity(bool manual, CancelToken stop, int64_t (*epoch)()) {
-    if (auto quota = daemonQuota(stop)) return std::move(*quota);
+    RpcFailure failure;
+    if (auto quota = daemonQuota(stop, failure)) return std::move(*quota);
     if (stop.stop_requested()) return failed("Refresh cancelled");
     const auto cli = findProviderCli(ProviderKind::Antigravity);
-    if (cli.empty()) return failed("Open Antigravity Desktop to refresh");
+    if (cli.empty()) return failed(failure.message());
     const auto usage = agyCommand(cli, false, stop);
-    if (usage.empty()) return failed("Check agy login or connection");
-    auto quota = provider::parseUsage(ProviderKind::Antigravity, Json::parse(usage));
+    if (stop.stop_requested()) return failed("Refresh cancelled");
+    if (usage.empty()) return failed(failure.cause ? failure.message() : "Check agy login");
+    AccountQuota quota;
+    try {
+        quota = provider::parseUsage(ProviderKind::Antigravity, Json::parse(usage));
+    } catch (const std::exception&) {
+        return failed(failure.cause ? failure.message() : "Unexpected response format");
+    }
     const auto& email = quota.email;
     if (!quota.error.empty()) return quota;
     // A tier belongs to a specific account. An anonymous or changed identity invalidates the previous label.

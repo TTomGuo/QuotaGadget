@@ -59,7 +59,7 @@ template <class Save, class Menu> void renderStressPreviews(Save save, Menu menu
     const auto extreme = rows;
     auto unavailable = rows.front();
     unavailable.quota = {};
-    unavailable.quota.error = "Quota unavailable";
+    unavailable.quota.error = "Login expired — re-login";
     unavailable.account.profileDir = L"QA_SYNTHETIC_PROFILE";
     rows.push_back(rows[1]);
     rows.back().quota.email = "alex@work.dev";
@@ -77,6 +77,36 @@ template <class Save, class Menu> void renderStressPreviews(Save save, Menu menu
             const auto scene = [&](std::string name, const Layout& layout) {
                 save(prefix + name + ".png", layout, dpi);
             };
+            if (dpi == 96 || dpi == 192) {
+                AppConfig sample;
+                View sync;
+                populatePreviewSample(sample, sync);
+                sync.light = light;
+                sample.rows.front().quota.fetchedEpoch -= 30;
+                sample.rows.front().quota.error = "Service error (HTTP 503)";
+                scene("cached-failed", makeLayout(sample, sync));
+                sample.rows[1].quota.windows.clear();
+                sample.rows[1].quota.fetchedEpoch = 0;
+                sample.rows[1].quota.error = "Open Claude Desktop to refresh";
+                scene("uncached-failed", makeLayout(sample, sync));
+                const Hit header{Action::Freshness, -1, {}};
+                sync.setPointer(header);
+                scene("sync-hover", makeLayout(sample, sync));
+                sync.setPointer(header, header);
+                scene("sync-press", makeLayout(sample, sync));
+                sync.setPointer({});
+                sync.focus = header;
+                scene("sync-focus", makeLayout(sample, sync));
+                scene("sync-banner", buildStatusLayout(freshnessDetail(sample.rows, sync), light, 320, 600));
+                sample.style = DisplayStyle::Taskbar;
+                sync.barFlyout = true;
+                sync.focus = {};
+                sample.rows.back().quota.error = "Open Antigravity Desktop to refresh";
+                scene("sync-flyout", makeLayout(sample, sync));
+                sample.rows.front().quota.error =
+                    "Service error (HTTP 503) — try refreshing this account again later";
+                scene("sync-trim", makeLayout(sample, sync));
+            }
             for (bool compact : {false, true}) {
                 config.style = compact ? DisplayStyle::Compact : DisplayStyle::Normal;
                 const std::string face = compact ? "compact-" : "normal-";

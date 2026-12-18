@@ -544,10 +544,29 @@ void windowChrome() {
         };
         card.model.config.rows.push_back({{ProviderKind::Antigravity, {}}, {}});
         card.model.config.rows.front().quota.windows = {{"Gemini 5h", 14, 0}};
+        auto& firstQuota = card.model.config.rows.front().quota;
+        firstQuota.fetchedEpoch = nowEpochSeconds();
+        firstQuota.error = "Antigravity request timed out";
+        card.arrange();
+        const auto hasReason = [&] {
+            const auto& items = card.statusWindow.layout.items;
+            return card.statusWindow.visible() &&
+                   std::ranges::find(items, L"Antigravity request timed out", &Item::text) != items.end();
+        };
+        SendMessageW(popup.hwnd, WM_MOUSEMOVE, 0, at(30));
+        SendMessageW(popup.hwnd, WM_MOUSEHOVER, 0, at(30));
+        require(card.statusWindow.visible() && card.statusWindow.layout.items.size() == 1 &&
+                    card.statusWindow.layout.items.front().text == L"Show sync details",
+                "hover shows only a concise, nonactivating hint");
+        SendMessageW(popup.hwnd, WM_LBUTTONDOWN, MK_LBUTTON, at(30));
+        SendMessageW(popup.hwnd, WM_LBUTTONUP, 0, at(30));
+        SendMessageW(popup.hwnd, WM_MOUSEHOVER, 0, at(30));
+        require(hasReason(), "click opens details and a queued hover cannot replace them");
+        SendMessageW(popup.hwnd, WM_MOUSELEAVE, 0, 0);
         require(key(VK_HOME) == Action::Freshness && !card.statusWindow.visible(),
                 "focusing freshness leaves the card unobstructed");
         key(VK_RETURN);
-        require(card.statusWindow.visible(), "activating freshness shows sync diagnostics");
+        require(hasReason(), "activating freshness shows sync diagnostics");
         require(key(VK_TAB) == Action::Refresh && !card.statusWindow.visible() &&
                     key(VK_TAB) == Action::ModeCompact && key(VK_TAB) == Action::Settings &&
                     key(VK_END) == Action::Detail,
@@ -560,6 +579,15 @@ void windowChrome() {
         require(key(VK_HOME) == Action::Detail && !card.statusWindow.visible() &&
                     key(VK_RIGHT) == Action::Refresh && key(VK_END) == Action::ModeTaskbar,
                 "Compact keyboard route");
+        key(VK_HOME);
+        key(VK_SPACE);
+        require(hasReason(), "Compact keyboard activation shows a failed slot's reason");
+        key(VK_ESCAPE);
+        SendMessageW(popup.hwnd, WM_LBUTTONDOWN, MK_LBUTTON, at(25));
+        SendMessageW(popup.hwnd, WM_LBUTTONUP, 0, at(25));
+        require(hasReason() && card.model.config.isCompact(), "Compact click opens the failure in place");
+        firstQuota.error.clear();
+        card.clearFeedback(true);
         hoverWithoutPopup(popup.hwnd, at(25));
         SendMessageW(popup.hwnd, WM_LBUTTONDOWN, MK_LBUTTON, at(25));
         SendMessageW(popup.hwnd, WM_LBUTTONUP, 0, at(25));
@@ -1507,6 +1535,49 @@ void routedTaskbarInput() {
             require(card.dpi == next, "apply the suggested DPI");
         };
         const auto originalDpi = card.dpi;
+        // Use one complete cached account and one first-sync failure on the same live surface.
+        const auto healthy = config.rows;
+        config.rows.front().quota.error = "Request timed out";
+        config.rows.push_back({{ProviderKind::Claude, {}}, {}});
+        config.rows.back().quota.error = "Open Claude Desktop to refresh";
+        auto& diagnostics = card.statusWindow;
+        for (const auto next : {96u, 192u}) {
+            changeDpi(next);
+            POINT sync{card.pixels(36), card.pixels(14)};
+            require(ClientToScreen(card.hwnd, &sync), "locate the sync label");
+            input.move(sync, card.hwnd);
+            require(SendMessageW(card.hwnd, WM_NCHITTEST, 0, MAKELPARAM(sync.x, sync.y)) == HTCLIENT &&
+                        GetCursor() == LoadCursorW(nullptr, IDC_HAND),
+                    "the sync label uses a pointing hand at the routed pointer");
+            input.await([&] { return diagnostics.visible(); }, "system hover opens the sync hint");
+            require(diagnostics.layout.items.size() == 1 &&
+                        diagnostics.layout.items.front().text == L"Show sync details",
+                    "hover does not reveal the full banner");
+            input.button(MOUSEEVENTF_LEFTDOWN);
+            require(GetCapture() == card.hwnd && card.model.view.press.action == Action::Freshness &&
+                        !diagnostics.visible(),
+                    "press dismisses the hover hint");
+            readPresented(card.hwnd, card.layout, next, systemLight, fixture, "sync-press");
+            input.button(MOUSEEVENTF_LEFTUP);
+            require(!GetCapture() && diagnostics.visible() && diagnostics.layout.items.size() == 9 &&
+                        diagnostics.layout.items[2].text == L"Request timed out" &&
+                        diagnostics.layout.items[4].rect.h == 6 &&
+                        diagnostics.layout.items[6].text == L"Open Claude Desktop to refresh",
+                    "routed release shows the correct cached and uncached reasons");
+            readPresented(diagnostics.window, diagnostics.layout, diagnostics.dpi, systemLight, fixture,
+                          "sync-banner");
+            input.move(outside, peer);
+            input.key(VK_HOME, card.hwnd);
+            require(card.model.view.focus.action == Action::Freshness && !diagnostics.visible(),
+                    "Home focuses sync without expanding the details");
+            captureCard(next == 96 ? "sync-focus-96" : "sync-focus-192");
+            input.key(VK_RETURN, card.hwnd);
+            require(diagnostics.visible(), "the focused header opens the same banner");
+            input.key(VK_ESCAPE, card.hwnd);
+        }
+        config.rows = healthy;
+        changeDpi(originalDpi);
+        std::printf("PASS %s sync hint, hand, capture, click, focus and details at 96 and 192 DPI\n", fixture);
         for (const auto next : {originalDpi == 144 ? 96u : 144u, originalDpi}) {
             changeDpi(next);
             readPresented(card.hwnd, card.layout, card.dpi, systemLight, fixture, "normal-dpi");
@@ -1527,8 +1598,15 @@ void routedTaskbarInput() {
         input.key(VK_TAB, strip);
         require(card.stripView.focus.action == Action::Refresh, "Tab advances from the first account to Refresh");
         input.key(VK_HOME, strip);
+        config.rows.front().quota.error = "Login expired — re-login";
         input.key(child ? VK_SPACE : VK_RETURN, strip);
         require(card.flyoutOpen(), "a routed key opened the flyout");
+        require(std::ranges::find(card.layout.items, L"Login expired — re-login", &Item::text) !=
+                    card.layout.items.end(),
+                "opening the taskbar flyout exposes the affected account");
+        captureCard("flyout-failed", strip);
+        config.rows.front().quota.error.clear();
+        card.arrange();
         captureCard("flyout", strip);
         // The right edge opens the real menu beside the card. Leave the opposite side clear for the banner.
         RECT flyout{};

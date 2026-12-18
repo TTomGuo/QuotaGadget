@@ -24,7 +24,7 @@ bool login(const AccountSpec&, const std::wstring& home, CancelToken);
 namespace provider {
 // Nonempty, at most 65,536 bytes, visible ASCII only. Reject whitespace and header delimiters CR/LF.
 bool visibleAscii(std::string_view);
-// Display strings allow at most 320 bytes with no ASCII control characters or DEL.
+// Display metadata is bounded to 320 bytes. Reject controls, markup and header/object delimiters.
 bool plainText(std::string_view);
 // Return empty unless a displayable address has one internal @ and no spaces or angle brackets.
 std::string address(const Json&);
@@ -61,7 +61,8 @@ bool authenticateAntigravity(const std::wstring& cli, const std::wstring& home, 
 bool signInCodex(const std::wstring& cli, const std::wstring& profile, CancelToken);
 // Tests supply a synchronous transport with the same borrowed arguments and cancellation contract.
 using OAuthRequest = decltype(&httpsRequest);
-// CLI quota fallback is limited to owned profiles. A mismatched reported account ID invalidates the reply.
+// Only owned profiles can use the CLI. No value means ineligible or cancelled. Attempted probes carry
+// their own error if unsuccessful, including a mismatched reported account ID.
 std::optional<AccountQuota> fetchCodexCli(const AccountSpec&, const std::wstring& home, CancelToken);
 std::string localCodexEmail(const AccountSpec&, const std::wstring& home);
 
@@ -69,9 +70,11 @@ inline char lowerAscii(char ch) noexcept {
     return ch >= 'A' && ch <= 'Z' ? static_cast<char>(ch + ('a' - 'A')) : ch;
 }
 
-// Reading the default profile is allowed. Only a gadget-owned profile may refresh and rewrite credentials.
-AccountQuota fetchOAuth(const AccountSpec&, const std::wstring& home, CancelToken, OAuthRequest = httpsRequest);
-AccountQuota failed(const char* reason);
+// Only a gadget-owned profile may refresh, rewrite credentials or use a supplied CLI fallback.
+AccountQuota fetchOAuth(const AccountSpec&, const std::wstring& home, CancelToken, OAuthRequest = httpsRequest,
+                        decltype(&fetchCodexCli) fallback = nullptr);
+// Reasons must be local copy, optionally with a numeric status. Never use exception or response text.
+AccountQuota failed(std::string reason);
 // Hold the Antigravity gate. Manual refresh bypasses the tier cache. epoch returns Unix seconds.
 AccountQuota fetchAntigravity(bool manual, CancelToken, int64_t (*epoch)() = nowEpochSeconds);
 AccountQuota parseUsage(ProviderKind, const Json&);

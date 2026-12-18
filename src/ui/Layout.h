@@ -201,7 +201,7 @@ struct View {
 
     // Return whether paint state changed. Only the opacity slider remains pressed outside its hit rectangle.
     bool setPointer(Hit target, Hit down = {});
-    // Borrowed text for AppKit control hints. Neither host opens a status panel on hover.
+    // Borrowed control hints. Hover never expands the full sync detail.
     std::wstring_view tooltip(Hit target) const;
     // Invalidate focus, pointer state and accumulated scroll on a face transition.
     void setFace(Face next);
@@ -388,6 +388,8 @@ std::string_view shortAccountLabel(const std::vector<AccountRow>&, size_t index)
 std::wstring formatTraySummary(const std::vector<AccountRow>&, size_t maxChars = 127, int64_t now = 0);
 // Use the frame clock so aggregate status and per-account ages agree.
 std::wstring freshnessDetail(std::span<const AccountRow>, const View&);
+// A failed or stale Compact slot opens its own detail. Healthy slots retain their drag/double-click behavior.
+std::wstring compactSyncDetail(const AppConfig&, const View&, Hit);
 Layout makeSettingsLayout(const AppConfig&, const View&);
 // Clamp Settings-local x to the track and round to the nearest whole percent.
 int opacityFromSliderDip(float dipX);

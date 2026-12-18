@@ -68,6 +68,14 @@ std::wstring quotaWindowLabel(std::string_view name) {
     return result;
 }
 
+bool syncFailed(const AccountQuota& quota) {
+    return !quota.error.empty() || (quota.windows.empty() && quota.fetchedEpoch > 0);
+}
+
+std::wstring failureReason(const AccountQuota& quota) {
+    return quota.error.empty() ? L"No quota windows returned" : utf8ToWide(quota.error);
+}
+
 struct Freshness {
     bool failed{}, stale{}, loading{};
     std::optional<int64_t> oldest;
@@ -75,7 +83,7 @@ struct Freshness {
     explicit Freshness(std::span<const AccountRow> rows, int64_t now) {
         for (const auto& row : rows) {
             const auto& quota = row.quota;
-            failed |= !quota.error.empty() || (quota.windows.empty() && quota.fetchedEpoch > 0);
+            failed |= syncFailed(quota);
             loading |= quota.windows.empty();
             if (quota.windows.empty()) continue;
             if (!oldest || quota.fetchedEpoch < *oldest) oldest = quota.fetchedEpoch;
@@ -201,6 +209,24 @@ struct GadgetBuilder : Builder {
         badge.mono = true;
     }
 
+    float failureCaption(const AccountQuota& quota, float y) {
+        constexpr float dotGap = 3;
+        auto& caption =
+            text({kMetricX, y, kMetricWidth, kRowHeight}, failureReason(quota), kLabelSize, Ink::SecondaryText);
+        // Fit a second line only when the entire reason fits. Longer copy gets native end trimming.
+        if (measure(caption).width > kMetricWidth) {
+            caption.wrap = true;
+            caption.wrap = measure(caption, kMetricWidth).height <= kRingSize - 2;
+        }
+        const auto height = caption.wrap || quota.windows.empty() ? kRingSize : kRowHeight;
+        caption.rect.h = height;
+        const float firstLine = caption.wrap ? kRowHeight : height;
+        const Rect dot{kMetricX - dotGap - kDotSize, y + (firstLine - kDotSize) / 2, kDotSize, kDotSize};
+        box(dot, Ink::Primary, kDotSize / 2).rgb =
+            view.light ? colors::scaleRgbSevenEighths(colors::syncFailed(true)) : colors::syncFailed(false);
+        return height;
+    }
+
     void poolBody(const AccountRow& row, float y, const Pool& pool, int resets = 0, bool secondary = false) {
         const auto* limit = pool.limit;
         constexpr float nestedInset = (kRingSize - kNestedRing) / 2;
@@ -215,10 +241,11 @@ struct GadgetBuilder : Builder {
         }
         if (!limit) {
             const auto& quota = row.quota;
-            const auto label = !quota.windows.empty()                       ? L"Gemini unavailable"
-                               : quota.fetchedEpoch || !quota.error.empty() ? L"Quota unavailable"
-                                                                            : L"Loading…";
-            text({kMetricX, y, kMetricWidth, kRingSize}, label, emptySize, Ink::SecondaryText);
+            if (quota.windows.empty() && syncFailed(quota))
+                failureCaption(quota, y);
+            else
+                text({kMetricX, y, kMetricWidth, kRingSize},
+                     quota.windows.empty() ? L"Loading…" : L"Gemini unavailable", emptySize, Ink::SecondaryText);
             return;
         }
         const auto metric = [&](const QuotaWindow& window, std::wstring_view label, float top) {
@@ -293,15 +320,24 @@ struct GadgetBuilder : Builder {
             poolBody(row, y, limits.claude, 0, true);
             y += kRingSize;
         }
+        if (!quota.windows.empty() && !quota.error.empty()) {
+            y += kColumnGap;
+            y += failureCaption(quota, y);
+        }
         return y + kAccountPad - top;
+    }
+
+    bool highlight(Rect rect, Action action, float radius) {
+        if (view.hover.action != action && view.focus.action != action) return false;
+        box(rect, view.light ? Ink::Tonal : Ink::Elevated, radius).opacity =
+            colors::controlAlpha(view.press.action == action);
+        return true;
     }
 
     void button(float x, float y, float size, Mark mark, Action action, const wchar_t* tip,
                 float radius = kButtonRadius) {
         const Rect rect{x, y, size, size};
-        if (view.hover.action == action || view.focus.action == action)
-            box(rect, view.light ? Ink::Tonal : Ink::Elevated, radius).opacity =
-                colors::controlAlpha(view.press.action == action);
+        highlight(rect, action, radius);
         control(rect, mark, action, tip, action == Action::Refresh ? view.spin : 0);
     }
 
@@ -318,16 +354,24 @@ struct GadgetBuilder : Builder {
         const Freshness status(config.rows, view.now);
         const float refreshX = out.width - endPad - 3 * buttonSize - 2 * buttonGap;
         const bool warning = status.failed || status.stale;
+        const Rect sync{labelInset, buttonY, refreshX - 2 * labelInset, buttonSize};
+        const bool highlighted = warning && highlight(sync, Action::Freshness, buttonRadius);
         const float x = warning ? kCardPad + kDotSize + dotGap : kCardPad;
         auto& label = text({x, buttonY, refreshX - labelInset - x, buttonSize}, status.label(view), kCaptionSize,
                            Ink::SecondaryText);
         if (warning) {
-            const auto color = view.light ? colors::scaleRgbSevenEighths(status.color(true)) : status.color(false);
+            auto color = view.light ? colors::scaleRgbSevenEighths(status.color(true)) : status.color(false);
+            if (highlighted) {
+                if (view.light)
+                    color = colors::scaleRgbSevenEighths(color);
+                else if (status.failed)
+                    color = colors::destructive(false);
+            }
             label.rgb = color;
             const Rect dot{kCardPad, (headerHeight - kDotSize) / 2, kDotSize, kDotSize};
             box(dot, Ink::Primary, kDotSize / 2).rgb = color;
         }
-        region({labelInset, buttonY, refreshX - 2 * labelInset, buttonSize}, Action::Freshness);
+        region(sync, Action::Freshness, L"Show sync details");
         button(refreshX, buttonY, buttonSize, Mark::Refresh, Action::Refresh, L"Refresh", buttonRadius);
         if (view.barFlyout)
             button(refreshX + buttonPitch, buttonY, buttonSize, Mark::Expand, Action::ModeNormal, L"Float",
@@ -507,12 +551,21 @@ std::wstring freshnessDetail(std::span<const AccountRow> rows, const View& view)
     if (rows.empty()) return L"Add an account in Settings";
     const Freshness status(rows, view.now);
     std::wstring result = status.label(view);
+    bool first = true;
     for (const auto& row : rows) {
         const auto& quota = row.quota;
-        result += L"\n";
-        if (rows.size() > 1)
-            result +=
-                utf8ToWide(quota.email.empty() ? providerLabel(row.account.provider).name : quota.email) + L" · ";
+        const auto name = providerLabel(row.account.provider).name;
+        if (status.failed) {
+            if (!syncFailed(quota)) continue;
+            result += first ? L"\n" : L"\n\n";
+            first = false;
+            result += utf8ToWide(name);
+            if (!quota.email.empty()) result += L" · " + utf8ToWide(quota.email);
+            result += L"\n" + failureReason(quota) + L"\n";
+        } else {
+            result += L"\n";
+            if (rows.size() > 1) result += utf8ToWide(quota.email.empty() ? name : quota.email) + L" · ";
+        }
         wchar_t stamp[40]{};
         const auto local = localTime(quota.fetchedEpoch);
         if (!quota.windows.empty() && local.tm_mday &&
@@ -520,10 +573,17 @@ std::wstring freshnessDetail(std::span<const AccountRow> rows, const View& view)
             result += std::wstring(L"Last success ") + stamp;
         else
             result += L"No successful sync yet";
-        if (!quota.error.empty()) result += L"\n" + utf8ToWide(quota.error);
     }
     if (status.failed || status.stale) result += L"\nSelect Refresh to retry";
     return result;
+}
+
+std::wstring compactSyncDetail(const AppConfig& config, const View& view, Hit hit) {
+    const auto index = static_cast<size_t>(hit.index);
+    if (!config.isCompact() || hit.action != Action::Detail || index >= config.rows.size()) return {};
+    const auto& row = config.rows[index];
+    if (!syncFailed(row.quota) && (row.quota.windows.empty() || !isQuotaStale(row.quota, view.now))) return {};
+    return freshnessDetail({&row, 1}, view);
 }
 
 std::string_view shortAccountLabel(const std::vector<AccountRow>& rows, size_t index) {
@@ -561,10 +621,11 @@ std::wstring formatTraySummary(const std::vector<AccountRow>& rows, size_t maxCh
     else if (now && status.stale)
         append(L"Stale · ", false);
     if (rows.empty()) append(L"QuotaGadget", true);
-    for (size_t i = 0; i < rows.size() && !truncated; ++i) {
+    size_t rowsLeft = rows.size();
+    const auto appendRow = [&](size_t i) {
         const auto& row = rows[i];
         std::wstring token;
-        if (i) token += L'\n';
+        if (rowsLeft != rows.size()) token += L'\n';
         token += utf8ToWide(providerLabel(row.account.provider).name);
         if (!row.quota.email.empty() && std::ranges::any_of(rows, [&](const AccountRow& other) {
                 return &other != &row && other.account.provider == row.account.provider;
@@ -574,11 +635,17 @@ std::wstring formatTraySummary(const std::vector<AccountRow>& rows, size_t maxCh
             token += L')';
         }
         token += L" · ";
-        const bool lastRow = i + 1 == rows.size();
+        const bool lastRow = --rowsLeft == 0;
+        if (syncFailed(row.quota)) {
+            token += failureReason(row.quota);
+            append(token, lastRow && row.quota.windows.empty());
+            if (truncated || row.quota.windows.empty()) return;
+            token = L" · ";
+        }
         if (row.quota.windows.empty()) {
-            token += row.quota.error.empty() ? L"Loading…" : L"Unavailable";
+            token += L"Loading…";
             append(token, lastRow);
-            continue;
+            return;
         }
         size_t windowsLeft = row.quota.windows.size();
         const auto appendWindow = [&](const QuotaWindow& window) {
@@ -594,6 +661,12 @@ std::wstring formatTraySummary(const std::vector<AccountRow>& rows, size_t maxCh
             std::ranges::for_each(row.quota.windows, appendWindow);
         else
             visitWindowsByRank(row.quota, appendWindow);
+    };
+    // Keep actionable text ahead of healthy values within the notification area's short budget.
+    for (bool failed : {true, false}) {
+        if (failed && !status.failed) continue;
+        for (size_t i = 0; i < rows.size() && !truncated; ++i)
+            if (syncFailed(rows[i].quota) == failed) appendRow(i);
     }
     return result;
 }

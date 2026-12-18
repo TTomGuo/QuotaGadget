@@ -9,7 +9,7 @@
 @property(nonatomic) BOOL loopback;
 @property(nonatomic) BOOL redirects;
 @property(nonatomic) size_t cap;
-@property(nonatomic) BOOL failed;
+@property(nonatomic) qg::HttpFailure failure;
 @property(nonatomic) NSInteger status;
 @property(nonatomic, strong) NSMutableData* bytes;
 @property(nonatomic, strong) dispatch_semaphore_t done;
@@ -56,8 +56,10 @@
     didReceiveResponse:(NSURLResponse*)response
      completionHandler:(void (^)(NSURLSessionResponseDisposition))complete {
     self.status = [(NSHTTPURLResponse*)response statusCode];
-    if (self.cap && response.expectedContentLength > static_cast<int64_t>(self.cap)) {
-        self.failed = YES;
+    if (self.status < 200 || self.status >= 300) {
+        complete(NSURLSessionResponseCancel);
+    } else if (self.cap && response.expectedContentLength > static_cast<int64_t>(self.cap)) {
+        self.failure = qg::HttpFailure::InvalidResponse;
         complete(NSURLSessionResponseCancel);
     } else
         complete(NSURLSessionResponseAllow);
@@ -65,14 +67,17 @@
 
 - (void)URLSession:(NSURLSession*)session dataTask:(NSURLSessionDataTask*)task didReceiveData:(NSData*)data {
     if (data.length > self.cap - self.bytes.length) {
-        self.failed = YES;
+        self.failure = qg::HttpFailure::InvalidResponse;
         [task cancel];
-    } else if (!self.failed)
+    } else if (self.failure == qg::HttpFailure::None)
         [self.bytes appendData:data];
 }
 
 - (void)URLSession:(NSURLSession*)session task:(NSURLSessionTask*)task didCompleteWithError:(NSError*)error {
-    if (error) self.failed = YES;
+    if (error && self.failure == qg::HttpFailure::None)
+        self.failure = [error.domain isEqualToString:NSURLErrorDomain] && error.code == NSURLErrorTimedOut
+                           ? qg::HttpFailure::Timeout
+                           : qg::HttpFailure::Network;
     dispatch_semaphore_signal(self.done);
 }
 
@@ -95,7 +100,8 @@ NSURL* endpoint(const wchar_t* host, unsigned short port, bool tls, const std::w
 RawHttpReply request(NSURL* url, bool local, const std::wstring& headers, const std::string& body,
                      CancelToken stop, bool redirects, size_t cap, int timeout, int64_t budget) {
     @autoreleasepool {
-        if (!url || stop.stop_requested()) return {};
+        if (stop.stop_requested()) return RawHttpReply::failed(HttpFailure::Cancelled);
+        if (!url) return {};
         NSMutableURLRequest* req = [NSMutableURLRequest requestWithURL:url];
         [req setValue:@"QuotaGadget/1" forHTTPHeaderField:@"User-Agent"];
         if (cap == 0)
@@ -134,15 +140,15 @@ RawHttpReply request(NSURL* url, bool local, const std::wstring& headers, const 
         while (dispatch_semaphore_wait(state.done, dispatch_time(DISPATCH_TIME_NOW, 25 * NSEC_PER_MSEC))) {
             if (stop.stop_requested() || steadyMillis() >= until) {
                 [session invalidateAndCancel];
-                return {};
+                return RawHttpReply::failed(stop.stop_requested() ? HttpFailure::Cancelled : HttpFailure::Timeout);
             }
         }
         [session finishTasksAndInvalidate];
-        if (stop.stop_requested()) return {};
+        if (stop.stop_requested()) return RawHttpReply::failed(HttpFailure::Cancelled);
         RawHttpReply reply;
         reply.status = static_cast<unsigned long>(state.status);
-        if (reply.status < 200 || reply.status >= 300) return reply;
-        if (state.failed) return {};
+        if (reply.status && (reply.status < 200 || reply.status >= 300)) return reply;
+        if (state.failure != HttpFailure::None) return RawHttpReply::failed(state.failure);
         if (cap == 0)
             reply.finalUrl = task.response.URL.absoluteString.UTF8String ?: "";
         else if (state.bytes.length)

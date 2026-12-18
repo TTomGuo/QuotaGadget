@@ -59,15 +59,22 @@ void mergeFetches() {
             "a running manual fetch satisfies another manual refresh");
     auto& empty = std::get<FetchResult>(work).quota;
     empty.email = "BEFORE@example.test";
-    empty.error = "temporary failure";
+    empty.error = "Antigravity error (HTTP 503)";
     require(model.acceptWorkerResult(work, 12400).fetch.empty() && quota.windows.size() == 1 &&
-                quota.error == "temporary failure" && quota.fetchedEpoch == 12345,
+                quota.error == empty.error && quota.fetchedEpoch == 12345 &&
+                readFileBytes(model.cache).find(empty.error) == std::string::npos,
             "failed fetch for the same identity keeps previous quota");
     empty.email = "after@example.test";
     model.acceptWorkerResult(work, 12401);
     require(quota.windows.empty() && quota.email == "after@example.test" &&
+                quota.error == "Antigravity error (HTTP 503)" &&
                 AppModel(fixture.options).config.rows.at(0).quota.windows.empty(),
             "an identity change discards the previous quota from memory and cache");
+    work = FetchResult{fixture.local, fixture.home, false, false, {}};
+    std::get<FetchResult>(work).quota.windows.emplace_back("Gemini 5h", 18, 0);
+    model.acceptWorkerResult(work, 12402);
+    require(quota.error.empty() && quota.fetchedEpoch == 12402 && quota.windows.size() == 1,
+            "a successful retry clears the previous diagnostic");
 
     model.removeAccountRow(0);
     work = FetchResult{fixture.local, fixture.home, false, true, {}};

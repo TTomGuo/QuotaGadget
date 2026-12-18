@@ -18,9 +18,9 @@ bool sameAccountEmail(const std::string& left, const std::string& right) {
 #endif
 }
 
-AccountQuota provider::failed(const char* reason) {
+AccountQuota provider::failed(std::string reason) {
     AccountQuota quota;
-    quota.error = reason;
+    quota.error = std::move(reason);
     return quota;
 }
 
@@ -31,7 +31,10 @@ bool visibleAscii(std::string_view text) {
 }
 
 bool plainText(std::string_view text) {
-    return text.size() <= 320 &&
+    // Display fields can outlive the response in cache.json. Exclude embedded headers, cookie
+    // assignments, markup and serialized objects even when they arrive in a valid JSON string.
+    return text.size() <= 320 && text.find_first_of("<>{}[]\":=") == text.npos &&
+           !std::ranges::equal(text.substr(0, 7), std::string_view("bearer "), {}, lowerAscii) &&
            std::ranges::none_of(text, [](unsigned char byte) { return byte < 32 || byte == 127; });
 }
 
@@ -39,7 +42,7 @@ std::string address(const Json& json) {
     auto text = json.stringView();
     auto at = text.find('@');
     if (!plainText(text) || at == 0 || at == text.npos || at + 1 == text.size() ||
-        text.find('@', at + 1) != text.npos || text.find_first_of(" <>") != text.npos)
+        text.find('@', at + 1) != text.npos || text.find(' ') != text.npos)
         return {};
     return std::string(text);
 }
@@ -201,7 +204,9 @@ AccountQuota provider::parseUsage(ProviderKind kind, const Json& json) {
     else if (kind == ProviderKind::Antigravity)
         parseAntigravityUsage(quota, json);
     orderQuotaWindows(quota);
-    if (quota.windows.empty()) quota.error = "Quota unavailable";
+    if (quota.windows.empty() && quota.error.empty())
+        quota.error =
+            kind == ProviderKind::Antigravity ? "No quota windows returned" : "Unexpected response format";
     return quota;
 }
 
@@ -272,17 +277,15 @@ AccountQuota fetchQuota(const AccountSpec& account, const std::wstring& home, bo
         } else if (account.provider == ProviderKind::Antigravity) {
             quota = provider::fetchAntigravity(manual, stop);
         } else {
-            quota = provider::fetchOAuth(account, home, stop);
-            if (quota.windows.empty() &&
-                (quota.error == "Check login or connection" || quota.error == "Quota unavailable")) {
-                // Only missing transport or usage data permits CLI fallback. Auth and rate limits are final.
-                if (auto fallback = provider::fetchCodexCli(account, home, stop)) quota = std::move(*fallback);
-            }
+            quota = provider::fetchOAuth(account, home, stop, httpsRequest, provider::fetchCodexCli);
         }
         if (stop.stop_requested()) return failed("Refresh cancelled");
         if (!quota.fetchedEpoch && quota.error.empty()) quota.fetchedEpoch = nowEpochSeconds();
     } catch (const std::exception&) {
-        quota = failed("Check login or quota data");
+        if (stop.stop_requested()) return failed("Refresh cancelled");
+        quota = failed(account.provider == ProviderKind::Claude        ? "Claude data unreadable"
+                       : account.provider == ProviderKind::Antigravity ? "Unexpected response format"
+                                                                       : "Invalid profile");
     }
     if (account.provider == ProviderKind::Codex && !quota.error.empty() && quota.email.empty() &&
         !stop.stop_requested())

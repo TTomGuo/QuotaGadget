@@ -152,16 +152,16 @@ void overlayTests() {
     require(quotaWindowsInOrder(mixed.quota) && formatTraySummary({mixed}) == expected,
             "ordered provider windows yield the same tray summary as a legacy cache");
     AccountRow offline{{ProviderKind::Codex, L"synthetic-profile-directory"}, {}};
-    offline.quota.error = "Quota unavailable";
+    offline.quota.error = "Request timed out";
     const auto missing = freshnessDetail({&offline, 1}, view);
-    require(missing.find(L"Quota unavailable") != missing.npos &&
+    require(missing.find(L"Request timed out") != missing.npos &&
                 missing.find(L"synthetic-profile") == missing.npos,
             "unavailable account diagnostics omit the profile directory");
     const std::vector<AccountRow> many{codex, ag, offline, codex, ag, offline};
     const auto full = formatTraySummary(many, 1024);
     require(full.size() > 127 &&
-                full.starts_with(L"Sync failed · Codex (sample) · 5h 86% Wk 66%\nAntigravity · ") &&
-                full.ends_with(L"\nCodex · Unavailable"),
+                full.starts_with(L"Sync failed · Codex · Request timed out\nCodex · Request timed out\n") &&
+                full.find(L"Codex (sample) · 5h 86% Wk 66%\nAntigravity · ") != full.npos,
             "roomy status menu identifies repeated providers and includes the last offline account");
     require(formatTraySummary(many) == formatTraySummary(many, 127), "Windows tray default limit");
     for (size_t limit = 0; limit <= full.size(); ++limit) {
@@ -172,8 +172,9 @@ void overlayTests() {
         } else if (limit && summary != L"…") {
             require(summary.ends_with(L" …"), "truncated tray marks omitted windows");
             const auto prefix = std::wstring_view(summary).substr(0, summary.size() - 2);
-            require(full.starts_with(prefix) && (prefix.ends_with(L'%') || prefix.ends_with(L"Unavailable") ||
-                                                 prefix == L"Sync failed · "),
+            require(full.starts_with(prefix) &&
+                        (prefix.ends_with(L'%') || prefix.ends_with(L"Request timed out") ||
+                         prefix == L"Sync failed · "),
                     "tray truncates only after a complete window or offline row");
         }
     }

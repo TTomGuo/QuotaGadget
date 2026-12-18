@@ -314,7 +314,7 @@ Layout buildStatusLayout(std::wstring_view text, bool light, float maxWidth, flo
     TextMeasurer measure(fn);
     constexpr float inset = 10, padding = 6, radius = 9;
     constexpr float minWidth = 44, widthCap = 320, minLineWidth = 1, measureSlack = 2;
-    constexpr float lineHeight = 18, titleSize = 12, bodySize = 11.5f;
+    constexpr float lineHeight = 18, paragraphGap = 6, titleSize = 12, bodySize = 11.5f;
 
     Layout result;
     result.light = light;
@@ -341,8 +341,10 @@ Layout buildStatusLayout(std::wstring_view text, bool light, float maxWidth, flo
     size_t count = 0;
     for (auto& item : result.items) {
         item.wrap = item.rect.w > width;
-        const auto height =
-            item.wrap ? std::max(lineHeight, std::ceil(measure(item, width).height) + measureSlack) : lineHeight;
+        const auto height = item.text.empty() ? paragraphGap
+                            : item.wrap
+                                ? std::max(lineHeight, std::ceil(measure(item, width).height) + measureSlack)
+                                : lineHeight;
         if (y + height + padding > maxHeight) break;
         item.rect = {inset, y, width, height};
         y += height;

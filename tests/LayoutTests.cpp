@@ -34,6 +34,98 @@ void checkBounds(const Layout& layout) {
     }
 }
 
+void syncDiagnostics() {
+    AppConfig config;
+    View view;
+    view.now = 1700000000;
+    config.rows = {{{ProviderKind::Codex, L"private-profile"}, {}}, {{ProviderKind::Claude, {}}, {}}};
+    auto& cached = config.rows.front().quota;
+    cached.email = "demo@example.test";
+    cached.windows = {{"5h", 25, view.now + 3600}};
+    cached.savedResets = 1;
+    cached.fetchedEpoch = view.now - 30;
+    cached.error = "Request timed out";
+    config.rows.back().quota.error = "Open Claude Desktop to refresh";
+    const auto detail = freshnessDetail(config.rows, view);
+    require(
+        detail.starts_with(L"Sync failed\nCodex · demo@example.test\nRequest timed out\nLast success ") &&
+            detail.ends_with(
+                L"\nClaude\nOpen Claude Desktop to refresh\nNo successful sync yet\nSelect Refresh to retry") &&
+            detail.find(L"private-profile") == detail.npos,
+        "account-specific diagnostics use local labels");
+    const auto tray = formatTraySummary(config.rows, 127, view.now);
+    require(tray == L"Sync failed · Codex · Request timed out · 5h 75%\nClaude · Open Claude Desktop to refresh",
+            "tray retains the reasons and cached values");
+    require(!canUseSavedReset(config.rows.front(), activeSavedResets(config.rows.front(), view.now)),
+            "failed cached samples cannot redeem a credit");
+    for (bool docked : {false, true}) {
+        config.setDisplayStyle(docked ? DisplayStyle::Taskbar : DisplayStyle::Normal);
+        view.barFlyout = docked;
+        const auto idle = makeLayout(config, view);
+        checkBounds(idle);
+        const auto sync = idle.hit(22, 14);
+        require(sync.action == Action::Freshness && view.tooltip(sync) == L"Show sync details" && !sync.movable(),
+                "the dot and label share the sync details target");
+        const auto hasPill = [&](const Layout& frame, bool down) {
+            return std::ranges::any_of(frame.items, [&](const Item& item) {
+                return item.mark == Mark::Box && item.rect == idle.regions.front().rect &&
+                       item.opacity == colors::controlAlpha(down);
+            });
+        };
+        require(!hasPill(idle, false), "no resting tint");
+        view.setPointer(sync);
+        require(hasPill(makeLayout(config, view), false), "hover tint");
+        view.setPointer(sync, sync);
+        require(hasPill(makeLayout(config, view), true), "pressed tint");
+        view.setPointer({});
+        view.focus = sync;
+        require(hasPill(makeLayout(config, view), false), "keyboard tint");
+        view.focus = {};
+        for (size_t i = 0; i < config.rows.size(); ++i) {
+            const auto item = std::ranges::find(idle.items, utf8ToWide(config.rows[i].quota.error), &Item::text);
+            require(item != idle.items.end() && item->rect.x == 55 && item->clipped &&
+                        idle.hit(56, item->rect.y + item->rect.h / 2).index == static_cast<int>(i),
+                    "cached and uncached captions are inside their own account");
+        }
+    }
+    // Production diagnostics fit in full. Only extended, synthetic copy needs end trimming.
+    TextMeasurer measure;
+    for (const auto* reason : {"Sign in to load quota",
+                               "Invalid profile",
+                               "Login expired — re-login",
+                               "Token refresh timed out",
+                               "Token refresh failed (HTTP 503)",
+                               "Network error — check connection",
+                               "Rate limited — try again later",
+                               "Service error (HTTP 503)",
+                               "Request failed (HTTP 404)",
+                               "Request timed out",
+                               "Unexpected response format",
+                               "codex CLI not found",
+                               "codex CLI timed out",
+                               "Check codex CLI login",
+                               "Open Claude Desktop to refresh",
+                               "Claude data unreadable",
+                               "Check Claude Desktop login",
+                               "Claude quota unavailable",
+                               "Open Antigravity Desktop to refresh",
+                               "Antigravity server unreachable",
+                               "Antigravity request timed out",
+                               "Antigravity error (HTTP 503)",
+                               "Antigravity RPC failed",
+                               "Check agy login",
+                               "No quota windows returned",
+                               "Refresh cancelled"}) {
+        cached.error = reason;
+        const auto frame = makeLayout(config, view);
+        const auto item = std::ranges::find(frame.items, utf8ToWide(reason), &Item::text);
+        require(item != frame.items.end(), "missing provider caption");
+        const auto extent = measure(*item, item->wrap ? item->rect.w : unboundedTextWidth);
+        if (extent.width > item->rect.w || extent.height > item->rect.h)
+            throw std::runtime_error(std::string("provider caption overflow: ") + reason);
+    }
+}
+
 void quotaOrderSweep() {
     constexpr std::pair<std::string_view, unsigned> ranks[]{
         {"5h", 0},     {"Gemini 5h", 0}, {"Week", 1},          {"Gemini 7d", 1}, {"Day", 2},
@@ -418,6 +510,7 @@ void retryColorTests() {
 } // namespace
 
 void layoutTests() {
+    syncDiagnostics();
     for (uint32_t channel = 0; channel <= 255; ++channel) {
         const uint32_t green = 255 - channel;
         const uint32_t blue = (channel + 127) % 256;

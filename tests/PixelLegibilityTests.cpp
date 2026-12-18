@@ -272,6 +272,7 @@ std::vector<QuotaCell> expectedQuota(Panel panel, const AppConfig& config, const
             require(!text.empty(), "empty quota expectation");
             cells.push_back({static_cast<int>(i), box, std::move(text)});
         };
+        bool hasNested = false;
         for (bool nested : {false, true}) {
             if (nested && (!dual || summary)) break;
             const auto pool = dual ? (nested ? "Claude" : "Gemini") : "";
@@ -292,10 +293,11 @@ std::vector<QuotaCell> expectedQuota(Panel panel, const AppConfig& config, const
                     add({28, 0, 14, 30}, loading ? L"…" : L"!");
                 else
                     add({51, top, 137, 32}, loading                 ? L"Loading…"
-                                            : quota.windows.empty() ? L"Quota unavailable"
+                                            : quota.windows.empty() ? utf8ToWide(quota.error)
                                                                     : L"Gemini unavailable");
                 continue;
             }
+            if (nested) hasNested = true;
             const auto left = [](const QuotaWindow* window) {
                 return window ? static_cast<int>(std::lround(100 - window->usedPercent)) : 101;
             };
@@ -314,6 +316,11 @@ std::vector<QuotaCell> expectedQuota(Panel panel, const AppConfig& config, const
                 if (window->resetEpoch > 0) add({124, y, 64, 16}, formatCountdown(window->resetEpoch, view.now));
             }
         }
+        if (!summary && !quota.windows.empty() && !quota.error.empty()) {
+            const float y = 62 + (activeSavedResets(row, view.now).count ? 20.f : 0.f) + (hasNested ? 47.f : 0.f);
+            const float height = quota.error == "Open Antigravity Desktop to refresh" ? 32.f : 16.f;
+            add({51, y, 137, height}, utf8ToWide(quota.error));
+        }
     }
     return cells;
 }
@@ -331,6 +338,8 @@ void requireQuota(const Layout& frame, std::span<const QuotaCell> cells) {
         box.y += region->rect.y;
         const auto matches = [&](const Item& item) {
             return item.mark == Mark::Text && item.rect == box && item.text == cell.text &&
+                   box.x >= frame.viewport.x && box.x + box.w <= frame.viewport.x + frame.viewport.w &&
+                   box.y >= frame.viewport.y && box.y + box.h <= frame.viewport.y + frame.viewport.h &&
                    owner(frame, item).sameTarget(hit) && foreground(item);
         };
         if (std::ranges::count_if(frame.items, matches) != 1)
@@ -369,6 +378,7 @@ struct Matrix {
     std::array<unsigned, names.size()> frames{};
     unsigned ink{}, disabled{}, pairs{}, mutations{}, quotaChecks{};
     std::array<double, 2> minimum{21, 21};
+    std::array<double, 2> syncMinimum{21, 21};
 
     // Inert menu headers are read-only information. Only an inert row with a glyph is a disabled command.
     static bool inactive(const Layout& frame, const Item& item) {
@@ -441,6 +451,10 @@ struct Matrix {
                 if (!results[host].legible(enabled))
                     throw std::runtime_error((host ? "on Light " : "on Dark ") + results[host].failure(item));
                 if (enabled) minimum[host] = std::min(minimum[host], results[host].core.front());
+                if (item.mark == Mark::Text &&
+                    ((owner(frame, item).action == Action::Freshness && item.rgb) ||
+                     (item.clipped && item.rect.x == 55 && item.rect.w == 137 && item.size == 10.5f)))
+                    syncMinimum[host] = std::min(syncMinimum[host], results[host].core.front());
             }
             if (!enabled) ++disabled;
             ++checked;
@@ -522,12 +536,29 @@ struct Matrix {
         const auto cells = expectedQuota(panel, config, base);
         auto idle = makeLayout(config, base);
         verify(panel, idle, cells);
-        const auto stateFrame = [&](const Layout& frame) {
+        const auto stateFrame = [&](const View& state) {
+            const auto frame = makeLayout(config, state);
             require(frame.regions == idle.regions, "interaction changed target geometry");
             require(std::ranges::count_if(frame.items, foreground) ==
                         std::ranges::count_if(idle.items, foreground),
                     "interaction lost a label or glyph");
             verify(panel, frame, cells);
+            if (state.hover.action == Action::Freshness || state.focus.action == Action::Freshness) {
+                const auto& sync = target(frame, Action::Freshness);
+                if (std::ranges::any_of(idle.items, [&](const Item& item) {
+                        return dot(item) && owner(idle, item).action == Action::Freshness;
+                    }))
+                    require(std::ranges::any_of(frame.items,
+                                                [&](const Item& item) {
+                                                    return item.mark == Mark::Box && item.rect == sync.rect &&
+                                                           item.radius == 5 &&
+                                                           item.opacity ==
+                                                               colors::controlAlpha(state.press.action ==
+                                                                                    Action::Freshness);
+                                                }),
+                            "warning hover, press or focus lost its header tint");
+            }
+            return frame;
         };
         for (const auto& r : idle.regions) {
             const auto hit = r.hit;
@@ -541,16 +572,15 @@ struct Matrix {
             auto state = base;
             state.hovered = true;
             state.setPointer(hit);
-            stateFrame(makeLayout(config, state));
+            stateFrame(state);
             state.setPointer(hit, hit);
-            stateFrame(makeLayout(config, state));
+            stateFrame(state);
             // Keyboard reordering is Alt+Arrow on Account. The grip itself is pointer-only.
             if (hit.action == Action::ReorderAccount) continue;
             state = base;
             state.focus = hit;
-            const auto focused = makeLayout(config, state);
+            const auto focused = stateFrame(state);
             require(std::ranges::count(focused.items, Mark::Outline, &Item::mark) == 1, "missing focus outline");
-            stateFrame(focused);
             if (panel == Panel::Normal && hit.action == Action::Refresh && !mutations)
                 eraseFocused(focused, Mark::Refresh, hit.action);
             if (panel == Panel::Settings && hit.action == Action::Quit)
@@ -653,15 +683,16 @@ struct Matrix {
         for (int variant = 0; variant < 4; ++variant) {
             row.quota = saved;
             if (variant == 0) row.quota.fetchedEpoch = view.now - 901;
-            if (variant == 1) row.quota.error = "Offline";
+            if (variant == 1) row.quota.error = "Request timed out";
             if (variant >= 2) row.quota = {};
-            if (variant == 2) row.quota.error = "No connection";
+            if (variant == 2) row.quota.error = "Network error — check connection";
             const auto frame = sweep(panel, config, view);
-            if (variant == 2) label(frame, strip || compact ? L"!" : L"Quota unavailable");
+            if (variant == 2) label(frame, strip || compact ? L"!" : L"Network error — check connection");
             if (!strip && !compact)
                 label(frame, variant == 0 ? L"Stale · 15m" : variant == 3 ? L"Loading…" : L"Sync failed");
             if (variant < 3)
-                require(std::ranges::count_if(frame.items, dot) == (strip || compact ? 2 : 1), "sync dot missing");
+                require(std::ranges::count_if(frame.items, dot) == (strip || compact || variant ? 2 : 1),
+                        "sync dot missing");
             if (strip) {
                 auto rest = view;
                 rest.hovered = false;
@@ -669,6 +700,31 @@ struct Matrix {
             }
         }
         row.quota = saved;
+        if (!strip && !compact) {
+            auto& nested = config.rows.back().quota;
+            nested.error = "Open Antigravity Desktop to refresh";
+            const auto longReason = "Service error (HTTP 503) " + std::string(160, 'W');
+            for (bool cached : {true, false}) {
+                if (!cached) row.quota = {};
+                row.quota.error = longReason;
+                const auto frame = sweep(panel, config, view, {Action::Freshness, Action::Detail});
+                const auto& caption = label(frame, utf8ToWide(longReason));
+                const auto& wrapped = label(frame, utf8ToWide(nested.error));
+                TextMeasurer measure;
+                require(!caption.wrap && measure(caption).width > caption.rect.w && wrapped.wrap &&
+                            measure(wrapped, wrapped.rect.w).height <= wrapped.rect.h &&
+                            wrapped.rect.y + wrapped.rect.h <= frame.viewport.y + frame.viewport.h,
+                        "long failure uses native end trimming, two lines fit under the nested pool");
+                const auto& sync = target(frame, Action::Freshness);
+                require(sync.hit.tip == L"Show sync details", "sync hint");
+                verify(Panel::Banner, buildStatusLayout(sync.hit.tip, app, 320, 100));
+            }
+            row.quota = saved;
+            row.quota.error = "Request timed out";
+            verify(Panel::Banner, buildStatusLayout(freshnessDetail(config.rows, view), app, 320, 600));
+            row.quota = saved;
+            nested.error.clear();
+        }
         auto& pools = config.rows.back().quota.windows;
         pools = {{"Gemini Week", 26, 0}, {"Claude Week", 79, 0}};
         const auto noWarning = show(view);
@@ -890,9 +946,9 @@ struct Matrix {
         for (bool host : {false, true}) {
             std::printf("Pixel matrix %u DPI %s on %s: %zu actions, %u ink (%u disabled), %u quota cells, %u peer "
                         "comparisons, %u "
-                        "erasures + fades, minimum %.3f",
+                        "erasures + fades, minimum %.3f, sync text %.3f",
                         probe.dpi, app ? "Light" : "Dark", host ? "Light" : "Dark", tested.size(), ink, disabled,
-                        quotaChecks, pairs, mutations, minimum[host]);
+                        quotaChecks, pairs, mutations, minimum[host], syncMinimum[host]);
             for (size_t i = 0; i < frames.size(); ++i)
                 std::printf(" %s=%u", names[i], frames[i]);
             std::puts("");

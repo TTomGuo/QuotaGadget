@@ -8,11 +8,14 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Sync failures now distinguish sign-in, connectivity, timeout, rate limit, service and local data problems. A failed Codex CLI fallback preserves the original request error.
 - Increased contrast for toolbar icons, stale warnings and pressed remove and Quit controls. At 100% scaling the account grips, opacity knob, nested Claude icon, loading ellipsis, reset badge and confirmation checkmark are easier to see.
 - Windows and macOS now use the same Claude and Antigravity tints on the status strip and highlighted account rows.
 
 ### Added
 
+- Normal and the docked flyout show the reason beside each failed account and keep cached readings visible. Click the sync label for last-success times and retry guidance, or click an affected Compact account for its details. The tray summary prioritizes failed accounts.
+- The sync label has a pointing hand and a hover hint. Failed and stale labels highlight on hover or focus. On macOS, Tab and Shift+Tab now move between header controls and Return or Space activates one.
 - Windows builds check rendered controls at 96 and 192 DPI across app and desktop palettes, verify each expected quota value in its own row and compare layered and DirectComposition frames with offscreen rendering. The optional private-desktop test also checks Settings at 96 DPI and verifies drag movement and clamping over another window.
 
 ## [1.6.0] - 2026-12-17

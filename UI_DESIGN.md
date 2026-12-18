@@ -65,6 +65,9 @@ Every label or glyph must contribute at least eight pixels with contrast ≥ 1.2
 | --- | ---: | ---: | ---: | ---: |
 | All seven surfaces at 96 DPI | 4.630 | 4.575 | 4.544 | 5.129 |
 | All seven surfaces at 192 DPI | 4.901 | 4.575 | 4.549 | 5.136 |
+| Sync warnings and account failure captions at 96 and 192 DPI | 6.316 | 5.106 | 4.779 | 6.714 |
+
+The sync check covers resting, hovered, pressed and focused warnings, both cached and empty accounts, a two-line explanation below nested Claude and synthetic copy long enough to force an ellipsis.
 
 ### Base palette
 
@@ -120,6 +123,7 @@ The following `colors::Pair` tokens are opaque. The sample ratios use the raw to
 On measured menu glass the danger label is 6.29 / 9.16 and the warning expiry is 5.99 / 10.41.
 The amber `#9e4908` also reaches **4.53:1** on `#dcdddf`, the Light stress background used by the reset tests.
 The header darkens the Light failed and stale tokens to `#af1b38` and `#984307`, giving 6.63:1 and 6.41:1 on Normal glass.
+On the active pill, use `#9a1831` and `#853b07` in Light. In Dark, use `#ffc5c5` for failure and keep the amber stale token. Match the dot to the label.
 
 [Direct2D](src/ui/Renderer.cpp) and [Core Graphics](src/mac/RendererMac.mm) use the Claude silhouette as a mask for `#893116` / `#ffc7a3` (8.01 / 11.69 on the Windows Normal reference glass). Both draw the Antigravity gradient and apply a 40% black / white tint through its alpha mask. The [native tests](tests/RadialLayoutTests.cpp) check these marks on the status strip and on raised Settings rows. The pixel minima above are Windows measurements.
 
@@ -165,11 +169,11 @@ The raised row occludes the text below it. Windows draws three black spreads (4,
 
 [DirectWrite](src/ui/Renderer.cpp) uses **Segoe UI Variable Text**, regular or semibold, with tabular figures. Monospaced fields prefer **Cascadia Mono**, then **Consolas**, then the UI face.
 [Core Text](src/mac/RendererMac.mm) uses the AppKit system face (SF Pro on the target systems) with monospaced digits, or the system monospaced face when `Item::mono` is set. Keep native kerning.
-Measure and draw with the same font, size and weight. Single-line overflow trims at the end with an ellipsis. Only the status banner requests wrapping.
+Measure and draw with the same font, size and weight. Single-line overflow trims at the end with an ellipsis. Status banners and account failure captions can wrap.
 
 | Surface | Sizes in logical units |
 | --- | --- |
-| Normal and flyout | Provider and percentage 11.5 semibold. Email and tier 9.5, tier semibold. Period 10.5. Timer and sync 10. Reset count and expiry 9.5. Empty or unavailable text 11. |
+| Normal and flyout | Provider and percentage 11.5 semibold. Email and tier 9.5, tier semibold. Period and failure caption 10.5. Timer and sync 10. Reset count and expiry 9.5. Loading and missing pool text 11. |
 | Strips and badge | Percentage 11 semibold. Loading ellipsis 12 semibold in Primary. Badge 9 on card and 8.5 in strips, both semibold. |
 | Settings | Title 20 semibold. Account names 12 semibold. Preference labels and empty state 12. Controls, version, opacity and feedback 11. Installer-needed label 10. |
 | Quick Menu | Label 13.5. Header 12, semibold only for the first title. Trailing detail 11. |
@@ -198,6 +202,7 @@ Settings abbreviates an email to its local part unless another distinct address 
 | Metric rows | Two 16-high rows. Period x 55, width 18. Percentage x 74, width 34. Timer x 128, width 64. Align values and timers right. A single standard period is vertically centered. |
 | Saved resets | Add **20** for gap 6 and row 14. Reset mark x 55, size 10. Count x 69 with 123 available. Reserve the measured expiry up to 65 at right plus gap 4. In the sample, count width 57 and expiry width 62. |
 | Nested Claude | Add **47** for gap 7, inset hairline 1, gap 7 and a 32-high metric block. Center a 22 ring on the primary axis at x 17 with stroke 2.4 and icon 9. |
+| Sync failure | Use SecondaryText at x 55, width 137. A 5-wide rose dot at x 47 aligns to the first line. With no reading, use the existing 32-high body. With a cached reading, leave all metrics in place and add a 4-unit gap and a 16- or 32-high caption after the last row. |
 
 The reference height is `29 + (71 + 20) + 1 + 71 + 1 + (71 + 47) = 311`.
 A docked card follows the resting strip or menu bar button with a 6-unit gap. Windows tries below, then above, and clamps to the work area. AppKit centers below the button when the button has a valid on-screen frame.
@@ -258,7 +263,7 @@ Both long cards and Settings use `min(content height, max(94, view.maxHeight))`.
 For a regular menu row at the **440-DIP cap**, the text columns share `440 - 30 - 14 - 14 = 382`.
 Round the measured label and detail widths up. Reserve at least 1 for each. The detail can use at most `382 - min(label, 191)`.
 The label then takes the smaller of its measured width and the space left. Two long strings get 191 each. A short expiry keeps its full width and gives the label the remainder.
-A wrapped status line uses `max(18, ceil(measured height) + 2)`. Stop before the first line that cannot fit in full with bottom padding.
+A wrapped status line uses `max(18, ceil(measured height) + 2)`. An empty line separates failed accounts by 6. Stop before the first line that cannot fit in full with bottom padding.
 
 ## Quota and feedback semantics
 
@@ -284,21 +289,25 @@ A wrapped status line uses `max(18, ceil(measured height) + 2)`. Stop before the
 
 The header chooses the first applicable state in this order. A failed sync takes priority over stale data, then refreshing, loading, no accounts and finally the age of the oldest displayed sample.
 A missing sample epoch is stale for a populated row. Age 900 seconds is fresh and 901 is stale. Failed refreshes can retain the last reading with a separate error.
-Click the sync label for last-success times, errors and a retry hint when needed. A tray summary preserves complete quota tokens within 127 Windows UTF-16 units or the Mac host's 1,024-wide-character budget.
+
+- Show the provider's local explanation in each affected Normal or flyout account. Use two lines when the text needs them and the measured height fits within 30. Longer copy uses native end trimming. Keep the full reason in the details.
+- The sync label and its dot share a pointing hand and **Show sync details** hint. Hover or focus on **Sync failed** or **Stale** uses the header buttons' fill, 5-unit radius and pressed alpha. A healthy header keeps its original appearance.
+- Click the label for details. A failure banner lists only affected accounts, each with provider, available email, reason and last successful local time or **No successful sync yet**. Show **Select Refresh to retry** once at the end. A stale banner keeps the last-success times and retry hint.
+- Click a failed or stale Compact account for its details. Open the docked flyout to read the captions. The tray lists failed accounts first and puts each reason ahead of its cached values. Keep complete tokens within 127 Windows UTF-16 units or the Mac host's 1,024-wide-character budget.
 
 ## Interaction and accessibility
 
-Pair color with text, a mark or an explicit action. The focus ring supports keyboard navigation on Windows. The table describes implemented input handling only.
+Pair color with text, a mark or an explicit action. The focus ring marks the keyboard target on both platforms.
 
 | Context | Windows | macOS |
 | --- | --- | --- |
-| Hover | Highlight the target or reveal taskbar controls. No account hover card or custom hover tooltip. The tray keeps its shell summary. | No account hover card. AppKit still supplies control hints and the status-item summary. Hover alone never opens a status banner. |
+| Hover | Highlight the target or reveal taskbar controls. Only the sync label uses a delayed hint. The tray keeps its shell summary. | AppKit supplies the sync hint, other control hints and the status-item summary. Hover alone never opens a status banner. |
 | Floating Normal or Compact | Drag background (`Action::Surface`) or an account (`Action::Detail`). Movement must exceed 4 DIPs on either axis. Double-click either within the Gadget to switch views. | Same gesture with a 4-point threshold. Measure movement in screen space. |
 | Docked strip | The strip accepts the press without taking focus. Body slots and padding share one click target even when a refresh changes widths. Horizontal movement over 4 DIPs latches a drag. A click must end inside and within 4 horizontal DIPs of the press, even without a move event. Refresh and Float remain distinct. | Click the menu bar item to toggle. AppKit owns status-item placement. |
 | Flyout | Close with a second strip click, Esc, an outside press or confirmed external deactivation after activation. A delayed foreground handoff keeps the card open. Drag out to float at the drop point, or choose Float to return to the previous position. | Same docking choices. Outside-click dismissal waits through sign-in and active pointer tracking. |
 | Quick Menu | Right-click the widget, strip or notification icon. Choose on matching left release. Leaving a pressed entry cancels its press. Escape, outside clicks, lost capture or deactivation close the menu. A standalone menu also listens for outside presses while foreground is pending. | Right-click or Control-click the card or status item. Release on the pressed entry to select it. Outside monitors and deactivation close the menu. |
-| Focus | Tab or Shift+Tab steps through targets. Arrow keys move focus. Home and End select the first or last stop. Skip disabled controls and drag grips. Bring clipped focus into view. | The custom card and menu handle Escape. Windows focus traversal and activation shortcuts are specific to Windows. |
-| Activation | Enter or Space activates a button. A taskbar detail toggles the flyout. A Normal or flyout detail opens its menu. Compact detail has no keyboard activation. | Use the pointer to select controls. |
+| Focus | Tab or Shift+Tab steps through targets. Arrow keys move focus. Home and End select the first or last stop. Skip disabled controls and drag grips. Bring clipped focus into view. | Tab or Shift+Tab cycles through the Normal or flyout header. The custom card and menu handle Escape. |
+| Activation | Enter or Space activates a button. A taskbar detail toggles the flyout. A Normal or flyout detail opens its menu. A failed or stale Compact detail opens its sync banner. | Return or Space activates the focused header control. Click to select other controls. |
 | Menu keys | Up and Down wrap through actions. Home and End jump to the endpoints. Skip headers and dividers. Enter or Space chooses. Esc closes. | Esc closes. |
 | Reorder and remove | Drag a Settings grip. With a row or remove target focused, Alt+Up or Alt+Down moves the account and Delete removes it. Undo restores the last removal. | Drag a grip, click remove or use Undo. |
 | Preferences | Left and Right cycle the focused theme. On the slider they change opacity by 5 points or 1 with Shift. Home and End select 0 and 100. | Click a segment or drag the slider. Both hosts preview before committing. |

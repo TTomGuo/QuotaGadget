@@ -274,7 +274,9 @@ LRESULT GadgetWindow::inputMessage(HWND window, UINT msg, WPARAM wParam, LPARAM 
             GetCursorPos(&clientPoint);
             ScreenToClient(window, &clientPoint);
             const auto action = drawing.hit(dips(clientPoint.x, window), dips(clientPoint.y, window)).action;
-            SetCursor(LoadCursorW(nullptr, (moved || action == Action::ReorderAccount) ? IDC_SIZEALL : IDC_ARROW));
+            SetCursor(LoadCursorW(nullptr, (moved || action == Action::ReorderAccount) ? IDC_SIZEALL
+                                           : action == Action::Freshness               ? IDC_HAND
+                                                                                       : IDC_ARROW));
             return TRUE;
         }
         break;
@@ -344,6 +346,14 @@ LRESULT GadgetWindow::inputMessage(HWND window, UINT msg, WPARAM wParam, LPARAM 
         }
         if (!captured || captured == window) mouseMove(window, lParam);
         return 0;
+    case WM_MOUSEHOVER: {
+        // Re-hit queued hover notifications. A delayed hint must never replace explicit feedback.
+        const auto target = hit(lParam, window);
+        if (!captured && !statusWindow.visible() && !menu.visible() && target.action == Action::Freshness &&
+            state.hover.sameTarget(target))
+            showStatus(state.tooltip(target));
+        return 0;
+    }
     case WM_MOUSELEAVE: {
         const bool wasHovered = state.hovered;
         state.hovered = false;

@@ -99,13 +99,14 @@ namespace {
 using namespace provider;
 
 std::optional<std::string> codexRpc(const std::wstring& cli, const std::wstring& profile, CancelToken stop,
-                                    const wchar_t* arguments, decltype(RpcHandshake::next) next) {
+                                    const wchar_t* arguments, decltype(RpcHandshake::next) next,
+                                    uint64_t deadline = steadyMillis() + 20000) {
     const RpcHandshake handshake{R"({"id":1,"method":"initialize","params":{"clientInfo":)"
                                  R"({"name":"quota-gadget","title":null,"version":"1.0"},"capabilities":null}})",
                                  std::move(next)};
     return runHiddenProcess(cli, ProcessMode::Usage, profile,
                             {{L"CODEX_HOME", profile}, {L"OPENAI_API_KEY", L""}, {L"CODEX_API_KEY", L""}},
-                            arguments, stop, steadyMillis() + 20000, &handshake);
+                            arguments, stop, deadline, &handshake);
 }
 
 HttpReply codexUsageRequest(const Json& auth, CancelToken stop, OAuthRequest send, bool details) {
@@ -126,39 +127,83 @@ std::wstring checkedCodexPath(const AccountSpec& account, bool owned) {
     return path;
 }
 
-bool exchange(Json& auth, CancelToken stop, provider::OAuthRequest send) {
+constexpr auto expired = "Login expired — re-login";
+constexpr auto unexpected = "Unexpected response format";
+
+std::string responseError(const HttpReply& reply, bool refresh) {
+    const auto code = reply.status;
+    if (reply.failure == HttpFailure::Cancelled) return "Refresh cancelled";
+    if (reply.failure == HttpFailure::Timeout) return refresh ? "Token refresh timed out" : "Request timed out";
+    if (reply.failure == HttpFailure::InvalidResponse) return unexpected;
+    if (!code) return "Network error — check connection";
+    if (code == 401 || code == 403 || (refresh && code == 400)) return expired;
+    if (code == 429) return "Rate limited — try again later";
+    if (code >= 200 && code < 300) return reply.data.kind == Json::Object ? "" : unexpected;
+    const auto cause = refresh ? "Token refresh failed" : code >= 500 ? "Service error" : "Request failed";
+    return std::string(cause) + " (HTTP " + std::to_string(code) + ")";
+}
+
+std::string exchange(Json& auth, CancelToken stop, provider::OAuthRequest send) {
     Json tokens = auth["tokens"];
-    if (tokens["refresh_token"].stringView().empty()) return false;
+    if (tokens["refresh_token"].stringView().empty()) return expired;
     Json form = Json::object();
     form.setString("grant_type", "refresh_token");
     form.setString("client_id", "app_EMoamEEZ73f0CkXaXp7hrann");
     form.set("refresh_token", tokens["refresh_token"]);
     const auto res =
         send(L"auth.openai.com", L"/oauth/token", L"Content-Type: application/json", form.dump(), stop);
+    if (auto error = responseError(res, true); !error.empty()) return error;
     const auto& result = res.data;
-    if (!provider::visibleAscii(result["access_token"].stringView())) return false;
+    if (!provider::visibleAscii(result["access_token"].stringView())) return unexpected;
     tokens.set("access_token", result["access_token"]);
     if (!result["refresh_token"].stringView().empty()) tokens.set("refresh_token", result["refresh_token"]);
     if (result["id_token"].kind == Json::String) tokens.set("id_token", result["id_token"]);
     auth.setString("last_refresh", formatIsoTimestamp(nowEpochSeconds()));
     auth.set("tokens", std::move(tokens));
-    return true;
+    return {};
 }
 } // namespace
 
 AccountQuota provider::fetchOAuth(const AccountSpec& account, const std::wstring& home, CancelToken stop,
-                                  OAuthRequest send) {
+                                  OAuthRequest send, decltype(&fetchCodexCli) fallback) try {
     const bool owned = ownedProfilePath(home, account.profileDir);
     const auto path = checkedCodexPath(account, owned);
     if (path.empty()) return failed("Invalid profile");
     if (!fileExists(path)) return failed("Sign in to load quota");
     const auto original = readFileBytes(path);
     auto auth = Json::parseFileBytes(original);
-    auto response = codexUsageRequest(auth, stop, send, false);
-    // A default profile belongs to the user's CLI. Recheck an owned path and reread the bytes after
-    // exchange so a login that completed during the request takes precedence over our refresh.
-    if (response.status == 401 && owned && !stop.stop_requested()) {
-        if (!exchange(auth, stop, send)) return failed("Login expired — re-login");
+    // A failed CLI probe must never obscure a more specific primary failure. A profile with only
+    // an account ID can still use app-server, in which case the CLI is the sole diagnostic source.
+    const auto tryCli = [&](AccountQuota primary, bool cliOnly = false) {
+        if (owned && fallback && !stop.stop_requested()) {
+            try {
+                if (auto quota = fallback(account, home, stop); quota && (cliOnly || !quota->windows.empty()))
+                    return std::move(*quota);
+            } catch (const std::exception&) {
+                // A changed profile or invalid CLI response leaves the original reason intact.
+            }
+        }
+        return primary;
+    };
+    HttpReply response;
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        if (stop.stop_requested()) return failed("Refresh cancelled");
+        const auto& tokens = auth["tokens"];
+        const auto& id = tokens["account_id"];
+        const auto& access = tokens["access_token"];
+        if (auth.kind != Json::Object || (tokens.kind != Json::Null && tokens.kind != Json::Object) ||
+            (id.kind != Json::Null && id.kind != Json::String) ||
+            (access.kind != Json::Null && access.kind != Json::String))
+            return failed("Invalid profile");
+        if (id.stringView().empty()) return failed("Sign in to load quota");
+        if (!visibleAscii(id.stringView())) return failed("Invalid profile");
+        if (access.stringView().empty()) return tryCli(failed("Sign in to load quota"), true);
+        if (!visibleAscii(access.stringView())) return failed("Invalid profile");
+        response = codexUsageRequest(auth, stop, send, false);
+        if (attempt || response.status != 401 || !owned || stop.stop_requested()) break;
+        // Revalidate an intervening sign-in on the retry. The user's default profile is read-only.
+        if (auto error = exchange(auth, stop, send); !error.empty()) return failed(std::move(error));
+        if (stop.stop_requested()) return failed("Refresh cancelled");
         if (!ownedProfilePath(home, account.profileDir) || !isSafeIsolatedPath(path))
             return failed("Invalid profile");
         const auto current = readFileBytes(path);
@@ -166,16 +211,22 @@ AccountQuota provider::fetchOAuth(const AccountSpec& account, const std::wstring
             writeFileAtomic(path, auth.dump());
         else
             auth = Json::parseFileBytes(current);
-        response = codexUsageRequest(auth, stop, send, false);
     }
-    if (response.status == 401) return failed("Login expired — re-login");
-    if (response.status == 429) return failed("Rate limited — try again later");
-    if (response.data.kind != Json::Object) return failed("Check login or connection");
+    if (auto error = responseError(response, false); !error.empty()) {
+        if (response.status == 401 || response.status == 403 || response.status == 429 ||
+            response.failure == HttpFailure::Cancelled)
+            return failed(std::move(error));
+        return tryCli(failed(std::move(error)));
+    }
     auto quota = provider::parseUsage(account.provider, response.data);
+    if (quota.windows.empty()) return tryCli(std::move(quota));
     if (quota.savedResets > 0 && !stop.stop_requested())
         readCredits(quota, codexUsageRequest(auth, stop, send, true).data, false);
     readCodexIdentity(auth, quota);
     return quota;
+} catch (const std::exception&) {
+
+    return failed("Invalid profile");
 }
 
 std::string provider::localCodexEmail(const AccountSpec& account, const std::wstring& home) {
@@ -193,23 +244,28 @@ std::optional<AccountQuota> provider::fetchCodexCli(const AccountSpec& account, 
     if (!isSafeIsolatedPath(path) || !fileExists(path)) return {};
     const auto auth = readJsonFile(path);
     const auto expectedAccount = auth["tokens"]["account_id"].stringView();
-    if (expectedAccount.empty()) return {};
+    if (!visibleAscii(expectedAccount)) return {};
 
-    const auto result =
-        codexRpc(findProviderCli(ProviderKind::Codex), account.profileDir, stop, L"app-server --listen stdio://",
-                 [](const Json&, const std::wstring&) -> std::optional<std::string> {
-                     return "{\"method\":\"initialized\"}\n{\"id\":2,\"method\":\"account/rateLimits/read\"}";
-                 });
-    if (!result || stop.stop_requested()) return {};
+    const auto cli = findProviderCli(ProviderKind::Codex);
+    if (cli.empty()) return failed("codex CLI not found");
+    const auto deadline = steadyMillis() + 20000;
+    const auto result = codexRpc(
+        cli, account.profileDir, stop, L"app-server --listen stdio://",
+        [](const Json&, const std::wstring&) -> std::optional<std::string> {
+            return "{\"method\":\"initialized\"}\n{\"id\":2,\"method\":\"account/rateLimits/read\"}";
+        },
+        deadline);
+    if (stop.stop_requested()) return {};
+    if (!result) return failed(steadyMillis() >= deadline ? "codex CLI timed out" : "Check codex CLI login");
     const auto json = Json::parse(*result);
     const auto reportedAccount = json["accountId"].stringView();
-    if (!reportedAccount.empty() && reportedAccount != expectedAccount) return {};
+    if (!reportedAccount.empty() && reportedAccount != expectedAccount) return failed("Check codex CLI login");
 
     const auto& metered = json["rateLimitsByLimitId"]["codex"];
     const auto& limits = metered.kind == Json::Object ? metered : json["rateLimits"];
     AccountQuota quota;
     readWindows(quota, limits, true);
-    if (quota.windows.empty()) return {};
+    if (quota.windows.empty()) return failed("No quota windows returned");
     orderQuotaWindows(quota);
     readCodexIdentity(auth, quota);
     if (quota.tier.empty()) quota.tier = normalizePlan(limits["planType"].stringView());

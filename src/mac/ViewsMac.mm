@@ -167,6 +167,37 @@ Layout cardLayout(const AppConfig& config, const View& state) {
     float grab;
 }
 
+- (void)keyDown:(NSEvent*)event {
+    auto owner = app;
+    auto& state = owner->model->view;
+    if (!trackingPress && state.face == Face::Gadget && !owner->model->config.isCompact()) {
+        if (event.keyCode == 48) {
+            // Follow the shared header's hit order, including Float in a docked flyout.
+            const bool backwards = event.modifierFlags & NSEventModifierFlagShift;
+            Hit adjacent, previous;
+            bool next = state.focus.action == Action::Surface;
+            for (const auto& region : drawing->regions) {
+                if (region.clipped || region.hit.action == Action::Disabled) continue;
+                if (backwards && state.focus.sameTarget(region.hit)) adjacent = previous;
+                if (!backwards && next) adjacent = region.hit;
+                next = state.focus.sameTarget(region.hit);
+                previous = region.hit;
+            }
+            state.focus = adjacent.action != Action::Surface ? adjacent
+                          : backwards                        ? previous
+                                                             : drawing->regions.front().hit;
+            [owner hideStatus];
+            [owner arrange];
+            return;
+        }
+        if ((event.keyCode == 36 || event.keyCode == 49) && state.focus.action != Action::Surface) {
+            [owner activate:state.focus];
+            return;
+        }
+    }
+    [super keyDown:event];
+}
+
 - (void)mouseMoved:(NSEvent*)event {
     [app pointerChangedAt:[self.window convertPointToScreen:event.locationInWindow]];
 }
@@ -188,6 +219,7 @@ Layout cardLayout(const AppConfig& config, const View& state) {
         return;
     }
     [self.window makeFirstResponder:self];
+    owner->model->view.focus = {};
     trackingPress = true;
     moved = false;
     start = [self.window convertPointToScreen:event.locationInWindow];
@@ -276,6 +308,7 @@ Layout cardLayout(const AppConfig& config, const View& state) {
 - (void)cancelOperation:(id)sender {
     (void)sender;
     auto owner = app;
+    owner->model->view.focus = {};
     if (moved) [self.window setFrameOrigin:originAtPress];
     if (pressed.action == Action::SetOpacity) owner->model->finishOpacity(false);
     if (owner->model->view.reorder.dragging()) {

@@ -9,7 +9,7 @@
 namespace qg {
 
 bool trackMouse(HWND window, DWORD flags) {
-    TRACKMOUSEEVENT track{sizeof(track), flags, window, 0};
+    TRACKMOUSEEVENT track{sizeof(track), flags, window, HOVER_DEFAULT};
     return TrackMouseEvent(&track) != FALSE;
 }
 

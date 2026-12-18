@@ -882,7 +882,8 @@ void freshnessTests() {
             quota.error = "Network offline";
             const auto failed = makeLayout(config, view);
             warning(failed, L"Sync failed");
-            require(stableControls(failed) && failed.height == normal.height &&
+            require(std::ranges::equal(std::span(normal.regions).first(5), std::span(failed.regions).first(5)) &&
+                        failed.height == normal.height + 20 && textItem(failed, L"Network offline").rect.x == 55 &&
                         formatTraySummary(config.rows, 127, view.now).starts_with(L"Sync failed"),
                     "failure is immediate and stable");
             const auto detail = freshnessDetail(config.rows, view);
@@ -941,7 +942,7 @@ void freshnessTests() {
         quota.error = "offline";
         textItem(makeLayout(config, view), L"!");
         config.style = DisplayStyle::Normal;
-        textItem(makeLayout(config, view), L"Quota unavailable");
+        textItem(makeLayout(config, view), L"offline");
     }
 }
 

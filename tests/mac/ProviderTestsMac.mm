@@ -47,6 +47,8 @@ void testClaudeDesktop(const std::wstring& root) {
             "add Desktop before it records usage");
     require(fetchQuota(account, root, false, {}).error == "Open Claude Desktop to refresh",
             "guide the user to open Claude Desktop for its first sample");
+    writeFileAtomic(history, "<html>secret-cookie</html>");
+    require(fetchQuota(account, root, false, {}).error == "Claude data unreadable", "corrupt Desktop history");
 
     writeFileAtomic(joinPath(root, L".claude.json"), R"({"oauthAccount":{"emailAddress":"local@example.test"}})");
     const auto sample = [&](int64_t age) {

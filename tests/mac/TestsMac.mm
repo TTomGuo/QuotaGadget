@@ -153,9 +153,40 @@ void checkToolbarPointer(WidgetTestMacApp* app) {
     auto card = (NSView*)app->card;
     auto bar = card;
     const auto detail = actionPoint(app->layout, Action::Detail);
-    click(card, actionPoint(app->layout, Action::Freshness));
+    const auto freshness = actionPoint(app->layout, Action::Freshness);
+    auto& quota = app->model->config.rows.front().quota;
+    quota.error = "Request timed out";
     [app arrange];
-    require(app->statusPanel.visible, "a layout tick preserves explicit sync feedback");
+    hover(card, freshness);
+    require([card.toolTip isEqualToString:@"Show sync details"] &&
+                NSCursor.currentCursor == NSCursor.pointingHandCursor && !app->statusPanel.visible,
+            "sync hover offers a native hint and pointing hand");
+    const auto key = [&](unsigned short code, NSString* characters) {
+        [card keyDown:[NSEvent keyEventWithType:NSEventTypeKeyDown
+                                             location:NSZeroPoint
+                                        modifierFlags:0
+                                            timestamp:0
+                                         windowNumber:card.window.windowNumber
+                                              context:nil
+                                           characters:characters
+                          charactersIgnoringModifiers:characters
+                                            isARepeat:NO
+                                              keyCode:code]];
+    };
+    key(48, @"\t");
+    require(app->model->view.focus.action == Action::Freshness && !app->statusPanel.visible,
+            "Tab focuses sync without opening a banner");
+    key(36, @"\r");
+    require(app->statusPanel.visible, "Return opens sync diagnostics");
+    key(48, @"\t");
+    require(app->model->view.focus.action == Action::Refresh && !app->statusPanel.visible,
+            "next Tab dismisses the banner and focuses Refresh");
+    click(card, freshness);
+    [app arrange];
+    require(app->statusPanel.visible && std::ranges::find(app->statusLayout.items, L"Request timed out",
+                                                          &Item::text) != app->statusLayout.items.end(),
+            "a layout tick preserves explicit sync feedback");
+    quota.error.clear();
     hover(card, detail);
     if (app->statusPanel.visible || NSCursor.currentCursor != NSCursor.arrowCursor)
         throw std::runtime_error("account hover must keep the pinned header with an arrow cursor");
@@ -198,6 +229,12 @@ void checkToolbarPointer(WidgetTestMacApp* app) {
     hover(card, actionPoint(app->layout, Action::Detail));
     if (app->statusPanel.visible || card.toolTip || app->model->view.hoveredRow() != 0)
         throw std::runtime_error("Compact account hover must highlight the row without opening a panel");
+    quota.error = "Request timed out";
+    [app arrange];
+    click(card, actionPoint(app->layout, Action::Detail));
+    require(app->statusPanel.visible && app->model->config.isCompact(), "Compact click opens sync diagnostics");
+    quota.error.clear();
+    [app arrange];
     hover(card, refresh);
     if (![card.toolTip isEqualToString:@"Refresh"] || app->statusPanel.visible ||
         NSCursor.currentCursor != NSCursor.arrowCursor)

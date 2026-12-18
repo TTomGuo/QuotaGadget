@@ -470,7 +470,13 @@ void cacheCompatibility() {
             "sample ages span the signed clock endpoints without wrapping");
     extreme.fetchedEpoch = INT64_MAX;
     require(!isQuotaStale(extreme, INT64_MIN), "a future sample has zero elapsed time");
+    settings.rows[0].quota.error = "Authorization: Bearer secret-access Cookie: secret-cookie <html>raw</html>";
+    settings.rows[0].quota.codexAccountId = "secret-id";
     saveCacheFile(path, settings);
+    const auto bytes = readFileBytes(path);
+    require(bytes.find("secret-") == bytes.npos && bytes.find("Authorization") == bytes.npos &&
+                bytes.find("<html>") == bytes.npos,
+            "transient errors and live IDs never enter the cache");
     auto written = Json::parse(readFileBytes(path));
     require(written.items()[0]["Account"]["Provider"].number(-1) == 2 &&
                 written.items()[0]["Account"]["ProfileDir"].kind == Json::String,

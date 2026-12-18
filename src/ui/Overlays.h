@@ -10,7 +10,7 @@ namespace test {
 void routedTaskbarInput();
 }
 
-// Arm or cancel leave reporting for a borrowed HWND. A failed request cannot establish tracking.
+// Arm or cancel hover/leave reporting for a borrowed HWND. A failed request cannot establish tracking.
 bool trackMouse(HWND window, DWORD flags);
 
 // GWLP_USERDATA borrows the derived object. The base destructor disconnects dispatch before HWND teardown.

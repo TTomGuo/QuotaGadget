@@ -81,7 +81,7 @@ stateDiagram-v2
 ```
 
 - Match by `AccountSpec` (provider and profile), independent of row index. A pending automatic fetch can acquire one `repeatManual` follow-up. Another request against a manual fetch adds no work.
-- An ordinary failure records an error on the previous snapshot. Its windows remain visible. If both emails are known and differ, replace the snapshot even when the new one has no windows. This prevents old readings following a changed identity.
+- An ordinary failure records a local reason on the previous snapshot. Its windows remain visible and `canUseSavedReset` stays false until a successful refresh clears the error. If both emails are known and differ, replace the snapshot even when the new one has no windows. This prevents old readings following a changed identity.
 - A successful result with windows and no sample timestamp takes the completion time. The cache writer skips undated or empty snapshots. `WorkerEffects::fetch` borrows the completed task, so the host must consume it before that result leaves scope.
 - `View::now` is a Unix-seconds snapshot. Zero disables aging of positive timestamps and filtering of future resets. A missing fetch time is stale even with no clock. The elapsed-age test is strictly greater than 900 seconds.
 - Use `steadyMillis()` for process deadlines and reorder animation. A wall-clock adjustment can affect age labels and scheduled checks without changing drag interpolation.
@@ -118,6 +118,8 @@ The per-user installation target is `%LOCALAPPDATA%\Programs\QuotaGadget\QuotaGa
 - [Taskbar.cpp](src/platform/Taskbar.cpp) clamps the offset with room for expanded controls. A horizontal Explorer tray can host a layered child. Child coordinates subtract the tray origin. A vertical tray, missing tray, failed attachment or initial child paint failure uses a topmost popup in screen pixels. The fallback hides for a hidden tray or covering fullscreen window. `TaskbarCreated` resets the failed-attachment record and restores shell registration.
 - The strip returns `MA_NOACTIVATE` on every pointer press and leaves keyboard focus alone. This avoids activating `Shell_TrayWnd` through its child. The raw hit identifies the account for hover, menus and dragging. The two body hits map to `ToggleFlyout` before comparing action and index. Moving more than 4 horizontal DIPs latches a drag. A body click also requires an in-bounds release within 4 horizontal DIPs of the original screen position, even if Windows coalesces the move. Refresh and Float retain separate targets. The flyout anchors against the resting width even when the strip expands.
 - [GadgetWindow.cpp](src/ui/GadgetWindow.cpp) separates activation from dismissal. On opening, show the card, request foreground once and restore keyboard focus if thread-active. Record actual foreground acquisition on show or activation. Only a subsequent `WA_INACTIVE` to another window can dismiss, excluding null, the card, strip, tray and Quick Menu. The 500 ms timer only synchronizes the strip.
+- The fallback checks fullscreen coverage through the same foreground source as the activation path. Windows supplies the foreground HWND in production. The private tray tests supply their simulated peer.
+- The header's `Action::Freshness` uses `IDC_HAND` and `TME_HOVER`. Recheck the target before showing the delayed hint in the nonactivating status window. A queued hint cannot replace an open menu or explicit feedback. Click or keyboard activation opens the shared `freshnessDetail` banner. In Compact, a failed or stale account opens its own details.
 - A visible docked card, docked Settings and any Quick Menu share one temporary `WH_MOUSE_LL` listener. It excludes only visible card, strip and menu bounds, posts the session number for an outside press and passes the input onward. A new opening invalidates stale posts. A gesture or sign-in protects the card. Closing the last surface releases the hook and clears its borrowed owner, including external hide and destruction.
 - The listener can dismiss without foreground ownership. Hook installation can fail, and [Windows can silently remove a timed-out hook](https://learn.microsoft.com/en-us/windows/win32/winmsg/lowlevelmouseproc). A visible flyout retries a failed install on its next layout. Until the listener works, outside presses can be missed. A second strip click, a delivered Escape and confirmed external deactivation still work. A menu that gets neither foreground nor a listener closes immediately.
 - `SystemUsesLightTheme` selects the transparent strip and notification icon. `AppsUseLightTheme` supplies the System choice for every app-owned surface, including both Quick Menus. Explicit Light or Dark overrides that choice in every display mode. `WM_SETTINGCHANGE` and `WM_THEMECHANGED` refresh visible overlays and their DWM chrome in place, preserving menu selection, confirmation stage, capture and status text.
@@ -137,6 +139,7 @@ The flyout is a borderless `NSPanel` with an `NSVisualEffectView`. Its anchor is
 [RendererMac.mm](src/mac/RendererMac.mm) uses Core Text for measurement and Core Graphics for drawing. The full-color 2× menu bar bitmap follows the status button’s `effectiveAppearance`. The card, menu and banner inherit the application appearance in System mode or share the selected Light or Dark appearance. Tracked views and system color notifications schedule a layout pass. A visible menu reuses its rows and selection, and the banner keeps its message.
 [OverlaysMac.mm](src/mac/OverlaysMac.mm) pairs local and global click monitors while a menu or docked panel needs outside dismissal.
 `pointerChangedAt:` calls `hideStatus` for actual pointer activity. Explicit dismissal, hiding and deactivation also clear feedback. `arrange` calls `updatePointerAt:` directly, so a timer or completion cannot erase a stationary pointer's status banner. AppKit control hints and the status-item summary have separate lifetimes.
+The sync label uses the shared hint with AppKit's pointing hand. Tab and Shift+Tab follow the header's enabled hit regions in Normal and the flyout. Return and Space dispatch the same action as a click.
 
 ## Local state and trust boundaries
 
@@ -159,11 +162,17 @@ Each file has its own commit point. A settings write can succeed even if a subse
 
 ### Provider inputs
 
+[HttpReply](src/platform/Http.h) carries a numeric HTTP status, parsed data and a typed failure. [WinHTTP](src/platform/Http.cpp) and [NSURLSession](src/mac/HttpMac.mm) separate timeouts, other network errors, cancellation and invalid responses. They discard non-2xx bodies. A malformed or oversized success yields no usable document. Build display errors from local text and numeric statuses only. Keep credentials, headers, response bodies, CLI output and exception text out of feedback and cache records.
+
 | Adapter | Authority and fallback |
 | --- | --- |
 | [Codex](src/providers/CodexProvider.cpp) | Read `auth.json` from the default `.codex` home or a validated owned profile. Query usage and reset details over HTTPS at `chatgpt.com`. Only an owned profile can exchange an expired credential at `auth.openai.com` and rewrite it. Reread the original bytes after exchange to respect an intervening login. Only owned profiles can use the CLI quota fallback for unavailable usage or transport. A final authentication rejection or rate limit ends that fetch. |
 | [Claude](src/providers/ClaudeProvider.cpp) | Read `plan-usage-history.json` from Claude Desktop data directories. Versions 1 and 2 require a newest sample with an organization and usable quota fields. Sample timestamps are milliseconds. Reject skew over 60 seconds into the future or data over two hours old. [ProviderCommon.cpp](src/providers/ProviderCommon.cpp) may read `oauthAccount.emailAddress` in `.claude.json` for display. No Claude CLI, OAuth request, token lookup or Keychain access. |
 | [Antigravity](src/providers/AntigravityProvider.cpp) | Inspect local `hub_*.json` records, validate process, port and CSRF data, then query the loopback daemon at `127.0.0.1`. A recognized reply is authoritative even with no windows. Otherwise use `agy` if available. The CLI tier cache is keyed by email, lasts up to six hours and can be bypassed by a manual refresh. |
+
+- Codex can exchange once on an owned profile's first 401. Exchange errors identify token refresh. A final 401, 403 or 429 skips the CLI. A failed CLI probe preserves a specific usage error. If an owned profile has only an account ID, the CLI can report its own missing executable, timeout or login problem.
+- Claude distinguishes absent or old history, unreadable data and missing quota fields. An explicitly empty organization suggests checking the Desktop login. No network call is needed to make that distinction.
+- Antigravity tracks the best evidence across both RPC methods, ports and live hubs. Report authentication, HTTP or RPC failures before a generic port error. A missing daemon and CLI prompt the user to open Desktop.
 
 A **saved reset** needs separate authorization. `selectResetRow` snapshots account, email and live ID. Both selection and confirmation recheck eligibility, active expiries and in-flight work.
 Under the Codex gate, `consumeCodexReset` checks a nonempty matching on-disk account ID before CLI launch and again during the handshake. One request carries a fresh idempotency key. A confirmed reset or already-redeemed response triggers a manual refresh. An ambiguous outcome asks the user to refresh instead of spending a second credit.
@@ -217,6 +226,7 @@ bash build/build-mac.sh --render-previews obj/mac-previews
 
 - [Tests.cpp](tests/Tests.cpp) runs 37 Windows groups against the same shared objects as the app. [WindowChromeTests.cpp](tests/WindowChromeTests.cpp) creates real HWNDs under a private tray parent and simulates foreground denial and split themes. Its standard group dispatches mouse data through the hook callback and the native queue without sending input to other apps. Keep the desktop quiet during the separate foreground, capture and z-order assertions.
 - [PixelLegibilityTests.cpp](tests/PixelLegibilityTests.cpp) maps each `Action` and requires every ID to be exercised in each app and host palette. An exhaustive switch catches new enum members. Each control must own the expected label or glyph. Drag grips are pointer-only, keyboard reordering uses the row, and the two toggle gestures use existing hit regions. Disabled commands ignore presses. The Quick Menu uses one highlight for hover, held press and keyboard selection. [UI design](UI_DESIGN.md#measurement-reference) describes the ink tests.
+- At 96 and 192 DPI the pixel matrix checks failed and stale sync labels in every interaction state. It binds cached, uncached, wrapped and trimmed reasons to the correct account and viewport. Live checks exercise the cursor, delayed hint, activation, banner, focus and flyout with failed rows.
 - [PixelReadback.cpp](tests/PixelReadback.cpp) paints every scene through real `Surface` instances. It compares every premultiplied BGRA byte in the layered DIB and presented DXGI buffer against fresh WIC and offscreen DXGI renders. It rejects silent fallback, invalid premultiplication and single-bit corruption. A separate analytic scene checks source-over ordering and clip boundaries, including the first draw after the clip ends.
 - Run `obj\stage\obj\QuotaGadgetTests.exe --taskbar-input` separately in an unlocked interactive session. It switches briefly to a private desktop, starts an isolated widget with a separate-process tray and foreground peer, and routes real input through Windows. A thread-local activation veto exercises denied menu handoffs. Both the attached child and topmost fallback must move beyond the drag latch over the peer, clamp at the placement margin and return before release.
 - The controller puts the suspended input child in a kill-on-close Job Object before resuming it. The isolated release inherits membership. Closing the controller's only job handle ends any surviving descendants. The watchdog allows 40 seconds and restores the original desktop and cursor if the session stayed on the private desktop.
@@ -234,14 +244,14 @@ $env:QUOTAGADGET_TEST_PROOFS = "$PWD\obj\live-proofs"
 
 ### Golden preview comparison
 
-Use the same Windows graphics stack, fonts, locale and fixtures for both builds. The Windows set contains 304 PNGs, including twelve 192-DPI app surfaces on the opposite desktop palette.
+Use the same Windows graphics stack, fonts, locale and fixtures for both builds. The Windows set contains 336 PNGs, including 32 sync diagnostics and twelve 192-DPI app surfaces on the opposite desktop palette.
 The build's required-file check is a smoke test. Compare the complete name sets and all file contents in two separate render directories.
 The following PowerShell 7 example assumes a retained reference under `obj\reference` and new output in `obj\previews`.
 
 ```powershell
 $before = @(Get-ChildItem -LiteralPath obj\reference -File -Filter *.png | Sort-Object Name)
 $after = @(Get-ChildItem -LiteralPath obj\previews -File -Filter *.png | Sort-Object Name)
-if ($before.Count -ne 304 -or $after.Count -ne $before.Count) { throw 'Preview count changed' }
+if ($before.Count -ne 336 -or $after.Count -ne $before.Count) { throw 'Preview count changed' }
 for ($i = 0; $i -lt $before.Count; $i++) {
     $a = $before[$i]
     $b = $after[$i]

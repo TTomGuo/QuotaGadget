@@ -9,25 +9,32 @@
 
 namespace qg {
 
+// No OS messages or remote error text cross the transport boundary.
+enum class HttpFailure { None, Network, Timeout, InvalidResponse, Cancelled };
+
 // Status zero means no usable reply. Non-2xx responses keep the HTTP status and carry null data.
 struct HttpReply {
     unsigned long status{};
     Json data;
+    HttpFailure failure{};
 };
 
-// Owns the received bytes or the final HEAD URL. Malformed JSON on a successful status maps to
-// an empty HttpReply rather than exposing a partially parsed document.
+// Owns the received bytes or the final HEAD URL. A failed download never exposes partial bytes.
 struct RawHttpReply {
     unsigned long status{};
     std::string body;
     std::string finalUrl{};
+    HttpFailure failure{};
+
+    static RawHttpReply failed(HttpFailure cause) { return {0, {}, {}, cause}; }
 
     HttpReply json() const {
+        if (!status) return {0, {}, failure == HttpFailure::None ? HttpFailure::Network : failure};
         if (status < 200 || status >= 300) return {status, {}};
         try {
             return {status, Json::parse(body)};
         } catch (const std::exception&) {
-            return {};
+            return {0, {}, HttpFailure::InvalidResponse};
         }
     }
 };
