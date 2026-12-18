@@ -12,8 +12,8 @@ namespace qg {
 [[noreturn]] void fail(const char* message);
 
 // The updater compares bare SemVer. The Settings label includes the display-only v prefix.
-inline constexpr std::string_view appVersion = "1.6.0";
-inline constexpr std::wstring_view appVersionWide = L"v1.6.0";
+inline constexpr std::string_view appVersion = "1.6.1";
+inline constexpr std::wstring_view appVersionWide = L"v1.6.1";
 
 // A backwards clock jump has no elapsed time. Unsigned subtraction can represent the full
 // distance between two ordered signed timestamps, including a span across the Unix epoch.
