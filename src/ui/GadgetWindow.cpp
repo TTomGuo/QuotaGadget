@@ -488,7 +488,8 @@ void GadgetWindow::refresh(bool manual) {
 void GadgetWindow::scheduleAppUpdate() {
     KillTimer(hwnd, appUpdateTimer);
     if (!model.options.isolated && model.config.autoUpdateApp && !model.view.updatingApp) {
-        const auto seconds = std::clamp<int64_t>(model.appDue - nowEpochSeconds(), 1, appUpdate::interval);
+        const auto seconds =
+            std::clamp<uint64_t>(elapsedSeconds(model.appDue, nowEpochSeconds()), 1, appUpdate::interval);
         SetTimer(hwnd, appUpdateTimer, static_cast<UINT>(seconds * 1000), nullptr);
     }
 }

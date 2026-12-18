@@ -3,6 +3,7 @@
 
 #include "ProviderCommon.h"
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <exception>
 #include <ranges>
@@ -45,10 +46,17 @@ std::string address(const Json& json) {
 }
 
 int64_t integer(const Json& json, int64_t max) {
+    if (json.kind != Json::Number) return -1;
+    // Plain integer tokens retain their full precision even above 2^53.
+    const auto* end = json.value.data() + json.value.size();
+    int64_t result;
+    const auto parsed = std::from_chars(json.value.data(), end, result);
+    if (parsed.ptr == end) return parsed.ec == std::errc{} && result >= 0 && result <= max ? result : -1;
+    // Decimal and exponent spellings still accept integral values. The first unsafe cast is 2^63.
     const double value = json.number(-1);
-    return value >= 0 && value <= static_cast<double>(max) && std::floor(value) == value
-               ? static_cast<int64_t>(value)
-               : -1;
+    if (value < 0 || value >= 0x1p63 || std::floor(value) != value) return -1;
+    result = static_cast<int64_t>(value);
+    return result <= max ? result : -1;
 }
 
 void addPercent(AccountQuota& quota, std::string_view name, const Json& usage, int64_t reset) {

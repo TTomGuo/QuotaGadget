@@ -13,21 +13,23 @@ AccountQuota historySample(const Json& history, int64_t now) {
     if (version == 1 || version == 2)
         for (auto& candidate : history["samples"].items()) {
             auto timestamp = candidate["t"].number(-1);
-            if (timestamp > newest) {
+            if (timestamp >= 0 && timestamp > newest) {
                 newest = timestamp;
                 sample = &candidate;
             }
         }
     // Desktop timestamps are milliseconds. Allow 60 seconds of positive clock skew and require an organization.
-    if (!sample || newest / 1000 > static_cast<double>(now + 60) || (*sample)["org"].stringView().empty())
+    const double seconds = newest / 1000;
+    if (!sample || seconds >= 0x1p63 || seconds > static_cast<double>(afterSeconds(now, 60)) ||
+        (*sample)["org"].stringView().empty())
         return failed("Quota unavailable");
     AccountQuota quota;
     addPercent(quota, "5h", (*sample)["u"]["fh"], 0);
     addPercent(quota, "Week", (*sample)["u"]["sd"], 0);
     if (quota.windows.empty()) return failed("Quota unavailable");
-    quota.fetchedEpoch = static_cast<int64_t>(newest / 1000);
+    quota.fetchedEpoch = static_cast<int64_t>(seconds);
     // After two hours Desktop must supply a new observation. This cutoff is separate from the UI stale badge.
-    if (now - quota.fetchedEpoch > 7200) {
+    if (elapsedSeconds(now, quota.fetchedEpoch) > 7200) {
         quota.windows.clear();
         quota.error = "Open Claude Desktop to refresh";
     }

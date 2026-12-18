@@ -459,6 +459,10 @@ void appUpdates() {
     require(initialDue(now, now, now + 120) == now + 120 && initialDue(now, now, now - 60) == now + 10 &&
                 initialDue(now, now, now + 7200) == now + 3600,
             "startup bounds the persisted retry deadline");
+    require(initialDue(INT64_MAX, 0, 0) == INT64_MAX && initialDue(INT64_MAX - 5, INT64_MAX - 5, 0) == INT64_MAX &&
+                initialDue(INT64_MAX - 100, INT64_MIN, 0) == INT64_MAX - 90 &&
+                initialDue(INT64_MAX - 100, INT64_MIN, INT64_MAX) == INT64_MAX,
+            "automatic update deadlines saturate across clock jumps and near the last second");
 
     Fixture fixture;
     AppModel model(fixture.options);

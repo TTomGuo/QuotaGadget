@@ -225,9 +225,10 @@ int compareSemVer(std::string_view leftVersion, std::string_view rightVersion) {
 }
 
 int64_t initialDue(int64_t now, int64_t lastCheck, int64_t retry) {
-    if (retry) return std::clamp(retry, now + startupDelay, now + retryInterval);
-    if (!lastCheck || lastCheck > now || now - lastCheck >= interval) return now + startupDelay;
-    return lastCheck + interval;
+    const auto first = afterSeconds(now, startupDelay);
+    if (retry) return std::clamp(retry, first, afterSeconds(now, retryInterval));
+    if (!lastCheck || lastCheck > now || elapsedSeconds(now, lastCheck) >= interval) return first;
+    return afterSeconds(lastCheck, interval);
 }
 } // namespace appUpdate
 

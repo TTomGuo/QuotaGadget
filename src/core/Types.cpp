@@ -182,7 +182,7 @@ std::wstring formatCountdown(int64_t end, int64_t now) {
     if (end <= 0) return {};
     if (end <= now) return L"due";
     // Only strictly future instants reach here. A positive sub-minute interval must stay distinct from due.
-    const auto minutes = (end - now) / 60;
+    const auto minutes = elapsedSeconds(end, now) / 60;
     if (!minutes) return L"<1m";
     std::wstring result;
     if (minutes >= 1440) {

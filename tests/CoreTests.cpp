@@ -410,6 +410,13 @@ void cacheCompatibility() {
             "read legacy cache");
     require(!isQuotaStale(quota, quota.fetchedEpoch + 900) && isQuotaStale(quota, quota.fetchedEpoch + 901),
             "fifteen minute freshness");
+    auto extreme = quota;
+    extreme.fetchedEpoch = INT64_MIN;
+    require(isQuotaStale(extreme, INT64_MAX) && !isQuotaStale(extreme, INT64_MIN + 900) &&
+                isQuotaStale(extreme, INT64_MIN + 901),
+            "sample ages span the signed clock endpoints without wrapping");
+    extreme.fetchedEpoch = INT64_MAX;
+    require(!isQuotaStale(extreme, INT64_MIN), "a future sample has zero elapsed time");
     saveCacheFile(path, settings);
     auto written = Json::parse(readFileBytes(path));
     require(written.items()[0]["Account"]["Provider"].number(-1) == 2 &&
@@ -703,6 +710,10 @@ void coreContracts() {
     require(formatCountdown(now + 17280, now) == L"4h48m" && formatCountdown(now, now) == L"due" &&
                 remainingPercent({"5h", 12.4, now}) == 88,
             "Quota countdown and remaining percentage");
+    require(formatCountdown(INT64_MAX, INT64_MIN) == L"213503982334601d07h" &&
+                formatCountdown(INT64_MAX, INT64_MAX - 59) == L"<1m" &&
+                formatCountdown(INT64_MAX, INT64_MAX - 60) == L"1m",
+            "countdowns use the entire unsigned duration between signed clock readings");
 
     Json number(Json::Number);
     for (auto token : {"12abc", "junk", "", "1e900", "1e-400", "inf", "nan"}) {

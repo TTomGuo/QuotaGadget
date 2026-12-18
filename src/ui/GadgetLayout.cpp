@@ -42,7 +42,7 @@ std::wstring percent(int left) {
     return label;
 }
 
-std::wstring ageLabel(int64_t age) {
+std::wstring ageLabel(uint64_t age) {
     if (age < 3600) return std::to_wstring(age / 60) + L"m";
     if (age < 86400) return std::to_wstring(age / 3600) + L"h";
     return std::to_wstring(age / 86400) + L"d";
@@ -91,11 +91,11 @@ struct Freshness {
 
     std::wstring label(const View& view) const {
         if (failed) return L"Sync failed";
-        if (stale) return *oldest ? L"Stale · " + ageLabel(view.now - *oldest) : L"Stale";
+        if (stale) return *oldest ? L"Stale · " + ageLabel(elapsedSeconds(view.now, *oldest)) : L"Stale";
         if (view.refreshing) return L"Refreshing…";
         if (loading) return L"Loading…";
         if (!oldest) return L"No accounts";
-        const auto age = view.now - *oldest;
+        const auto age = elapsedSeconds(view.now, *oldest);
         return age < 60 ? L"Updated now" : L"Updated " + ageLabel(age);
     }
 };

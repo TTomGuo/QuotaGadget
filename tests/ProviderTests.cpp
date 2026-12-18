@@ -458,6 +458,22 @@ void providerParserTests() {
     require(provider::historySample(hist, 16200).error.empty() &&
                 provider::historySample(hist, 16201).error == "Open Claude Desktop to refresh",
             "two-hour desktop history boundary");
+    require(provider::historySample(hist, INT64_MAX).error == "Open Claude Desktop to refresh" &&
+                provider::historySample(hist, 8940).error.empty() &&
+                provider::historySample(hist, 8939).error == "Quota unavailable",
+            "history clock skew is inclusive at 60 seconds and never wraps");
+    for (const auto token : {"-0.5", "9223372036854775808000", "1e300"}) {
+        const auto invalid = Json::parse(std::string(R"({"version":2,"samples":[{"t":)") + token +
+                                         R"(,"org":"test","u":{"sd":65}}]})");
+        require(provider::historySample(invalid, INT64_MAX).error == "Quota unavailable",
+                "reject negative or unrepresentable history times before conversion");
+    }
+    require(provider::integer(Json::parse("9223372036854775807"), INT64_MAX) == INT64_MAX &&
+                provider::integer(Json::parse("9223372036854775808"), INT64_MAX) == -1 &&
+                provider::integer(Json::parse("9007199254740996"), 9007199254740995LL) == -1 &&
+                provider::integer(Json::parse("1e2"), 100) == 100 &&
+                provider::integer(Json::parse("2.5"), 3) == -1,
+            "provider integer bounds must not round up when converted to binary64");
     hist.set("version", Json::num(1));
     require(provider::historySample(hist, 9001).windows.size() == 1, "legacy desktop history v1");
     hist.set("version", Json::num(3));

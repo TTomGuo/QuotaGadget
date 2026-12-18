@@ -407,7 +407,7 @@ using namespace qg;
     [appUpdateTimer invalidate];
     appUpdateTimer = nil;
     if (model->options.isolated || !model->config.autoUpdateApp || model->view.updatingApp) return;
-    const auto delay = std::max<int64_t>(1, model->appDue - nowEpochSeconds());
+    const auto delay = std::max<uint64_t>(1, elapsedSeconds(model->appDue, nowEpochSeconds()));
     auto checkForUpdate = ^(NSTimer*) {
         [self checkAppUpdate:NO];
     };

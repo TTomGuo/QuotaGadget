@@ -15,6 +15,16 @@ namespace qg {
 inline constexpr std::string_view appVersion = "1.6.0";
 inline constexpr std::wstring_view appVersionWide = L"v1.6.0";
 
+// A backwards clock jump has no elapsed time. Unsigned subtraction can represent the full
+// distance between two ordered signed timestamps, including a span across the Unix epoch.
+constexpr uint64_t elapsedSeconds(int64_t now, int64_t then) {
+    return now > then ? static_cast<uint64_t>(now) - static_cast<uint64_t>(then) : 0;
+}
+
+constexpr int64_t afterSeconds(int64_t start, uint32_t delay) {
+    return start > INT64_MAX - delay ? INT64_MAX : start + delay;
+}
+
 namespace appUpdate {
 constexpr int64_t interval = 12 * 60 * 60, retryInterval = 60 * 60, startupDelay = 10;
 

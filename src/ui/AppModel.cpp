@@ -273,12 +273,12 @@ WorkerEffects AppModel::accept(AppUpdateTaskResult& task, int64_t now) {
     using appUpdate::Result;
     view.updatingApp = false;
     if (task.result == Result::Failed) {
-        appDue = config.appUpdateRetryUtc = now + appUpdate::retryInterval;
+        appDue = config.appUpdateRetryUtc = afterSeconds(now, appUpdate::retryInterval);
         view.appUpdateStatus = L"App check failed";
     } else {
         config.appUpdateRetryUtc = 0;
         config.lastAppUpdateUtc = now;
-        appDue = now + appUpdate::interval;
+        appDue = afterSeconds(now, appUpdate::interval);
         if (task.result == Result::NotWritable)
 #ifdef _WIN32
             view.appUpdateStatus = L"Run installer to update";

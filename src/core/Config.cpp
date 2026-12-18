@@ -214,7 +214,7 @@ std::string serializeCacheJson(const AppConfig& config) {
 bool isQuotaStale(const AccountQuota& quota, int64_t now) {
     // The boundary is exclusive. A known sample at exactly 15 minutes stays fresh. now == 0 disables
     // aging of dated samples without masking a missing fetch time.
-    return !quota.fetchedEpoch || now - quota.fetchedEpoch > 900;
+    return !quota.fetchedEpoch || elapsedSeconds(now, quota.fetchedEpoch) > 900;
 }
 
 } // namespace qg
