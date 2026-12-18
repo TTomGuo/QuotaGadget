@@ -6,6 +6,7 @@
 #include "Core.h"
 #include <cstdint>
 #include <initializer_list>
+#include <memory>
 #include <vector>
 
 namespace qg {
@@ -60,10 +61,14 @@ struct AccountQuota {
     std::string codexAccountId{}; // Live identity used to bind a confirmed reset. Never persisted.
 };
 
-// An account and its last observation move together when Settings changes display order.
+struct Json;
+
+// A loaded row holds its original record in the immutable input document. Reorder and Undo
+// preserve opaque fields, duplicate keys and number spellings without copying subtrees on load.
 struct AccountRow {
     AccountSpec account;
     AccountQuota quota;
+    std::shared_ptr<const Json> settings{};
 };
 
 bool equalAsciiFolded(std::wstring_view left, std::wstring_view right);

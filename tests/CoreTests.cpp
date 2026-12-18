@@ -474,7 +474,7 @@ void persistenceFaults() {
                         saveCacheFile(path, config);
                 },
                 "read-only publish must fail");
-            require(config.original.dump() == settingsBytes && readFileBytes(files.config) == settingsBytes &&
+            require(config.original->dump() == settingsBytes && readFileBytes(files.config) == settingsBytes &&
                         readFileBytes(cache) == cacheBytes,
                     "failed save advanced a snapshot");
             checkBackups();
@@ -502,7 +502,7 @@ void persistenceFaults() {
 #endif
     rejects([&] { saveConfigFile((directory / "accounts.json").wstring(), config); }, "unwritable temp settings");
     rejects([&] { saveCacheFile((directory / "cache.json").wstring(), config); }, "unwritable temp cache");
-    require(config.original.dump() == settingsBytes && readFileBytes(files.config) == settingsBytes &&
+    require(config.original->dump() == settingsBytes && readFileBytes(files.config) == settingsBytes &&
                 readFileBytes(cache) == cacheBytes,
             "temporary failure changed prior state");
     saveConfigFile(files.config, config);

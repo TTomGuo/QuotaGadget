@@ -291,8 +291,8 @@ AppConfig loadConfigFile(const std::wstring& path) {
 }
 
 void saveConfigFile(const std::wstring& path, AppConfig& config) {
-    auto original = serializeConfigJson(config);
-    writeFileAtomic(path, original.dump());
+    auto original = std::make_shared<const Json>(serializeConfigJson(config));
+    writeFileAtomic(path, original->dump());
     config.original = std::move(original);
 }
 

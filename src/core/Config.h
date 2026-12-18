@@ -27,9 +27,9 @@ struct AppConfig {
     // UTC seconds. Zero means no completed check or no pending retry, respectively.
     int64_t lastAppUpdateUtc{}, appUpdateRetryUtc{};
     std::string theme = "auto";
-    // Preserve unknown settings, including per-account fields, across load, reorder and save.
-    Json original = Json::object();
-    AppConfig();
+    // Last loaded or successfully committed document. Loaded rows retain their original records.
+    std::shared_ptr<const Json> original;
+    AppConfig(Json source = Json::object());
     AppConfig(AppConfig&&) noexcept;
     AppConfig& operator=(AppConfig&&) noexcept;
     ~AppConfig();

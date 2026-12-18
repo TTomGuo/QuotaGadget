@@ -59,7 +59,8 @@ std::optional<double> coordinate(const Json& value) {
 }
 } // namespace
 
-AppConfig::AppConfig() = default;
+AppConfig::AppConfig(Json source) : original(std::make_shared<const Json>(std::move(source))) {}
+
 AppConfig::AppConfig(AppConfig&&) noexcept = default;
 AppConfig& AppConfig::operator=(AppConfig&&) noexcept = default;
 AppConfig::~AppConfig() = default;
@@ -74,15 +75,19 @@ std::vector<AccountRow>::iterator AppConfig::findAccount(const AccountSpec& acco
 }
 
 AppConfig parseConfigJson(std::string_view text) {
-    AppConfig config;
-    config.original = Json::parseFileBytes(text);
-    const auto& root = config.original;
+    AppConfig config(Json::parseFileBytes(text));
+    const auto& root = *config.original;
     const auto& accounts = root["accounts"];
     if (root.kind != Json::Object || (accounts.kind != Json::Null && accounts.kind != Json::Array)) bad();
+    config.rows.reserve(accounts.items().size());
+    const Json* firstClaude = nullptr;
     for (const auto& item : accounts.items()) {
         auto account = accountFrom(item);
-        if (account.provider != ProviderKind::Claude && config.findAccount(account) != config.rows.end()) bad();
-        config.rows.push_back({std::move(account), {}});
+        // The filesystem layer validates all legacy Claude paths before keeping the first account.
+        const bool claude = account.provider == ProviderKind::Claude;
+        if (claude && !firstClaude) firstClaude = &item;
+        if (!claude && config.findAccount(account) != config.rows.end()) bad();
+        config.rows.push_back({std::move(account), {}, {config.original, claude ? firstClaude : &item}});
     }
     config.left = coordinate(root["left"]);
     config.top = coordinate(root["top"]);
@@ -106,18 +111,9 @@ AppConfig parseConfigJson(std::string_view text) {
 }
 
 Json serializeConfigJson(const AppConfig& config) {
-    Json root = config.original, accounts = Json::array();
+    Json root = *config.original, accounts = Json::array();
     for (const AccountRow& row : config.rows) {
-        Json item = Json::object();
-        for (const Json& existing : config.original["accounts"].items()) {
-            // Match by identity so extension fields survive reorder. Legacy Claude profiles collapse to one row.
-            const auto previous = accountFrom(existing);
-            if (previous == row.account ||
-                (row.account.provider == ProviderKind::Claude && previous.provider == ProviderKind::Claude)) {
-                item = existing;
-                break;
-            }
-        }
+        Json item = row.settings ? *row.settings : Json::object();
         item.setString("provider", providerLabel(row.account.provider).key);
         item.setString("profileDir", wideToUtf8(row.account.profileDir));
         accounts.push(std::move(item));

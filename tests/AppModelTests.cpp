@@ -289,6 +289,11 @@ void undoRemoval() {
     rows = {{fixture.local, {}},
             {fixture.owned, {}},
             {{ProviderKind::Claude, defaultProfileDir(ProviderKind::Claude)}, {}}};
+    auto document = serializeConfigJson(model.config);
+    auto& records = document.set("accounts", document["accounts"]);
+    records.items()[1].set("future", Json::parse(R"({"field":1e300,"name":"alpha","name":"beta"})"));
+    fixture.write("accounts.json", document.dump());
+    model.config = loadConfigFile(fixture.options.config);
     rows[1].quota.email = "alex@example.test";
     rows[1].quota.windows = {{"5h", 42, 8200}};
     rows[1].quota.fetchedEpoch = 4600;
@@ -316,7 +321,9 @@ void undoRemoval() {
                 Json::parse(readFileBytes(model.cache)).items().empty(),
             "failed undo rolls back and retains the save error");
     model.options.config = fixture.options.config;
-    require(model.undoRemoveAccount() && rows[1].account == fixture.owned, "failed undo can be retried");
+    require(model.undoRemoveAccount() && rows[1].account == fixture.owned &&
+                readFileBytes(fixture.options.config) == accounts,
+            "retried Undo restores extension fields, duplicate keys and unknown number spellings");
     model.removeAccountRow(1);
     model.removeAccountRow(0);
     require(model.view.undoCount == 2 && model.undoRemoveAccount() && rows.front().account == fixture.local &&
@@ -325,7 +332,9 @@ void undoRemoval() {
     model.view.reorder.begin(2, 0);
     model.view.reorder.move(60, 0, 100);
     model.commitAccountReorder(101);
-    require(model.undoRemoveAccount() && rows[1].account == fixture.owned && !model.view.undoCount,
+    require(model.undoRemoveAccount() && rows[1].account == fixture.owned && !model.view.undoCount &&
+                Json::parse(readFileBytes(fixture.options.config))["accounts"].items()[1]["future"].dump() ==
+                    records.items()[1]["future"].dump(),
             "committed reorder preserves pending undo");
     model.removeAccountRow(1);
     require(model.insertAccountRow(fixture.owned) && !model.undoRemoveAccount() && model.view.status.empty(),
