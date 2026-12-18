@@ -389,14 +389,18 @@ AccountQuota provider::fetchAntigravity(bool manual, CancelToken stop, int64_t (
         quota.error = cliError(ProviderKind::Antigravity, usage.status);
     } else {
         try {
-            quota = provider::parseUsage(ProviderKind::Antigravity, Json::parse(usage.output));
+            // Keep a valid empty reply distinct from a CLI error until the daemon evidence is ranked.
+            parseAntigravityUsage(quota, Json::parse(usage.output));
+            orderQuotaWindows(quota);
         } catch (const std::exception&) {
-            quota.error = cliError(ProviderKind::Antigravity, ProcessStatus::InvalidData);
+            quota = failed(cliError(ProviderKind::Antigravity, ProcessStatus::InvalidData));
         }
     }
     if (quota.windows.empty()) {
-        // Rank only after parsing. Retain display claims even when the primary reason wins.
-        if (failure.cause >= RpcFailure::Unreachable) quota.error = failure.message();
+        if (quota.error.empty() || failure.cause >= RpcFailure::Unreachable) {
+            failure.cause = std::max(failure.cause, RpcFailure::Empty);
+            quota.error = failure.message();
+        }
         return quota;
     }
     const auto& email = quota.email;

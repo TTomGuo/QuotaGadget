@@ -349,17 +349,27 @@ void daemonFetch(const std::wstring& root) {
         paired(200, R"({"code":"unauthenticated"})", "Check agy login");
         paired(200, R"({"code":"deadline_exceeded"})", "Antigravity request timed out");
         paired(200, privateBody, "Antigravity RPC failed");
+        paired(200, "{malformed",
+               std::string_view(result) == "SUCCESS" ? "Unexpected response format" : "agy CLI failed");
     }
     writeFileAtomic(usage, R"({"status":"ERROR","error":{"code":"unauthenticated","message":"secret-cookie"}})");
     require(fetch(privateBody, "{}", 429).error == "Antigravity error (HTTP 429)",
             "a failed fallback login cannot obscure the primary HTTP rejection");
+    require(fetch("{malformed", "{}").error == "Check agy login",
+            "specific CLI authentication beats malformed daemon data");
+    writeFileAtomic(usage, R"({"status":"SUCCESS","command":{"name":"usage","data":{"groups":[
+        {"name":"Gemini Models","buckets":[{"window":"5h","remaining_fraction":-1}]}]}}})");
+    require(fetch("{malformed", "{}").error == "Unexpected response format",
+            "a CLI group without usable buckets cannot obscure a malformed daemon reply");
     writeFileAtomic(usage, R"({"status":"SUCCESS","command":{"name":"usage","data":{"email":"linked@example.test",
         "userTier":{"name":"Google AI Plus"},
-        "groups":[{"name":"Gemini Models","buckets":[{"window":"5h","remaining_fraction":0.75}]}]}}})");
+        "groups":[{"name":"Gemini Models","buckets":[{"window":"weekly","remaining_fraction":0.5},
+        {"window":"5h","remaining_fraction":0.75}]}]}}})");
     const auto recovered = fetch(privateBody, "{}", 503);
     require(recovered.error.empty() && recovered.email == "linked@example.test" && recovered.tier == "Plus" &&
-                recovered.windows.size() == 1 && recovered.windows.front().usedPercent == 25,
-            "a usable CLI reading wins after a daemon failure");
+                recovered.windows.size() == 2 && recovered.windows.front().name == "Gemini 5h" &&
+                recovered.windows.front().usedPercent == 25 && recovered.windows.back().name == "Gemini Week",
+            "a usable CLI reading wins after a daemon failure and retains the usual window order");
     fs::remove(fs::path(mock));
 }
 
@@ -641,6 +651,23 @@ void providerParserTests() {
     const auto named = provider::parseDaemon({}, Json::parse(R"json({"userStatus":{
         "planStatus":{"planInfo":{"planName":"Pro"}},"userTier":{"name":"Google AI Ultra (5x)"}}})json"));
     require(named.tier == "Ultra 5×", "daemon subscription tier name uses ACP formatting");
+    const auto address = [](std::string_view text) { return provider::address(Json::str(std::string(text))); };
+    for (const auto email : mailboxAliases)
+        require(address(email) == email, "short mailboxes and ordinary DNS labels preserve provider identity");
+    for (const auto email : credentialAddresses)
+        require(address(email).empty(), "reject credential-shaped mailboxes");
+    for (const auto email : {"aiza.smith@sub.example.test", "sk-team+night@sk-proj-labs.test",
+                             "ops@api.ya29.example.test", "Aiza_West@helpdesk-tools.test"})
+        require(address(email) == email, "mailbox aliases and DNS labels follow separate syntax");
+    for (const auto email : {"a b@sample.test", "a\tb@sample.test", "a@bad host.test", "a@bad\nhost.test",
+                             ".alias@sample.test", "a..b@sample.test", "a.@sample.test", "a@.test", "a@test.",
+                             "a@bad..test", "a@-bad.test", "a@bad-.test", "a@host+tag.test", "a@@example.test"})
+        require(address(email).empty(), "reject malformed local parts and domains");
+    const std::string maxLabel(63, 'x');
+    const auto domain = maxLabel + "." + maxLabel + "." + maxLabel + "." + std::string(61, 'y');
+    require(address("user@" + domain) == "user@" + domain && address("user@" + domain + "x").empty() &&
+                address("user@" + maxLabel + "x.test").empty() && address(std::string("x\0y@test", 8)).empty(),
+            "domain and label lengths are bounded and embedded controls are rejected");
     require(quotaEmail("ask-team+ops=west@example.test") == "ask-team+ops=west@example.test" &&
                 quotaEmail("next@example.test=alias").empty() &&
                 sameAccountEmail("NEXT=alias@example.test", "next=alias@example.test") &&

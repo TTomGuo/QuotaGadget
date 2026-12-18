@@ -1,7 +1,5 @@
-#include "FileFixture.h"
+#include "ProviderFixtures.h"
 #include "core/Types.h"
-#include "providers/ProviderCommon.h"
-#include "ui/AppModel.h"
 #include <algorithm>
 
 namespace qg::test {
@@ -85,6 +83,56 @@ void firstSyncIdentities() {
     require(unknown.email.empty() && unknown.tier.empty() && unknown.fetchedEpoch == 123 &&
                 unknown.windows.size() == 1 && !unknown.error.empty(),
             "never apply new identity claims to anonymous cached readings");
+}
+
+void mailboxCache() {
+    Fixture fixture;
+    AppModel model(fixture.options);
+    require(model.insertAccountRow(fixture.local), "insert mailbox fixture");
+    const auto& quota = model.config.rows.at(0).quota;
+    const auto observe = [&](std::string_view email, bool reading) {
+        auto status = Json::object();
+        status.set("userStatus", Json::object()).setString("email", email);
+        const auto summary =
+            reading ? Json::parse(R"({"groups":[{"buckets":[{"bucketId":"gemini-5h","remainingFraction":0.5}]}]})")
+                    : Json{};
+        WorkerResult work =
+            FetchResult{fixture.local, fixture.home, false, false, provider::parseDaemon(summary, status)};
+        model.acceptWorkerResult(work, 12345);
+    };
+    observe("previous@example.test", true);
+    for (const auto email : mailboxAliases) {
+        require(quota.windows.size() == 1 && !quota.email.empty() && quota.email != email,
+                "start with another account's successful reading");
+        observe(email, false);
+        require(quota.email == email && quota.windows.empty() && quota.error == "No quota windows returned" &&
+                    freshnessDetail(model.config.rows, model.view).find(utf8ToWide(email)) != std::wstring::npos &&
+                    Json::parse(readFileBytes(model.cache)).items().empty() &&
+                    AppModel(fixture.options).config.rows.at(0).quota.windows.empty(),
+                "failed sync for a new mailbox evicts the old reading in memory and on disk");
+        observe(email, true);
+        const AppModel reopened(fixture.options);
+        const auto& saved = reopened.config.rows.at(0).quota;
+        require(saved.email == email && saved.windows.size() == 1 && saved.error.empty(),
+                "the new mailbox survives a successful retry and cache reload");
+    }
+    for (const auto email : credentialAddresses) {
+        observe(email, true);
+        const auto cache = readFileBytes(model.cache);
+        require(quota.email.empty() && cache.find(email) == std::string::npos &&
+                    AppModel(fixture.options).config.rows.at(0).quota.email.empty(),
+                "a credential-shaped mailbox never enters the model or cache");
+        auto legacy = Json::parse(cache);
+        legacy.items().front().setString("Email", email);
+        AppConfig copy;
+        copy.rows = model.config.rows;
+        copy.rows.front().quota.email = email;
+        require(serializeCacheJson(copy).find(email) == std::string::npos,
+                "cache writer rejects unsafe mailboxes");
+        applyCacheJson(legacy.dump(), copy);
+        require(copy.rows.front().quota.email.empty() && copy.rows.front().quota.windows.size() == 1,
+                "cache reader drops unsafe mailboxes without losing valid windows");
+    }
 }
 
 void mergeFetches() {
@@ -585,6 +633,7 @@ void appModelTests() {
     resetDiagnostics();
     fetchQuery();
     firstSyncIdentities();
+    mailboxCache();
     mergeFetches();
     accountChanges();
     undoRemoval();

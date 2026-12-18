@@ -62,8 +62,43 @@ fs::path leafPath(std::wstring_view text) {
     return path.filename();
 }
 
-bool safeMetadata(std::string_view text, bool email) {
-    char folded[320];
+constexpr size_t maxMetadataBytes = 320;
+
+bool emailDomain(std::string_view domain) {
+    if (domain.size() > 253) return false;
+    for (;;) {
+        const auto dot = domain.find('.');
+        const auto label = domain.substr(0, dot);
+        if (label.empty() || label.size() > 63 || label.front() == '-' || label.back() == '-') return false;
+        for (unsigned char c : label)
+            if (c < 128 && !(c >= 'a' && c <= 'z') && !(c >= 'A' && c <= 'Z') && !(c >= '0' && c <= '9') &&
+                c != '-')
+                return false;
+        if (dot == domain.npos) return true;
+        domain.remove_prefix(dot + 1);
+    }
+}
+
+// An opaque, mixed-case key can also appear without a recognizable provider prefix.
+bool opaqueToken(std::string_view word) {
+    if (word.size() < 32) return false;
+    bool seen[128]{};
+    unsigned distinct = 0;
+    bool upper = false, lower = false, digit = false;
+    for (unsigned char c : word) {
+        if (c >= 128) return false;
+        if (seen[c]) continue;
+        seen[c] = true;
+        ++distinct;
+        upper |= c >= 'A' && c <= 'Z';
+        lower |= c >= 'a' && c <= 'z';
+        digit |= c >= '0' && c <= '9';
+    }
+    return upper && lower && digit && distinct >= 20;
+}
+
+bool safeMetadata(std::string_view text, bool mailbox) {
+    char folded[maxMetadataBytes];
     if (text.empty() || text.size() > std::size(folded)) return false;
     for (size_t i = 0; i < text.size(); ++i) {
         const char c = text[i];
@@ -72,19 +107,20 @@ bool safeMetadata(std::string_view text, bool email) {
     }
     const std::string_view lower(folded, text.size());
     for (const auto marker : {"bearer ", "basic ", "authorization:", "access_token=", "refresh_token=",
-                              "id_token=", "api_key=", "api-key=", "cookie=", "session=", "sk-proj-", "sk-ant-",
-                              "sk-svcacct-", "ghp_", "github_pat_", "ya29.", "xoxb-", "xoxp-"})
+                              "id_token=", "api_key=", "api-key=", "cookie=", "session="})
         if (lower.find(marker) != lower.npos) return false;
-    // Scan the entire label. In an address, short fragments inside a word are common (ask-team@…).
-    for (const auto prefix : {"sk-", "eyj", "aiza"}) {
+    // Labels admit no key markers. A mailbox needs a plausible payload after the prefix.
+    for (const std::string_view prefix :
+         {"sk-", "eyj", "aiza", "ghp_", "github_pat_", "ya29.", "xoxb-", "xoxp-"}) {
         for (auto i = lower.find(prefix); i != lower.npos; i = lower.find(prefix, i + 1)) {
-            if (!email || !i) return false;
-            const auto previous = lower[i - 1];
-            if (!(previous >= 'a' && previous <= 'z') && !(previous >= '0' && previous <= '9')) return false;
-            // Preserve only short word fragments in mailbox aliases, never a joined key or JWT.
-            const auto tail = lower.substr(i);
-            const auto word = tail.substr(0, tail.find_first_of("+@="));
-            if (word.size() >= 20 || word.find_first_of("._") != word.npos) return false;
+            if (!mailbox) return false;
+            const auto tail = text.substr(i + prefix.size());
+            const auto payload = tail.substr(0, tail.find_first_of(".+="));
+            if (payload.size() >= (prefix == "aiza" ? 35u : 20u)) return false;
+            if (prefix == "eyj" && payload.size() >= 5 && std::ranges::count(tail, '.') >= 2) return false;
+            if (payload.size() >= 12 && payload.find('_') != payload.npos &&
+                std::ranges::none_of(payload, [](char c) { return c >= 'a' && c <= 'z'; }))
+                return false;
         }
     }
     return true;
@@ -93,11 +129,19 @@ bool safeMetadata(std::string_view text, bool email) {
 } // namespace
 
 std::string_view quotaEmail(std::string_view text) {
+    if (text.size() > maxMetadataBytes) return {};
     const auto at = text.find('@');
-    if (at == 0 || at == text.npos || at + 1 == text.size() || text.find('@', at + 1) != text.npos ||
-        text.find_first_of(" ()<>,;:\\\"[]") != text.npos || text.find('=', at + 1) != text.npos ||
-        !safeMetadata(text, true))
+    if (at == 0 || at == text.npos || !emailDomain(text.substr(at + 1))) return {};
+    const auto local = text.substr(0, at);
+    if (local.front() == '.' || local.back() == '.' || local.find("..") != local.npos ||
+        local.find_first_of(" ()<>,;:\\\"[]") != local.npos || !safeMetadata(local, true))
         return {};
+    for (auto rest = local; !rest.empty();) {
+        const auto end = rest.find_first_of(".+=");
+        if (opaqueToken(rest.substr(0, end))) return {};
+        if (end == rest.npos) break;
+        rest.remove_prefix(end + 1);
+    }
     return text;
 }
 
