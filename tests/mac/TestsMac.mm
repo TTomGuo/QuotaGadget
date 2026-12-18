@@ -768,8 +768,8 @@ void checkResetMenu() {
         }
         checkDismissal(
             [&](NSView*) { [NSApp sendEvent:mouse(card, NSMakePoint(1, 1), NSEventTypeOtherMouseDown)]; });
-        auto menu = confirmMenu();
-        click(menu, actionPoint(app->menuLayout, Action::ConfirmReset));
+        const auto confirmation = confirmMenu();
+        click(confirmation, actionPoint(app->menuLayout, Action::ConfirmReset));
         checkClosed(L"Saved resets are unavailable in isolated mode.");
         for (const auto action : {Action::UseReset, Action::ConfirmReset}) {
             auto menu = action == Action::UseReset ? open() : confirmMenu();

@@ -7,9 +7,11 @@ using Pixels = std::vector<Pixel>;
 
 // Compare actual Surface presentation buffers to fresh, independent Direct2D targets.
 struct PixelProbe {
-    static constexpr UINT dpi = 192;
-    static constexpr int scale = dpi / 96;
-    static Pixels direct(const Layout&, UINT resolution = dpi);
+    explicit PixelProbe(UINT resolution) : dpi(resolution), scale(resolution / 96.f) {}
+
+    const UINT dpi;
+    const float scale;
+    static Pixels direct(const Layout&, UINT resolution);
     Pixels render(const Layout&);
     void checkLayers();
 
@@ -19,12 +21,12 @@ private:
         Surface surface;
         explicit Window(bool layered);
         ~Window();
-        void present(const Layout&);
+        void present(const Layout&, UINT resolution);
     };
 
     Window dib{true}, gpu{false};
     static Pixels layered(const Surface&);
-    static void composition(const Surface&, const Layout&, const Pixels&);
+    void composition(const Surface&, const Layout&, const Pixels&) const;
 };
 
 void pixelLegibility();

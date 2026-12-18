@@ -55,13 +55,16 @@ The following Windows minima use **direct rendering** onto `#eef2f8` and `#1c1f2
 
 Taskbar quota text follows the bar in every app mode. Minimum Light / Dark ratios are **5.48 / 7.12** at rest, **5.70 / 7.20** with controls and **5.07 / 5.71** over the hovered slot.
 
-The [Windows pixel matrix](tests/PixelLegibilityTests.cpp) measures the 192-DPI premultiplied window pixels over both host colors. To find ink it redraws each surface with the foreground removed, retaining the focus ring, control fill, clips and borders. For overlapping glyphs it removes only the glyph under test. It compares corresponding pixels inside each item's bounds.
+The [Windows pixel matrix](tests/PixelLegibilityTests.cpp) measures all seven surfaces at 96 and 192 DPI over both host colors. It also samples Normal and Settings at 120 and 144 DPI. Before layout, each account's fixture determines the expected quota values, period labels and reset timers. Each value must occupy its own account, pool and column. The strip and Compact show the limiting primary percentage.
+
+To find ink the test redraws each surface with the foreground removed, retaining the focus ring, control fill, clips and borders. For overlapping glyphs it removes only the glyph under test. It compares corresponding pixels inside each item's bounds.
 
 Every label or glyph must contribute at least eight pixels with contrast ≥ 1.25:1. An enabled one must also have at least four core pixels at ≥ 4.5:1. This accommodates antialiased edges. Erasing or fading the focused Refresh glyph or Quit label must fail. Disabled captions use their enabled peer's wording for a separate comparison. At least 24 caption pixels must differ by 72 or more summed RGB levels, even without a wording change.
 
 | Lowest contrast among the four strongest pixels per enabled item | Light over Light | Light over Dark | Dark over Light | Dark over Dark |
 | --- | ---: | ---: | ---: | ---: |
-| Strip, Flyout, Compact, Normal, Settings, Quick Menu and banner | 4.901 | 4.575 | 4.549 | 5.136 |
+| All seven surfaces at 96 DPI | 4.630 | 4.575 | 4.544 | 5.129 |
+| All seven surfaces at 192 DPI | 4.901 | 4.575 | 4.549 | 5.136 |
 
 ### Base palette
 
@@ -118,7 +121,7 @@ On measured menu glass the danger label is 6.29 / 9.16 and the warning expiry is
 The amber `#9e4908` also reaches **4.53:1** on `#dcdddf`, the Light stress background used by the reset tests.
 The header darkens the Light failed and stale tokens to `#af1b38` and `#984307`, giving 6.63:1 and 6.41:1 on Normal glass.
 
-The [Windows renderer](src/ui/Renderer.cpp) uses the Claude silhouette as a mask for `#993818` / `#ffc7a3` (6.86 / 11.69 on Normal glass). It draws the Antigravity gradient and applies a 40% black / white tint through the same star mask so the mark stays visible on raised account rows.
+[Direct2D](src/ui/Renderer.cpp) and [Core Graphics](src/mac/RendererMac.mm) use the Claude silhouette as a mask for `#893116` / `#ffc7a3` (8.01 / 11.69 on the Windows Normal reference glass). Both draw the Antigravity gradient and apply a 40% black / white tint through its alpha mask. The [native tests](tests/RadialLayoutTests.cpp) check these marks on the status strip and on raised Settings rows. The pixel minima above are Windows measurements.
 
 ### Quota scale
 
@@ -165,7 +168,7 @@ Measure and draw with the same font, size and weight. Single-line overflow trims
 | Surface | Sizes in logical units |
 | --- | --- |
 | Normal and flyout | Provider and percentage 11.5 semibold. Email and tier 9.5, tier semibold. Period 10.5. Timer and sync 10. Reset count and expiry 9.5. Empty or unavailable text 11. |
-| Strips and badge | Percentage 11 semibold. Badge 9 on card and 7.5 in strips, both semibold. |
+| Strips and badge | Percentage 11 semibold. Loading ellipsis 12 semibold in Primary. Badge 9 on card and 8.5 in strips, both semibold. |
 | Settings | Title 20 semibold. Account names 12 semibold. Preference labels and empty state 12. Controls, version, opacity and feedback 11. Installer-needed label 10. |
 | Quick Menu | Label 13.5. Header 12, semibold only for the first title. Trailing detail 11. |
 | Status banner | First line 12 semibold when followed by a newline. Other lines and single-line feedback 11.5. |
@@ -225,12 +228,12 @@ Let `P` be the preferences block's top. With three accounts and no feedback, `P 
 | --- | --- |
 | Header | Back `14, 10, 28, 28`, hover radius 9. Title `46, 10, 180, 28`. Clip starts at y 44. First account y 50. |
 | Accounts | Width 258, height 34, radius 8, pitch 38. No trailing 4 gap after the last row. Empty label `16, 50, 250, 22`. |
-| Row contents | Grip x 20, 16 × 22, hit x 18, 21 × 28. Provider icon x 43, 16 × 16. Name x 67, width 169. Remove x 240, 28 × 26. Center vertically. |
+| Row contents | Grip x 20, 16 × 22, six dots of radius 1.25, hit x 18, 21 × 28. Provider icon x 43, 16 × 16. Name x 67, width 169. Remove x 240, 28 × 26. Center vertically. |
 | Add controls | Gap 6 below accounts. Three 82 × 27 pills at x 14, 102, 190. Another 6 gap follows. Disable existing Claude and Antigravity accounts and all additions during sign-in. |
 | Feedback | Insert only for sign-in, pending Undo or nonempty status. Width 258, height 28, radius 8, gap 6 after. Message x 22 with width 242 or 184 beside Undo. Sign-in label x 44, width 162. Action x 210, 58 × 24. |
 | Preferences | `14, P, 258, 108`, radius 10. Rules at x 26, width 234 and y `P + 34` and `P + 68`. |
 | Theme | Track at `101, P + 4, 166, 26`, radius 8. Three 54 × 22 segments at x 103, 157, 211, radius 6. System follows the OS app appearance. |
-| Opacity | Track x 101, center y `P + 51`, 126 × 4. Knob radius 7, increasing to 8 when hot or pressed. Light adds a 1-DIP border. Hit x 94, width 140, height 34. Value x 230, width 37. |
+| Opacity | Track x 101, center y `P + 51`, 126 × 4. Knob radius 7, increasing to 8 when hot or pressed. Light adds a 1.5-DIP border. Hit x 94, width 140, height 34. Value x 230, width 37. |
 | Preferences toggles | x 22 and 147 at y `P + 75`. Both 117 × 26, radius 8. |
 | Footer | y `P + 120`, height 24. Version x 14, width 36. Auto-update x 52, width 94. Check x 150, width 84. Quit x 236, width 36. Bottom padding 14. |
 
@@ -246,7 +249,7 @@ Both long cards and Settings use `min(content height, max(94, view.maxHeight))`.
 | Quick Menu | Width 148–440, padding 5, radius 11. Action row height 28. Header height 21. Selection inset 5 with radius 7. Separator band 9, line at offset 4, left and right insets 13. |
 | Columns | Glyph x 12, width 12. Label x 30, right inset 14. Header x 13, right inset 13 without detail. Trailing detail aligns right with a 14 gap. |
 | Codex sample | **207 × 224**. Seven action rows, two separators and 10 total vertical padding. Use Reset (2) starts at x 30 with width 78. The expiry starts at x 122 with width 71. |
-| Confirmation | Two headers, one separator and two actions give height **117**. Sample width 204. Rebuild in place when Use Reset is selected. |
+| Confirmation | Two headers, one separator and two actions give height **117**. Sample width 204. The Confirm Reset checkmark uses a 1.75-DIP stroke. Rebuild in place when Use Reset is selected. |
 | Status | Radius 9. Horizontal inset 10, vertical padding 6. Width `min(host limit, 320, max(44, ceil(widest line) + 22))`. Each unwrapped line is 18 high. A two-line, unwrapped banner is 48 high. |
 | Placement | Windows keeps a 6-DIP menu gap from the pointer or strip. Tray menus prefer above. AppKit anchors at the event or status button and keeps a 6-point gap around Compact. Status uses 8 from the owner, preferring a side for a card and below for a strip. Clamp to the work area. |
 

@@ -1207,8 +1207,7 @@ struct RoutedInput {
               "Windows delivered the key to the focused window or registered shortcut");
     }
 
-    void move(POINT point, HWND target) {
-        POINT current{};
+    static INPUT motionAt(POINT point) {
         INPUT motion{};
         motion.type = INPUT_MOUSE;
         motion.mi.dwFlags = MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK | MOUSEEVENTF_MOVE;
@@ -1219,6 +1218,12 @@ struct RoutedInput {
             absolute(point.x, GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_CXVIRTUALSCREEN));
         motion.mi.dy =
             absolute(point.y, GetSystemMetrics(SM_YVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN));
+        return motion;
+    }
+
+    void move(POINT point, HWND target) {
+        POINT current{};
+        auto motion = motionAt(point);
         // RDP can reassert the previous desktop's position during the handoff. Use the same bounded wait as
         // keyboard routing and require both the physical position and window before sending the next event.
         const auto deadline = steadyMillis() + 1500;
@@ -1248,8 +1253,17 @@ struct RoutedInput {
 
     void click(POINT point, HWND target, bool right = false) {
         move(point, target);
-        button(right ? MOUSEEVENTF_RIGHTDOWN : MOUSEEVENTF_LEFTDOWN);
-        button(right ? MOUSEEVENTF_RIGHTUP : MOUSEEVENTF_LEFTUP);
+        // Queue a complete click together so a remote pointer update cannot turn it into a drag.
+        // Deliberate drags and outside-down assertions still use separate button events.
+        INPUT events[3]{motionAt(point)};
+        events[1].type = events[2].type = INPUT_MOUSE;
+        events[1].mi.dwFlags = right ? MOUSEEVENTF_RIGHTDOWN : MOUSEEVENTF_LEFTDOWN;
+        events[2].mi.dwFlags = right ? MOUSEEVENTF_RIGHTUP : MOUSEEVENTF_LEFTUP;
+        require(onPrivateDesktop(), "verify the desktop before sending a click");
+        const auto sent = SendInput(3, events, sizeof(INPUT));
+        if (sent == 2) pendingUp = events[2].mi.dwFlags;
+        require(sent == 3, "route a complete click through Windows");
+        pump();
     }
 };
 } // namespace
@@ -1412,9 +1426,11 @@ void routedTaskbarInput() {
                         "the layered strip follows the host palette");
         };
         const auto captureCard = [&](const char* panel, HWND strip = nullptr) {
+            const auto expectedDpi = card.dpi;
             for (bool host : {false, true}) {
                 for (bool app : {true, false}) {
                     flip(app, host);
+                    require(card.dpi == expectedDpi, "theme change retained the live card DPI");
                     if (strip) readPresented(strip, card.taskbarLayout, card.taskbarDpi, host, fixture, "strip");
                     readPresented(card.hwnd, card.layout, card.dpi, host, fixture, panel);
                 }
@@ -1427,13 +1443,16 @@ void routedTaskbarInput() {
         require(config.displayStyle() == DisplayStyle::Normal, "a routed double click expands Compact");
         input.move(outside, peer);
         captureCard("normal");
-        const auto originalDpi = card.dpi;
-        for (const auto next : {originalDpi == 144 ? 96u : 144u, originalDpi}) {
+        const auto changeDpi = [&](UINT next) {
             RECT suggested{};
-            require(GetWindowRect(card.hwnd, &suggested), "read the normal card position");
+            require(GetWindowRect(card.hwnd, &suggested), "read the card position");
             SendMessageW(card.hwnd, WM_DPICHANGED, MAKELONG(next, next), reinterpret_cast<LPARAM>(&suggested));
             input.pump();
             require(card.dpi == next, "apply the suggested DPI");
+        };
+        const auto originalDpi = card.dpi;
+        for (const auto next : {originalDpi == 144 ? 96u : 144u, originalDpi}) {
+            changeDpi(next);
             readPresented(card.hwnd, card.layout, card.dpi, systemLight, fixture, "normal-dpi");
         }
         input.key(VK_HOME, card.hwnd);
@@ -1498,6 +1517,11 @@ void routedTaskbarInput() {
         input.key(VK_RETURN, card.hwnd);
         require(card.model.view.face == Face::Settings, "open Settings through routed input");
         captureCard("settings");
+        const auto settingsDpi = card.dpi;
+        if (settingsDpi == 96) changeDpi(144);
+        changeDpi(96);
+        captureCard("settings-96");
+        if (settingsDpi != 96) changeDpi(settingsDpi);
         input.key(VK_ESCAPE, card.hwnd);
         require(!card.flyoutOpen(), "a routed Escape closed docked Settings");
 
@@ -1514,29 +1538,49 @@ void routedTaskbarInput() {
                     GetCursor() == LoadCursorW(nullptr, IDC_ARROW),
                 "strip uses the arrow at the routed pointer");
         readPresented(strip, card.taskbarLayout, card.taskbarDpi, systemLight, fixture, "strip-hover");
+        input.move(start, strip); // Recheck the pointer after the blocking compositor readback.
         input.button(MOUSEEVENTF_LEFTDOWN);
         restorePeer();
         require(card.captured && GetCapture() == strip, "strip down acquires capture without foreground");
-        input.move({start.x + card.pixels(8, strip), start.y}, strip);
+        const auto bar = bounds.placementBounds();
+        const auto margin = card.pixels(taskbarLeftMargin, strip);
+        const auto dockWidth = card.pixels(
+            card.taskbarLayout.viewport.x + card.taskbarLayout.viewport.w + compactControlsWidth, strip);
+        const auto minX = bar.left + margin, maxX = bar.right - margin - dockWidth;
+        // Exercise opposite edges on the two hosts. Reverse when a saved position is near a clamp.
+        const LONG preferredTravel = card.pixels(90, strip);
+        const auto available = [&](int sign) { return sign > 0 ? maxX - pressX : pressX - minX; };
+        int direction = child ? 1 : -1;
+        if (available(direction) <= preferredTravel && available(-direction) > available(direction))
+            direction = -direction;
+        const auto limit = direction > 0 ? maxX : minX;
+        const LONG latch = card.pixels(8, strip);
+        const auto travel = std::min(preferredTravel, available(direction) - 1);
+        require(travel > latch, "private tray has room for two unclamped drag moves");
+        input.move({start.x + direction * latch, start.y}, strip);
         require(card.moved && GetCursor() == LoadCursorW(nullptr, IDC_SIZEALL),
                 "the real strip drag latched with a move cursor");
         const auto latchedX = stripX();
-        const POINT end{start.x + card.pixels(90, strip), start.y - card.pixels(80, strip)};
+        require(latchedX == pressX + direction * latch, "latch moved the strip without clamping");
+        const POINT end{start.x + direction * travel, start.y - card.pixels(80, strip)};
         input.move(end, peer);
-        const auto dockWidth = card.pixels(
-            card.taskbarLayout.viewport.x + card.taskbarLayout.viewport.w + compactControlsWidth, strip);
-        const auto maxX = bounds.placementBounds().right - card.pixels(taskbarLeftMargin, strip) - dockWidth;
-        const auto expectedX = std::min(pressX + end.x - start.x, maxX);
-        std::printf("Drag screen x (px) start=%ld latched=%ld expected=%ld actual=%ld limit=%ld\n", pressX,
-                    latchedX, expectedX, stripX(), maxX);
-        require(card.moved && GetCapture() == strip && stripX() == expectedX &&
-                    (expectedX > latchedX || latchedX == maxX),
-                "captured drag continues over the peer before release, up to the placement limit");
+        const auto expectedX = pressX + direction * travel;
+        const auto afterPeerMove = stripX();
+        require(card.moved && GetCapture() == strip && afterPeerMove == expectedX &&
+                    direction * (afterPeerMove - latchedX) > 0,
+                "captured drag travels beyond the latch over the peer before release");
+        input.move({direction > 0 ? bar.right - 1 : bar.left, end.y}, peer);
+        const auto clamped = stripX();
+        require(clamped == limit && GetCapture() == strip, "drag clamps at the placement margin");
+        input.move(end, peer);
+        require(stripX() == expectedX && GetCapture() == strip, "drag recovers from the clamp before release");
+        std::printf("Drag screen x (px) start=%ld latched=%ld peer=%ld clamped=%ld returned=%ld\n", pressX,
+                    latchedX, afterPeerMove, clamped, stripX());
         input.releaseTarget = nullptr;
         input.button(MOUSEEVENTF_LEFTUP);
         input.await([&] { return input.releaseTarget != nullptr; }, "Windows routed the outside release");
         require(input.releaseTarget == strip && GetForegroundWindow() == peer && !card.captured && !card.moved &&
-                    !GetCapture() && !card.flyoutOpen() && stripX() == expectedX && expectedX > pressX,
+                    !GetCapture() && !card.flyoutOpen() && stripX() == expectedX,
                 "an outside release reaches the dragging strip and clears capture");
         const auto dropped = point(strip);
         input.move(dropped, strip);

@@ -196,18 +196,33 @@ int runPrivateInputTest(const wchar_t* release) {
     startup.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
     startup.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
     startup.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+    // The controller owns the only (non-inheritable) job handle. Assign the suspended probe
+    // before it can launch an isolated release. Neither descendant can outlive this watchdog.
+    KernelHandle job(CreateJobObjectW(nullptr, nullptr));
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    require(job && SetInformationJobObject(job.value, JobObjectExtendedLimitInformation, &limits, sizeof(limits)),
+            "configure private input job cleanup");
     PROCESS_INFORMATION child{};
-    require(CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr,
-                           &startup, &child),
+    require(CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, TRUE,
+                           CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr, nullptr, &startup, &child),
             "start the isolated input probe");
     KernelHandle process(child.hProcess), thread(child.hThread);
+    if (!AssignProcessToJobObject(job.value, process.value)) {
+        TerminateProcess(process.value, 1);
+        WaitForSingleObject(process.value, 5000);
+        throw std::runtime_error("assign suspended input probe to private job");
+    }
+    require(ResumeThread(thread.value) != DWORD(-1), "resume the isolated input probe");
     const bool switched = SwitchDesktop(desktop.value) != FALSE;
     DWORD result = 1;
     // Include both hosts' DWM fences and PrintWindow round trips in the private desktop watchdog.
-    if (switched && WaitForSingleObject(child.hProcess, 40000) == WAIT_OBJECT_0)
-        GetExitCodeProcess(child.hProcess, &result);
-    else
-        TerminateProcess(child.hProcess, 1);
+    if (switched && WaitForSingleObject(process.value, 40000) == WAIT_OBJECT_0)
+        GetExitCodeProcess(process.value, &result);
+    else if (switched)
+        std::puts("Private input watchdog expired. Closing the probe and isolated release job.");
+    job.close();
+    const bool stopped = WaitForSingleObject(process.value, 5000) == WAIT_OBJECT_0;
     require(switched, "activate the private input desktop");
     Desktop current(OpenInputDesktop(0, FALSE, DESKTOP_READOBJECTS));
     wchar_t active[128]{};
@@ -218,6 +233,7 @@ int runPrivateInputTest(const wchar_t* release) {
     require(stillPrivate, "the private desktop remained active throughout the input test");
     require(SwitchDesktop(original.value), "restore the original desktop");
     require(SetCursorPos(saved.x, saved.y), "restore the cursor on the original desktop");
+    require(stopped, "private job stopped the input probe");
     if (result) std::printf("Private input child exit 0x%08lx\n", result);
     return static_cast<int>(result);
 }

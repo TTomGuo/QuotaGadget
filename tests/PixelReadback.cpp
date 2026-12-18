@@ -74,15 +74,15 @@ PixelProbe::Window::~Window() {
     DestroyWindow(handle);
 }
 
-void PixelProbe::Window::present(const Layout& frame) {
+void PixelProbe::Window::present(const Layout& frame, UINT resolution) {
     RECT r{};
     require(GetClientRect(handle, &r), "read pixel target bounds");
-    const auto w = static_cast<int>(std::ceil(frame.width * scale));
-    const auto h = static_cast<int>(std::ceil(frame.height * scale));
+    const auto w = static_cast<int>(std::ceil(frame.width * resolution / 96.f));
+    const auto h = static_cast<int>(std::ceil(frame.height * resolution / 96.f));
     if (r.right != w || r.bottom != h)
         require(SetWindowPos(handle, nullptr, 0, 0, w, h, SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOZORDER),
                 "size pixel target");
-    require(surface.paint(handle, frame, dpi) && surface.retains(frame), "paint changed window surface");
+    require(surface.paint(handle, frame, resolution) && surface.retains(frame), "paint changed window surface");
 }
 
 // Inspect the backing stores after presentation, without adding readback code to the application.
@@ -97,7 +97,7 @@ Pixels PixelProbe::layered(const Surface& surface) {
     return {pixels, pixels + size_t(surface.width) * surface.height};
 }
 
-void PixelProbe::composition(const Surface& surface, const Layout& frame, const Pixels& wic) {
+void PixelProbe::composition(const Surface& surface, const Layout& frame, const Pixels& wic) const {
     require(!surface.isLayered() && surface.chain, "DirectComposition silently fell back");
     auto graphics = GraphicsContext::acquire();
     DXGI_SWAP_CHAIN_DESC1 spec{};
@@ -121,7 +121,7 @@ void PixelProbe::composition(const Surface& surface, const Layout& frame, const 
         dxgi.Get(),
         D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_DEFAULT,
                                      D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
-                                     dpi, dpi),
+                                     static_cast<float>(dpi), static_cast<float>(dpi)),
         &target));
     draw(target.Get(), frame);
     const auto result = readTexture(graphics->device.Get(), presented.Get());
@@ -130,15 +130,15 @@ void PixelProbe::composition(const Surface& surface, const Layout& frame, const 
 }
 
 Pixels PixelProbe::render(const Layout& frame) {
-    dib.present(frame);
+    dib.present(frame, dpi);
     auto actual = layered(dib.surface);
-    same(actual, direct(frame), "layered vs WIC");
+    same(actual, direct(frame, dpi), "layered vs WIC");
     for (auto p : actual) {
         const auto alpha = p >> 24;
         if ((p & 255) > alpha || ((p >> 8) & 255) > alpha || ((p >> 16) & 255) > alpha)
             throw std::runtime_error("invalid premultiplied alpha");
     }
-    gpu.present(frame);
+    gpu.present(frame, dpi);
     composition(gpu.surface, frame, actual);
     return actual;
 }
@@ -158,7 +158,7 @@ void PixelProbe::checkLayers() {
     scene.clipped = false;
     scene.add(Mark::Box, {12, 0, 4, 4}).rgb = 0x0000ff;
     auto pixels = render(frame);
-    const auto at = [&](size_t x, size_t y) { return pixels[(y * 16 * scale + x) * scale]; };
+    const auto at = [&](UINT x, UINT y) { return pixels[(y * dpi / 96) * (16 * dpi / 96) + x * dpi / 96]; };
     require(at(1, 1) == 0xffff0000 && at(13, 13) == 0 && at(13, 1) == 0xff0000ff,
             "clip leakage or unbalanced clip");
     const Pixel blend = at(6, 6), premultiplied = at(10, 6);
@@ -168,7 +168,7 @@ void PixelProbe::checkLayers() {
                 channel(blend, 24) == 255 && channel(blend, 16) == 255 - alpha && channel(blend, 8) == alpha,
             "incorrect source-over order or premultiplication");
     pixels.front() ^= 1;
-    rejects([&] { same(pixels, direct(frame), "corrupt channel"); }, "parity accepted a one-bit change");
+    rejects([&] { same(pixels, direct(frame, dpi), "corrupt channel"); }, "parity accepted a one-bit change");
 }
 
 } // namespace qg::test

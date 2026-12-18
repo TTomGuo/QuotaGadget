@@ -316,6 +316,54 @@ template <class Render> void checkSurfaceContrast(bool light, Render render) {
           "Confirmation");
 }
 
+// Exercise the native 2x status-item and lifted-row composites on both renderers. A solid star
+// would have plenty of contrast, so also require colored pixels inside the tinted silhouette.
+template <class Render> void checkProviderContrast(bool light, Render render) {
+    AppConfig config;
+    View view;
+    populatePreviewSample(config, view);
+    view.light = light;
+    const auto check = [&](const Layout& frame, Mark mark, uint32_t backdrop) {
+        auto erased = frame;
+        const auto logo = std::ranges::find(erased.items, mark, &Item::mark);
+        require(logo != erased.items.end(), "missing provider artwork");
+        const auto r = logo->rect;
+        erased.items.erase(logo);
+        const int x = static_cast<int>(2 * r.x), y = static_cast<int>(2 * r.y), side = static_cast<int>(2 * r.w);
+        const auto base = render(erased, backdrop)(x + side / 2, y + side / 2);
+        const auto pixel = render(frame, backdrop);
+        const auto tint = opaque(colors::claudeGlyph(light));
+        unsigned cores = 0;
+        for (int dy = 0; dy < side; ++dy) {
+            for (int dx = 0; dx < side; ++dx) {
+                const auto rgb = pixel(x + dx, y + dy);
+                if (contrast(rgb, base) < 4.5) continue;
+                const auto rgba = opaque(rgb);
+                if (mark == Mark::Claude) {
+                    if (std::abs(rgba[0] - tint[0]) <= 16 && std::abs(rgba[1] - tint[1]) <= 16 &&
+                        std::abs(rgba[2] - tint[2]) <= 16)
+                        ++cores;
+                } else {
+                    const auto [lo, hi] = std::minmax({rgba[0], rgba[1], rgba[2]});
+                    // Opaque tinted channels are <=153 in Light or >=102 in Dark. Allow soft edges.
+                    if (hi - lo >= 24 && (light ? hi <= 161 : lo >= 94)) ++cores;
+                }
+            }
+        }
+        require(cores >= 4, mark == Mark::Claude ? "Claude mask tint or contrast" : "star tint or contrast");
+    };
+    const auto strip = makeMenuBarLayout(config, view);
+    view.face = Face::Settings;
+    for (auto mark : {Mark::Claude, Mark::Antigravity}) {
+        check(strip, mark, light ? 0xeef2f8 : 0x1c1f27);
+        view.reorder.begin(config.rows.size(), mark == Mark::Claude ? 1 : 2);
+        const auto lifted = makeLayout(config, view);
+        require(std::ranges::count(lifted.items, Mark::Shadow, &Item::mark) == 1, "expected a lifted account");
+        for (auto backdrop : {0xeef2f8u, 0x1c1f27u})
+            check(lifted, mark, backdrop);
+    }
+}
+
 template <class Render> void checkTogglePillContrast(bool light, Render render) {
     AppConfig config;
     config.alwaysOnTop = config.launchAtStartup = config.autoUpdateApp = true;
@@ -520,6 +568,7 @@ void renderedInkContrast(bool light) {
     };
     checkTogglePillContrast(light, renderSurface);
     checkSurfaceContrast(light, renderSurface);
+    checkProviderContrast(light, renderSurface);
 
     view.face = Face::Gadget;
     config.rows.front().quota.windows = {{"5h", 14, 3600}, {"Week", 34, 86400}};
@@ -587,6 +636,7 @@ void renderedMacArcs(bool light) {
     };
     checkTogglePillContrast(light, renderSurface);
     checkSurfaceContrast(light, renderSurface);
+    checkProviderContrast(light, renderSurface);
 }
 #endif
 template <class Measure> void requireLayoutTextFit(Measure measure) {

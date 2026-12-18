@@ -12,9 +12,6 @@
 
 namespace qg::test {
 namespace {
-constexpr auto dpi = PixelProbe::dpi;
-constexpr auto scale = PixelProbe::scale;
-
 constexpr Pixel desktop(bool light) {
     return light ? 0xeef2f8u : 0x1c1f27u;
 }
@@ -84,6 +81,19 @@ bool intersects(Rect a, Rect b) {
     return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 }
 
+std::string describe(const Item& item) {
+    constexpr std::array marks{"Box",    "Hairline",    "Outline",  "Shadow",    "Text",    "Codex",
+                               "Claude", "Antigravity", "Refresh",  "Reset",     "Check",   "Show",
+                               "Hide",   "Gear",        "Collapse", "Expand",    "Taskbar", "Close",
+                               "Back",   "Grip",        "TrayDark", "TrayLight", "Arc"};
+    static_assert(marks.size() == static_cast<size_t>(Mark::Arc) + 1);
+    const auto r = item.rect;
+    char box[128]{};
+    std::snprintf(box, sizeof(box), "mark=%s rect=(%.2f,%.2f %.2fx%.2f) DIP",
+                  marks.at(static_cast<size_t>(item.mark)), r.x, r.y, r.w, r.h);
+    return box + (item.text.empty() ? std::string{} : " label=" + wideToUtf8(item.text));
+}
+
 struct InkSample {
     unsigned visible{};
     // Track the weakest of four core pixels. A single bright fringe cannot satisfy the contrast check.
@@ -101,12 +111,13 @@ struct InkSample {
 
     bool legible(bool enabled) const { return visible >= 8 && (!enabled || core.front() >= 4.5); }
 
+    std::string failure(const Item& item) const {
+        return (visible < 8 ? "insufficient ink " : "low contrast ") + describe(item) +
+               " visible=" + std::to_string(visible) + " core=" + std::to_string(core.front()) + ":1";
+    }
+
     void verify(bool enabled, const Item& item) const {
-        if (legible(enabled)) return;
-        throw std::runtime_error("mark " + std::to_string(static_cast<int>(item.mark)) + " " +
-                                 wideToUtf8(item.text) + " at " + std::to_string(item.rect.x) + "," +
-                                 std::to_string(item.rect.y) + " visible=" + std::to_string(visible) +
-                                 " core contrast=" + std::to_string(core.front()));
+        if (!legible(enabled)) throw std::runtime_error(failure(item));
     }
 };
 
@@ -123,7 +134,7 @@ template <class F> void eachPixel(Rect rect, UINT width, UINT height, UINT resol
 
 // Preserve clips, focus rings, halos, highlights and all backgrounds. When glyphs intersect (e.g. the
 // reset badge over the Codex logo), erase just the one under test so its neighbor cannot provide ink.
-Pixels withoutInk(const Layout& frame, UINT resolution = dpi) {
+Pixels withoutInk(const Layout& frame, UINT resolution) {
     auto empty = frame;
     std::erase_if(empty.items, foreground);
     return PixelProbe::direct(empty, resolution);
@@ -141,13 +152,15 @@ Pixels isolateOverlap(const Layout& frame, size_t index, UINT resolution) {
     return {};
 }
 
-std::array<InkSample, 2> sample(const Layout& frame, size_t index, const Pixels& actual, const Pixels& empty) {
+std::array<InkSample, 2> sample(const Layout& frame, size_t index, const Pixels& actual, const Pixels& empty,
+                                UINT resolution) {
     const auto& item = frame.items[index];
-    const auto isolated = isolateOverlap(frame, index, dpi);
+    const auto isolated = isolateOverlap(frame, index, resolution);
     const auto& background = isolated.empty() ? empty : isolated;
     std::array<InkSample, 2> result{};
+    const auto scale = resolution / 96.f;
     eachPixel(item.rect, static_cast<UINT>(std::ceil(frame.width * scale)),
-              static_cast<UINT>(std::ceil(frame.height * scale)), dpi, [&](size_t i) {
+              static_cast<UINT>(std::ceil(frame.height * scale)), resolution, [&](size_t i) {
                   if (actual[i] == background[i]) return;
                   for (bool host : {false, true})
                       result[host].add(composite(actual[i], desktop(host)),
@@ -239,12 +252,122 @@ const Region& target(const Layout& frame, Action action) {
 enum class Panel { Strip, Flyout, Compact, Normal, Settings, Menu, Banner };
 constexpr std::array names{"Strip", "Flyout", "Compact", "Normal", "Settings", "Menu", "Banner"};
 
+struct QuotaCell {
+    int account;
+    Rect box; // DIPs relative to the account's Detail region.
+    std::wstring text;
+};
+
+// Decide what must be visible from the unscrolled fixture, before the display list exists.
+// The strip summarizes the primary pool. Full cards have separate period, value and timer columns.
+std::vector<QuotaCell> expectedQuota(Panel panel, const AppConfig& config, const View& view) {
+    std::vector<QuotaCell> cells;
+    if (panel == Panel::Settings) return cells;
+    const bool summary = panel == Panel::Compact || panel == Panel::Strip;
+    for (size_t i = 0; i < config.rows.size(); ++i) {
+        const auto& row = config.rows[i];
+        const auto& quota = row.quota;
+        const bool dual = row.account.provider == ProviderKind::Antigravity;
+        const auto add = [&](Rect box, std::wstring text) {
+            require(!text.empty(), "empty quota expectation");
+            cells.push_back({static_cast<int>(i), box, std::move(text)});
+        };
+        for (bool nested : {false, true}) {
+            if (nested && (!dual || summary)) break;
+            const auto pool = dual ? (nested ? "Claude" : "Gemini") : "";
+            std::array<const QuotaWindow*, 2> periods{};
+            for (const auto& window : quota.windows) {
+                if (quotaPool(window.name) != pool) continue;
+                const auto period = quotaPeriod(window.name);
+                require(period != QuotaPeriod::Other, "unmapped fixture period");
+                auto& slot = periods[period == QuotaPeriod::FiveHour ? 0 : 1];
+                require(!slot, "duplicate fixture period");
+                slot = &window;
+            }
+            const float top = nested ? 73.f : 26.f;
+            if (!periods[0] && !periods[1]) {
+                if (nested) continue;
+                const bool loading = quota.windows.empty() && !quota.fetchedEpoch && quota.error.empty();
+                if (summary)
+                    add({28, 0, 14, 30}, loading ? L"…" : L"!");
+                else
+                    add({51, top, 137, 32}, loading                 ? L"Loading…"
+                                            : quota.windows.empty() ? L"Quota unavailable"
+                                                                    : L"Gemini unavailable");
+                continue;
+            }
+            const auto left = [](const QuotaWindow* window) {
+                return window ? static_cast<int>(std::lround(100 - window->usedPercent)) : 101;
+            };
+            if (summary) {
+                const int percent = std::min(left(periods[0]), left(periods[1]));
+                const float width = percent == 100 ? 27.f : percent >= 10 ? 20.f : 14.f;
+                add({28, 0, width, 30}, std::to_wstring(percent) + L"%");
+                continue;
+            }
+            for (size_t p = 0; p < periods.size(); ++p) {
+                const auto* window = periods[p];
+                if (!window) continue;
+                const float y = top + (periods[1 - p] ? (p ? 16 : 0) : 8);
+                add({51, y, 18, 16}, p ? L"Wk" : L"5h");
+                add({70, y, 34, 16}, std::to_wstring(left(window)) + L"%");
+                if (window->resetEpoch > 0) add({124, y, 64, 16}, formatCountdown(window->resetEpoch, view.now));
+            }
+        }
+    }
+    return cells;
+}
+
+// Bind each required cell to exactly one foreground item. The per-item pixel pass then isolates and
+// measures its own box, even when another account has the same percentage or reset time.
+void requireQuota(const Layout& frame, std::span<const QuotaCell> cells) {
+    for (const auto& cell : cells) {
+        const Hit hit{Action::Detail, cell.account, {}};
+        const auto region =
+            std::ranges::find_if(frame.regions, [&](const Region& r) { return r.hit.sameTarget(hit); });
+        require(region != frame.regions.end(), "missing account region");
+        auto box = cell.box;
+        box.x += region->rect.x;
+        box.y += region->rect.y;
+        const auto matches = [&](const Item& item) {
+            return item.mark == Mark::Text && item.rect == box && item.text == cell.text &&
+                   owner(frame, item).sameTarget(hit) && foreground(item);
+        };
+        if (std::ranges::count_if(frame.items, matches) != 1)
+            throw std::runtime_error("missing or misplaced quota " + wideToUtf8(cell.text) +
+                                     " account=" + std::to_string(cell.account) +
+                                     " column=" + std::to_string(box.x) + " row=" + std::to_string(box.y));
+    }
+}
+
+void quotaMutations() {
+    AppConfig config;
+    View view;
+    populatePreviewSample(config, view);
+    const auto cells = expectedQuota(Panel::Normal, config, view);
+    auto frame = makeLayout(config, view);
+    require(cells.size() == 24, "four pools with two complete periods each");
+    requireQuota(frame, cells);
+    const auto at = [&](std::wstring_view text) { return std::ranges::find(frame.items, text, &Item::text); };
+    const auto standalone = at(L"38%");
+    require(standalone != frame.items.end() && owner(frame, *standalone).index == 1, "standalone Claude value");
+    auto missing = frame;
+    missing.items.erase(missing.items.begin() + (standalone - frame.items.begin()));
+    rejects([&] { requireQuota(missing, cells); }, "other row text masked a missing quota");
+    const auto gemini = at(L"74%"), nested = at(L"6%");
+    require(gemini != frame.items.end() && nested != frame.items.end(), "both Antigravity weekly values");
+    std::swap(gemini->text, nested->text);
+    rejects([&] { requireQuota(frame, cells); }, "swapped primary and nested values were accepted");
+}
+
 struct Matrix {
+    explicit Matrix(UINT resolution) : probe(resolution) {}
+
     PixelProbe probe;
     bool app{}, stripLight{};
     std::array<bool, static_cast<size_t>(Action::Count)> tested{};
     std::array<unsigned, names.size()> frames{};
-    unsigned ink{}, disabled{}, pairs{}, mutations{};
+    unsigned ink{}, disabled{}, pairs{}, mutations{}, quotaChecks{};
     std::array<double, 2> minimum{21, 21};
 
     // Inert menu headers are read-only information. Only an inert row with a glyph is a disabled command.
@@ -293,12 +416,18 @@ struct Matrix {
         }
     }
 
-    void verify(Panel panel, const Layout& frame) try {
+    void verify(Panel panel, const Layout& frame, std::span<const QuotaCell> cells = {}) try {
         const bool strip = panel == Panel::Strip;
         require(frame.light == (strip ? stripLight : app), "palette owner changed");
+        require(!cells.empty() ||
+                    std::ranges::none_of(frame.regions,
+                                         [](const Region& r) { return r.hit.action == Action::Detail; }),
+                "account frame without fixture expectations");
+        requireQuota(frame, cells);
+        quotaChecks += static_cast<unsigned>(cells.size());
         controls(panel, frame);
         const auto actual = probe.render(frame);
-        const auto empty = withoutInk(frame);
+        const auto empty = withoutInk(frame, probe.dpi);
         unsigned checked = 0;
         for (size_t i = 0; i < frame.items.size(); ++i) {
             const auto& item = frame.items[i];
@@ -306,10 +435,11 @@ struct Matrix {
             const bool enabled = !inactive(frame, item);
             // The app paints one transparent frame, then DWM composites it over the desktop.
             // Only the taskbar must be rerendered when the desktop changes independently.
-            const auto results = sample(frame, i, actual, empty);
+            const auto results = sample(frame, i, actual, empty, probe.dpi);
             for (bool host : {false, true}) {
                 if (strip && stripLight != host) continue;
-                results[host].verify(enabled, item);
+                if (!results[host].legible(enabled))
+                    throw std::runtime_error((host ? "on Light " : "on Dark ") + results[host].failure(item));
                 if (enabled) minimum[host] = std::min(minimum[host], results[host].core.front());
             }
             if (!enabled) ++disabled;
@@ -320,7 +450,7 @@ struct Matrix {
         ++frames.at(static_cast<size_t>(panel));
     } catch (const std::exception& e) {
 
-        throw std::runtime_error(std::string(names.at(static_cast<size_t>(panel))) +
+        throw std::runtime_error(std::to_string(probe.dpi) + " DPI " + names.at(static_cast<size_t>(panel)) +
                                  (frame.light ? " Light " : " Dark ") + e.what());
     }
 
@@ -336,13 +466,14 @@ struct Matrix {
         auto erased = frame;
         erased.items.erase(erased.items.begin() + i);
         const auto blank = probe.render(erased);
-        const auto results = sample(frame, i, blank, withoutInk(frame));
+        const auto empty = withoutInk(frame, probe.dpi);
+        const auto results = sample(frame, i, blank, empty, probe.dpi);
         for (auto result : results)
             rejects([&] { result.verify(true, *it); }, "an erased foreground passed because of a focus ring");
         auto faded = frame;
         faded.items[i].opacity = .3f;
         const auto faint = probe.render(faded);
-        for (auto result : sample(frame, i, faint, withoutInk(frame))) {
+        for (auto result : sample(frame, i, faint, empty, probe.dpi)) {
             result.verify(false, *it);
             rejects([&] { result.verify(true, *it); }, "visible low-contrast ink passed as enabled");
         }
@@ -360,7 +491,10 @@ struct Matrix {
         auto& normalized = off.items[&offLabel - off.items.data()];
         normalized.text = on->text;
         normalized.rect.w = on->rect.w;
-        const auto a = PixelProbe::direct(enabled), b = PixelProbe::direct(off), empty = withoutInk(enabled);
+        const auto dpi = probe.dpi;
+        const auto scale = probe.scale;
+        const auto a = PixelProbe::direct(enabled, dpi), b = PixelProbe::direct(off, dpi),
+                   empty = withoutInk(enabled, dpi);
         const auto w1 = static_cast<UINT>(std::ceil(enabled.width * scale));
         const auto w2 = static_cast<UINT>(std::ceil(off.width * scale));
         const auto dx = static_cast<int>((normalized.rect.x - on->rect.x) * scale);
@@ -384,15 +518,16 @@ struct Matrix {
         ++pairs;
     }
 
-    void sweep(Panel panel, const AppConfig& config, const View& base, std::initializer_list<Action> only = {}) {
+    Layout sweep(Panel panel, const AppConfig& config, const View& base, std::initializer_list<Action> only = {}) {
+        const auto cells = expectedQuota(panel, config, base);
         auto idle = makeLayout(config, base);
-        verify(panel, idle);
+        verify(panel, idle, cells);
         const auto stateFrame = [&](const Layout& frame) {
             require(frame.regions == idle.regions, "interaction changed target geometry");
             require(std::ranges::count_if(frame.items, foreground) ==
                         std::ranges::count_if(idle.items, foreground),
                     "interaction lost a label or glyph");
-            verify(panel, frame);
+            verify(panel, frame, cells);
         };
         for (const auto& r : idle.regions) {
             const auto hit = r.hit;
@@ -421,6 +556,7 @@ struct Matrix {
             if (panel == Panel::Settings && hit.action == Action::Quit)
                 eraseFocused(focused, Mark::Text, hit.action);
         }
+        return idle;
     }
 
     void gadget(Panel panel) {
@@ -434,7 +570,13 @@ struct Matrix {
         config.theme = app ? "light" : "dark";
         view.light = strip ? stripLight : config.lightTheme(!app);
         view.barFlyout = panel == Panel::Flyout;
-        const auto base = makeLayout(config, view);
+        const auto show = [&](const View& state) {
+            const auto cells = expectedQuota(panel, config, state);
+            auto frame = makeLayout(config, state);
+            verify(panel, frame, cells);
+            return frame;
+        };
+        const auto base = strip ? show(view) : sweep(panel, config, view);
         const auto detail = target(base, Action::Detail).rect;
         const auto point = base.hit(detail.x + detail.w / 2, detail.y + detail.h / 2);
         require(point.movable() && point.index == 0 &&
@@ -444,17 +586,15 @@ struct Matrix {
         if (strip) {
             require(base.glassOpacity == 0 && std::ranges::count_if(base.items, dot) == 1,
                     "resting strip with Claude warning");
-            verify(panel, base);
             auto keyboard = view;
             keyboard.focus = point;
-            const auto focused = makeLayout(config, keyboard);
+            const auto focused = show(keyboard);
             target(focused, Action::Refresh);
             require(std::ranges::count(focused.items, Mark::Outline, &Item::mark) == 1,
                     "keyboard alone must expand and focus the strip");
-            verify(panel, focused);
             view.hovered = true;
         }
-        const auto expanded = makeLayout(config, view);
+        const auto expanded = strip ? sweep(panel, config, view) : base;
         target(expanded, Action::Refresh);
         target(expanded, strip || panel == Panel::Flyout ? Action::ModeNormal
                          : compact                       ? Action::ModeTaskbar
@@ -471,7 +611,6 @@ struct Matrix {
                         std::ranges::count(base.items, Mark::Arc, &Item::mark) == 4,
                     "dual-pool glyph or ring missing");
         }
-        sweep(panel, config, view);
         if (!strip && !view.barFlyout) {
             require(base.togglesOnDoubleClick(detail.x + 10, detail.y + 10, Face::Gadget),
                     "Compact toggle unavailable");
@@ -491,15 +630,14 @@ struct Matrix {
         auto& row = config.rows.front();
         row.quota.resetExpiries.front() = view.now + 3600;
         if (!strip && !compact) {
-            const auto warning = makeLayout(config, view);
+            const auto warning = show(view);
             const auto& expiry = label(warning, activeSavedResets(row, view.now).expiryText(view.now));
             require(expiry.bold && expiry.rgb == colors::resetWarning(app), "sub-day countdown missing amber");
-            verify(panel, warning);
         }
         view.refreshing = true;
         view.spin = 72;
         view.resetting = row.account;
-        verify(panel, makeLayout(config, view));
+        show(view);
         view.refreshing = false;
         view.spin = 0;
         view.resetting.reset();
@@ -509,9 +647,8 @@ struct Matrix {
                 window.usedPercent = 100 - left;
             auto hovered = view;
             hovered.setPointer({Action::Detail, 0, {}});
-            auto frame = makeLayout(config, hovered);
+            auto frame = show(hovered);
             label(frame, std::to_wstring(left) + L"%");
-            verify(panel, frame);
         }
         for (int variant = 0; variant < 4; ++variant) {
             row.quota = saved;
@@ -519,31 +656,28 @@ struct Matrix {
             if (variant == 1) row.quota.error = "Offline";
             if (variant >= 2) row.quota = {};
             if (variant == 2) row.quota.error = "No connection";
-            const auto frame = makeLayout(config, view);
+            const auto frame = sweep(panel, config, view);
             if (variant == 2) label(frame, strip || compact ? L"!" : L"Quota unavailable");
             if (!strip && !compact)
                 label(frame, variant == 0 ? L"Stale · 15m" : variant == 3 ? L"Loading…" : L"Sync failed");
             if (variant < 3)
                 require(std::ranges::count_if(frame.items, dot) == (strip || compact ? 2 : 1), "sync dot missing");
-            sweep(panel, config, view);
             if (strip) {
                 auto rest = view;
                 rest.hovered = false;
-                verify(panel, makeLayout(config, rest));
+                show(rest);
             }
         }
         row.quota = saved;
         auto& pools = config.rows.back().quota.windows;
         pools = {{"Gemini Week", 26, 0}, {"Claude Week", 79, 0}};
-        const auto noWarning = makeLayout(config, view);
+        const auto noWarning = show(view);
         require(std::ranges::none_of(noWarning.items, dot), "Claude dot persisted above 20 percent");
-        verify(panel, noWarning);
         pools = {{"Claude Week", 94, 0}};
-        const auto missingGemini = makeLayout(config, view);
+        const auto missingGemini = show(view);
         label(missingGemini, strip || compact ? L"!" : L"Gemini unavailable");
-        verify(panel, missingGemini);
         config.rows.clear();
-        verify(panel, makeLayout(config, view));
+        show(view);
     }
 
     void settings() {
@@ -663,7 +797,7 @@ struct Matrix {
         auto& row = config.rows.front();
         row.quota.resetExpiries.front() = view.now + 3600;
         const auto menu = [&](const MenuItems& items) {
-            const auto base = buildPopupMenuLayout(items, app, scale);
+            const auto base = buildPopupMenuLayout(items, app, probe.scale);
             verify(Panel::Menu, base);
             for (int i = 0; i < static_cast<int>(items.size()); ++i) {
                 const auto& item = items[i];
@@ -678,7 +812,7 @@ struct Matrix {
                             "missing menu icon");
                 if (!item.detail.empty()) label(base, item.detail);
                 // Keyboard selection, pointer hover and a held press all draw the same active index.
-                const auto active = buildPopupMenuLayout(items, app, scale, i);
+                const auto active = buildPopupMenuLayout(items, app, probe.scale, i);
                 if (item.action == Action::Surface)
                     require(active == base, "disabled or read-only row highlighted");
                 else
@@ -712,18 +846,39 @@ struct Matrix {
         }
     }
 
+    // Fractional scaling changes coverage of the nested 9-DIP mark, grip dots and slider rim.
+    void fractionalDpi(bool light) {
+        app = light;
+        AppConfig config;
+        View view;
+        populatePreviewSample(config, view);
+        view.light = light;
+        const auto cells = expectedQuota(Panel::Normal, config, view);
+        verify(Panel::Normal, makeLayout(config, view), cells);
+        view.face = Face::Settings;
+        verify(Panel::Settings, makeLayout(config, view));
+        config.rows.resize(1);
+        verify(Panel::Settings, makeLayout(config, view));
+        view.setPointer({Action::SetOpacity, -1, {}});
+        verify(Panel::Settings, makeLayout(config, view));
+        std::printf("Pixel samples %u DPI %s Normal + Settings, minimum on Light %.3f, on Dark %.3f\n", probe.dpi,
+                    app ? "Light" : "Dark", minimum[1], minimum[0]);
+    }
+
     void run(bool light) {
         app = light;
         probe.checkLayers();
         gadget(Panel::Strip);
         const auto stripInk = ink;
+        const auto stripCells = quotaChecks;
         const auto stripFrames = frames.front();
         const auto stripActions = tested;
         tested.fill(false);
-        ink = frames.front() = 0;
+        quotaChecks = ink = frames.front() = 0;
         stripLight = true;
         gadget(Panel::Strip);
-        require(ink == stripInk && frames.front() == stripFrames && tested == stripActions,
+        require(ink == stripInk && quotaChecks == stripCells && frames.front() == stripFrames &&
+                    tested == stripActions,
                 "strip coverage changed with system theme");
         gadget(Panel::Flyout);
         gadget(Panel::Normal);
@@ -733,10 +888,11 @@ struct Matrix {
         for (size_t i = 0; i < tested.size(); ++i)
             if (!tested[i]) throw std::runtime_error("untested Action " + std::to_string(i));
         for (bool host : {false, true}) {
-            std::printf("Pixel matrix %s on %s: %zu actions, %u ink (%u disabled), %u peer comparisons, %u "
+            std::printf("Pixel matrix %u DPI %s on %s: %zu actions, %u ink (%u disabled), %u quota cells, %u peer "
+                        "comparisons, %u "
                         "erasures + fades, minimum %.3f",
-                        app ? "Light" : "Dark", host ? "Light" : "Dark", tested.size(), ink, disabled, pairs,
-                        mutations, minimum[host]);
+                        probe.dpi, app ? "Light" : "Dark", host ? "Light" : "Dark", tested.size(), ink, disabled,
+                        quotaChecks, pairs, mutations, minimum[host]);
             for (size_t i = 0; i < frames.size(); ++i)
                 std::printf(" %s=%u", names[i], frames[i]);
             std::puts("");
@@ -813,6 +969,7 @@ void readPresented(HWND window, const Layout& frame, UINT resolution, bool hostL
     // Build the WIC coverage masks on the intended desktop. In a PrintWindow DIB the same dark
     // logo can have little RGB distance from transparent black even when displayed contrast is high.
     struct Glyph {
+        const Item& item;
         bool enabled;
         std::vector<std::pair<size_t, Pixel>> points;
     };
@@ -824,17 +981,25 @@ void readPresented(HWND window, const Layout& frame, UINT resolution, bool hostL
         if (!foreground(item)) continue;
         const auto isolated = isolateOverlap(frame, index, resolution);
         const auto& background = isolated.empty() ? empty : isolated;
-        auto& glyph = glyphs.emplace_back(Glyph{!Matrix::inactive(frame, item), {}});
+        auto& glyph = glyphs.emplace_back(Glyph{item, !Matrix::inactive(frame, item), {}});
         eachPixel(item.rect, w, h, resolution, [&](size_t i) {
             const auto k = (i / w) * stride + i % w;
             const auto backdrop = composite(background[k], host);
             if (distance(composite(pixels[k], host), backdrop) >= 40) glyph.points.emplace_back(i, backdrop);
         });
-        require(!glyph.points.empty(), "live glyph has no visible reference ink");
+        if (glyph.points.empty()) throw std::runtime_error("no visible WIC ink " + describe(item));
     }
     require(!glyphs.empty(), "empty live reference");
     const auto* read = static_cast<const Pixel*>(capture.data);
-    const auto assess = [&](Pixel base, bool screen = false) {
+
+    struct Assessment {
+        double mean;
+        std::string failure;
+
+        bool matches() const { return failure.empty(); }
+    };
+
+    const auto assess = [&](Pixel base, bool screen = false) -> Assessment {
         GdiFlush();
         uint64_t error = 0;
         for (UINT y = 0; y < h; ++y)
@@ -850,18 +1015,26 @@ void readPresented(HWND window, const Layout& frame, UINT resolution, bool hostL
                 if (distance(read[i], expected) <= 16) ++matched;
                 if (screen) measured.add(read[i] & 0xffffff, backdrop);
             }
-            if (10 * matched < 9 * glyph.points.size() || (screen && !measured.legible(glyph.enabled)))
-                return std::pair{mean, false};
+            const bool mismatch = 10 * matched < 9 * glyph.points.size();
+            if (mismatch || (screen && !measured.legible(glyph.enabled))) {
+                auto reason =
+                    mismatch ? "WIC pixel mismatch " + describe(glyph.item) : measured.failure(glyph.item);
+                reason += " matched=" + std::to_string(matched) + "/" + std::to_string(glyph.points.size());
+                return {mean, std::move(reason)};
+            }
         }
-        return std::pair{mean, mean <= 1};
+        return {mean, mean <= 1 ? "" : "mean pixel error exceeds 1"};
     };
     UpdateWindow(window);
     check(DwmFlush());
     std::memset(capture.data, 0, size_t(w) * h * 4);
-    require(!assess(0).second && !assess(host, true).second, "blank live image passed the readback oracle");
+    require(!assess(0).matches() && !assess(host, true).matches(), "blank live image passed the readback oracle");
     const bool printed = PrintWindow(window, capture.memory, PW_CLIENTONLY | PW_RENDERFULLCONTENT) != FALSE;
     auto print = assess(0);
-    if (!print.second) print = assess(desktop(hostLight));
+    if (!print.matches()) {
+        auto opaque = assess(host);
+        if (opaque.matches() || opaque.mean < print.mean) print = std::move(opaque);
+    }
     save(L"print");
     for (int attempt = 0; attempt < 4; ++attempt) {
         check(DwmFlush());
@@ -870,18 +1043,21 @@ void readPresented(HWND window, const Layout& frame, UINT resolution, bool hostL
                            SRCCOPY | CAPTUREBLT) &&
                     onPrivateDesktop(),
                 "read visible compositor pixels");
-        const auto [mean, match] = assess(host, true);
-        if (match || attempt == 3) {
+        const auto screen = assess(host, true);
+        if (screen.matches() || attempt == 3) {
             save(L"desktop");
             std::printf("%s %s %s %s on %s %ux%u PrintWindow=%s (%.2f), desktop=%.2f\n",
-                        match && printed && print.second ? "PASS" : "FAIL", fixture, panel,
+                        screen.matches() && printed && print.matches() ? "PASS" : "FAIL", fixture, panel,
                         frame.light ? "Light" : "Dark", hostLight ? "Light" : "Dark", w, h,
-                        printed && print.second ? "match"
-                        : printed               ? "unusable"
-                                                : "unsupported",
-                        print.first, mean);
-            require(printed && print.second, "PrintWindow pixels differ from WIC");
-            require(match, "composited window or glyph differs from WIC");
+                        printed && print.matches() ? "match"
+                        : printed                  ? "unusable"
+                                                   : "unsupported",
+                        print.mean, screen.mean);
+            require(printed, "PrintWindow failed");
+            if (!print.matches() || !screen.matches())
+                throw std::runtime_error(
+                    std::to_string(resolution) + " DPI " +
+                    (!print.matches() ? "PrintWindow " + print.failure : "desktop " + screen.failure));
             return;
         }
     }
@@ -898,8 +1074,13 @@ void pixelLegibility() {
     } apartment;
 
     try {
-        for (bool app : {true, false})
-            Matrix{}.run(app);
+        quotaMutations();
+        for (UINT dpi : {96u, 192u})
+            for (bool app : {true, false})
+                Matrix{dpi}.run(app);
+        for (UINT dpi : {120u, 144u})
+            for (bool app : {true, false})
+                Matrix{dpi}.fractionalDpi(app);
     } catch (const Failure& error) {
         char message[64]{};
         std::snprintf(message, sizeof(message), "pixel readback HRESULT %08lx", error.hr);

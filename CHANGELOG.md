@@ -8,11 +8,12 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- Increased the contrast of toolbar icons, account grips, stale warnings and pressed remove and Quit controls. The Windows Claude and Antigravity marks also stay legible over highlighted rows.
+- Increased contrast for toolbar icons, stale warnings and pressed remove and Quit controls. At 100% scaling the account grips, opacity knob, nested Claude icon, loading ellipsis, reset badge and confirmation checkmark are easier to see.
+- Windows and macOS now use the same Claude and Antigravity tints on the status strip and highlighted account rows.
 
 ### Added
 
-- Windows builds now compare rendered controls with their backgrounds across both app and desktop palettes and check that layered and DirectComposition frames match offscreen rendering. The optional private-desktop test also checks visible pixels and drag movement over another window.
+- Windows builds check rendered controls at 96 and 192 DPI across app and desktop palettes, verify each expected quota value in its own row and compare layered and DirectComposition frames with offscreen rendering. The optional private-desktop test also checks Settings at 96 DPI and verifies drag movement and clamping over another window.
 
 ## [1.6.0] - 2026-12-17
 

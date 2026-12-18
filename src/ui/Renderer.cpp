@@ -12,10 +12,6 @@
 namespace qg {
 
 namespace {
-// Keep the provider silhouettes and the star's gradient legible on tinted rows in both palettes.
-constexpr colors::Pair claudeGlyph{0x993818, 0xffc7a3};
-constexpr float starTint = .40f;
-
 // D2D tessellates in layout coordinates. Translating an origin-centered path
 // changes edge coverage at fractional DPI, so placement is part of the geometry key.
 struct Shape {
@@ -122,8 +118,8 @@ void drawGlyph(ID2D1RenderTarget* target, ID2D1Factory* factory, Paths& paths, I
         line(-3, -3, 3, 3);
         line(-3, 3, 3, -3);
     } else if (item.mark == Mark::Check) {
-        line(-4.2f, .3f, -1.3f, 3.2f);
-        line(-1.3f, 3.2f, 4.4f, -3.0f);
+        line(-4.2f, .3f, -1.3f, 3.2f, checkStrokeWidth);
+        line(-1.3f, 3.2f, 4.4f, -3.0f, checkStrokeWidth);
     } else if (item.mark == Mark::Collapse) {
         target->DrawRoundedRectangle(rounded({x - 5.5f, y - 3.0f, 11.0f, 6.0f}, 3.0f), brush, 1.35f, stroke);
         target->FillEllipse({{x - 2.3f, y}, 1.0f, 1.0f}, brush);
@@ -135,7 +131,7 @@ void drawGlyph(ID2D1RenderTarget* target, ID2D1Factory* factory, Paths& paths, I
     } else if (item.mark == Mark::Grip) {
         for (int i = -1; i <= 1; ++i)
             for (float dx : {-2.0f, 2.0f})
-                target->FillEllipse({{x + dx, y + static_cast<float>(i) * 4}, 1, 1}, brush);
+                target->FillEllipse({{x + dx, y + static_cast<float>(i) * 4}, item.radius, item.radius}, brush);
     } else {
         const auto mark = item.mark == Mark::Reset ? Mark::Refresh : item.mark;
         auto* path = shapePath(factory, paths, {mark, x, y});
@@ -426,9 +422,9 @@ struct Renderer::State {
             target->DrawBitmap(iconBitmap, rect, item.opacity);
         if (item.mark == Mark::Codex || item.mark == Mark::Claude || item.mark == Mark::Antigravity) {
             if (item.mark == Mark::Claude)
-                brush->SetColor(D2D1::ColorF(claudeGlyph(light)));
+                brush->SetColor(D2D1::ColorF(colors::claudeGlyph(light)));
             else if (item.mark == Mark::Antigravity)
-                brush->SetColor(D2D1::ColorF(light ? colors::black : colors::white, starTint));
+                brush->SetColor(D2D1::ColorF(colors::starTint(light), colors::starTintAlpha));
             else
                 brush->SetColor(d2dColor(Ink::Primary, light));
             auto aa = target->GetAntialiasMode();

@@ -321,7 +321,7 @@ void savedResetBadgeTests() {
                                 halo.rect == Rect{right - w - 1, bottom - h - 1, w + 2, h + 2},
                             "badge pill and glass halo fit the bottom-right corner of each ring");
                     require(label.mark == Mark::Text && label.text == (count > 9 ? L"9+" : L"2") &&
-                                label.size == (compact ? 7.5f : 9) && label.bold && label.mono &&
+                                label.size == (compact ? 8.5f : 9) && label.bold && label.mono &&
                                 label.align == Align::Center && label.ink == (light ? Ink::White : Ink::DarkInk) &&
                                 label.rect == fill.rect,
                             "saved reset count is centered in contrasting tabular text and caps at 9+");

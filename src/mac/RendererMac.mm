@@ -129,7 +129,7 @@ NSArray* loadIcons() {
     return [icons copy];
 }
 
-void drawIcon(CGContextRef context, const Item& item) {
+void drawIcon(CGContextRef context, const Item& item, bool light) {
     static NSArray* const images = loadIcons();
     auto image = (__bridge CGImageRef)images[item.mark == Mark::Codex ? 0 : item.mark == Mark::Claude ? 1 : 2];
     auto rect = bounds(item.rect);
@@ -137,16 +137,17 @@ void drawIcon(CGContextRef context, const Item& item) {
     CGContextScaleCTM(context, 1, -1);
     rect.origin = CGPointZero;
     CGContextSetInterpolationQuality(context, kCGInterpolationHigh);
-    if (item.mark == Mark::Codex) {
-        // Tint the provider's RGBA artwork by its alpha within an isolated layer.
-        CGContextBeginTransparencyLayerWithRect(context, rect, nullptr);
-        CGContextDrawImage(context, rect, image);
-        CGContextSetBlendMode(context, kCGBlendModeSourceIn);
-        CGContextFillRect(context, rect);
-        CGContextEndTransparencyLayer(context);
-    } else {
-        CGContextDrawImage(context, rect, image);
-    }
+    // Match Direct2D's two passes for the star. The source-in mask must never touch the row below it.
+    if (item.mark == Mark::Antigravity) CGContextDrawImage(context, rect, image);
+    CGContextBeginTransparencyLayerWithRect(context, rect, nullptr);
+    CGContextDrawImage(context, rect, image);
+    CGContextSetBlendMode(context, kCGBlendModeSourceIn);
+    if (item.mark == Mark::Claude)
+        rgb(context, colors::claudeGlyph(light));
+    else if (item.mark == Mark::Antigravity)
+        rgb(context, colors::starTint(light), colors::starTintAlpha);
+    CGContextFillRect(context, rect);
+    CGContextEndTransparencyLayer(context);
 }
 
 void drawGlyph(CGContextRef context, const Item& item) {
@@ -169,6 +170,7 @@ void drawGlyph(CGContextRef context, const Item& item) {
         CGContextAddLineToPoint(context, 3, -3);
         break;
     case Mark::Check:
+        CGContextSetLineWidth(context, checkStrokeWidth);
         CGContextMoveToPoint(context, -4.2, .3);
         CGContextAddLineToPoint(context, -1.3, 3.2);
         CGContextAddLineToPoint(context, 4.4, -3.0);
@@ -205,7 +207,8 @@ void drawGlyph(CGContextRef context, const Item& item) {
     case Mark::Grip:
         for (auto x : {-2, 2})
             for (auto y : {-4, 0, 4})
-                CGContextFillEllipseInRect(context, CGRectMake(x - 1, y - 1, 2, 2));
+                CGContextFillEllipseInRect(
+                    context, CGRectMake(x - item.radius, y - item.radius, 2 * item.radius, 2 * item.radius));
         return;
     case Mark::Refresh:
     case Mark::Reset:
@@ -362,7 +365,7 @@ void drawLayout(CGContextRef context, const Layout& layout) {
         case Mark::Codex:
         case Mark::Claude:
         case Mark::Antigravity:
-            drawIcon(context, item);
+            drawIcon(context, item, layout.light);
             break;
         default:
             drawGlyph(context, item);

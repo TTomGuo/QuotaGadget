@@ -172,7 +172,7 @@ struct GadgetBuilder : Builder {
     void resetBadge(Rect gauge, int count, bool compact) {
         constexpr float stripHeight = 9, cardHeight = 13, stripExtra = 3, cardExtra = 5;
         constexpr float stripOverhang = 2.5f, cardOverhang = 1, bottomOverhang = 2;
-        constexpr float stripFont = 7.5f, cardFont = 9;
+        constexpr float stripFont = 8.5f, cardFont = 9;
         const float h = compact ? stripHeight : cardHeight;
         const float w = h + (count > 9 ? (compact ? stripExtra : cardExtra) : 0);
         const Rect pill{gauge.x + gauge.w + (compact ? stripOverhang : cardOverhang) - w,
@@ -385,7 +385,10 @@ struct GadgetBuilder : Builder {
         }
         if (!limit) {
             const bool unavailable = !quota.windows.empty() || quota.fetchedEpoch || !quota.error.empty();
-            text(value, unavailable ? L"!" : L"…", kStripText, Ink::SecondaryText, true, Align::Left);
+            if (unavailable)
+                text(value, L"!", kStripText, Ink::SecondaryText, true);
+            else
+                text(value, L"…", 12, Ink::Primary, true);
             return;
         }
         const bool dim = !quota.error.empty() || isQuotaStale(quota, view.now);

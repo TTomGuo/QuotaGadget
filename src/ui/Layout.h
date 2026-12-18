@@ -32,6 +32,11 @@ inline constexpr Pair toggleOn{0x1a3789, 0xc7ecfe};        // 10.32 / 14.13
 inline constexpr Pair updateWarning{0x92400e, 0xfbbf24};   // 6.80 / 10.54
 inline constexpr Pair updateSuccess{0x065f46, 0x6ee7b7};   // 7.37 / 11.55
 
+// Use the provider artwork's alpha mask. Keep the gradient under the Antigravity tint.
+inline constexpr Pair claudeGlyph{0x893116, 0xffc7a3};
+inline constexpr Pair starTint{0x000000, 0xffffff};
+inline constexpr float starTintAlpha = .40f;
+
 inline constexpr uint32_t lightResetBadge = 0x2563eb; // White on blue 5.17, DarkInk on Dark Accent 8.36.
 inline constexpr uint32_t lightMenuAccent = 0x1d4ed8; // 6.52 / 8.11 with Dark Accent on MenuGlass.
 inline constexpr uint32_t destructiveFill = 0xef4444;
@@ -281,6 +286,7 @@ struct Region {
 };
 
 inline constexpr float settingsWidth = 286;
+inline constexpr float checkStrokeWidth = 1.75f;
 // Finite measurement constraint for a single line before the host assigns its final column width.
 inline constexpr float unboundedTextWidth = 65536;
 

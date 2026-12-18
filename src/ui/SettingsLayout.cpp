@@ -72,7 +72,8 @@ struct SettingsBuilder : Builder {
         const bool hot = over(Action::ReorderAccount, index) || over(Action::Account, index);
         if (lifted) add(Mark::Shadow, rect, Ink::Elevated, kCardRadius);
         box(rect, lifted || hot ? Ink::Elevated : Ink::Tonal, kCardRadius);
-        add(Mark::Grip, centered(gripX, gripWidth, gripHeight), hot ? Ink::Primary : Ink::Secondary);
+        // A one-DIP radius leaves only partially covered pixels at 100% scaling.
+        add(Mark::Grip, centered(gripX, gripWidth, gripHeight), hot ? Ink::Primary : Ink::Secondary, 1.25f);
         add(providerMark(row.account.provider), centered(iconX, iconSize, iconSize));
         text({nameX, rect.y, nameWidth, rect.h},
              utf8ToWide(shortAccountLabel(config.rows, static_cast<size_t>(index))), kBodySize, Ink::Primary,
@@ -120,7 +121,7 @@ struct SettingsBuilder : Builder {
 
     void opacityRow(float y) {
         constexpr float labelWidth = 68, valueX = 230, valueWidth = 37, trackHeight = 4;
-        constexpr float idleRadius = 7, activeRadius = 8, border = 1;
+        constexpr float idleRadius = 7, activeRadius = 8, border = 1.5f;
         constexpr float hitWidth = kSliderWidth + 2 * idleRadius;
         const float centerY = y + kRowHeight / 2;
         box({kLabelX, y, kRuleWidth, kDividerHeight}, Ink::Divider);
