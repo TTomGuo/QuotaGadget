@@ -2,16 +2,8 @@
 // A worker waits for delegate completion or cancellation. AppKit's main queue must remain free.
 
 #include "platform/Http.h"
-#include "core/Types.h"
-#import <Foundation/Foundation.h>
+#include "NativeString.h"
 #import <Security/Security.h>
-
-namespace {
-NSString* string(std::wstring_view value) {
-    const auto bytes = qg::wideToUtf8(value);
-    return [[NSString alloc] initWithBytes:bytes.data() length:bytes.size() encoding:NSUTF8StringEncoding];
-}
-} // namespace
 
 @interface QGRequest : NSObject <NSURLSessionDataDelegate>
 @property(nonatomic) BOOL loopback;
@@ -92,11 +84,11 @@ NSURL* endpoint(const wchar_t* host, unsigned short port, bool tls, const std::w
     if (!port || !path.starts_with(L'/')) return nil;
     NSURLComponents* url = [[NSURLComponents alloc] init];
     url.scheme = tls ? @"https" : @"http";
-    url.host = string(host);
+    url.host = stringValue(host);
     url.port = @(port);
     const auto query = path.find(L'?');
-    url.percentEncodedPath = string(std::wstring_view(path).substr(0, query));
-    if (query != path.npos) url.percentEncodedQuery = string(std::wstring_view(path).substr(query + 1));
+    url.percentEncodedPath = stringValue(std::wstring_view(path).substr(0, query));
+    if (query != path.npos) url.percentEncodedQuery = stringValue(std::wstring_view(path).substr(query + 1));
     return url.URL;
 }
 
@@ -112,7 +104,7 @@ RawHttpReply request(NSURL* url, bool local, const std::wstring& headers, const 
             req.HTTPMethod = @"POST";
             req.HTTPBody = [NSData dataWithBytes:body.data() length:body.size()];
         }
-        for (NSString* line in [string(headers) componentsSeparatedByString:@"\r\n"]) {
+        for (NSString* line in [stringValue(headers) componentsSeparatedByString:@"\r\n"]) {
             if (!line.length) continue;
             const NSRange separator = [line rangeOfString:@":"];
             if (separator.location == NSNotFound) return {};
@@ -163,7 +155,7 @@ RawHttpReply request(NSURL* url, bool local, const std::wstring& headers, const 
 RawHttpReply httpsGetRaw(std::wstring_view url, const std::wstring& headers, size_t cap, CancelToken stop,
                          int timeout, int64_t budget) {
     if (!url.starts_with(L"https://")) return {};
-    return request([NSURL URLWithString:string(url)], false, headers, {}, stop, true, cap, timeout, budget);
+    return request([NSURL URLWithString:stringValue(url)], false, headers, {}, stop, true, cap, timeout, budget);
 }
 
 HttpReply httpsRequest(const wchar_t* host, const std::wstring& path, const std::wstring& headers,

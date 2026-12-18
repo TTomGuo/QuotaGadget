@@ -3,7 +3,6 @@
 
 #import "MacApp.h"
 #include "RendererMac.h"
-#include "core/Core.h"
 #include <cmath>
 
 using namespace qg;
@@ -19,11 +18,6 @@ using namespace qg;
 @end
 
 namespace qg {
-NSString* stringValue(std::wstring_view text) {
-    const auto bytes = wideToUtf8(text);
-    return [[NSString alloc] initWithBytes:bytes.data() length:bytes.size() encoding:NSUTF8StringEncoding];
-}
-
 NSVisualEffectView* visualEffect(NSRect frame, NSVisualEffectMaterial material) {
     auto effect = [[NSVisualEffectView alloc] initWithFrame:frame];
     effect.material = material;

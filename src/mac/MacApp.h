@@ -3,6 +3,7 @@
 
 #pragma once
 #import <AppKit/AppKit.h>
+#include "NativeString.h"
 #include "ui/AppModel.h"
 #include "platform/Handles.h"
 #include <memory>
@@ -45,8 +46,6 @@ struct MacJob {
 @end
 
 namespace qg {
-// Copy the supplied wide string into an ARC-managed NSString. No borrowed storage escapes.
-NSString* stringValue(std::wstring_view text);
 // Native glass samples the desktop behind the window and remains active while the panel is unfocused.
 NSVisualEffectView* visualEffect(NSRect frame, NSVisualEffectMaterial material);
 // Panels retain their content under ARC. Only interactive panels take input or become key.

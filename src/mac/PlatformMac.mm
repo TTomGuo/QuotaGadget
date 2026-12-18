@@ -1,5 +1,5 @@
 // mac — Implement POSIX file, cancellation and startup primitives for the shared platform API.
-// File and lock operations are synchronous. Login registration belongs to the main thread.
+// File operations are synchronous. Login registration belongs to the main thread.
 
 #include "platform/FileSystem.h"
 #include "platform/Handles.h"
@@ -97,7 +97,7 @@ uint64_t steadyMillis() noexcept {
 
 bool CancelToken::wait(unsigned milliseconds) const noexcept {
     const auto until = steadyMillis() + milliseconds;
-    pollfd fd{reader, POLLIN, 0};
+    pollfd fd{signal, POLLIN, 0};
     while (!stop_requested()) {
         const auto now = steadyMillis();
         if (now >= until) break;
@@ -122,24 +122,6 @@ void CancelSource::requestStop() noexcept {
     if (!cancelled.exchange(true, std::memory_order_release))
         while (write(signal[1], "x", 1) < 0 && errno == EINTR) {
         }
-}
-
-SrwLockGuard::SrwLockGuard(SrwLock& lock) noexcept : owner(&lock) {
-    lock.lock.lock();
-}
-
-SrwLockGuard::SrwLockGuard(SrwLock& lock, CancelToken stop) noexcept {
-    while (!stop.stop_requested()) {
-        if (lock.lock.try_lock()) {
-            owner = &lock;
-            return;
-        }
-        if (stop.wait(25)) return;
-    }
-}
-
-SrwLockGuard::~SrwLockGuard() {
-    if (owner) owner->lock.unlock();
 }
 
 bool equalPath(std::wstring_view left, std::wstring_view right) {

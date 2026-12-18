@@ -80,10 +80,16 @@ std::wstring under(const wchar_t* key, std::wstring_view relative) {
 }
 } // namespace provider
 
-SrwLock& providerGate(ProviderKind provider) {
+std::unique_lock<std::mutex> providerGate(ProviderKind provider, CancelToken stop) {
     // The stable ProviderKind ordinal selects the credential and tier-cache serialization domain.
-    static constinit SrwLock gates[3];
-    return gates[static_cast<size_t>(provider)];
+    static constinit std::mutex gates[3];
+    while (!stop.stop_requested()) {
+        std::unique_lock lock(gates[static_cast<size_t>(provider)], std::try_to_lock);
+        if (stop.stop_requested()) break;
+        if (lock) return lock;
+        if (stop.wait(25)) break;
+    }
+    return {};
 }
 
 namespace {
@@ -178,8 +184,8 @@ std::string localEmail(const AccountSpec& account, const std::wstring& home) {
 
 bool login(const AccountSpec& account, const std::wstring& home, CancelToken stop) {
     try {
-        SrwLockGuard lock(providerGate(account.provider), stop);
-        if (stop.stop_requested() || !lock) return false;
+        auto lock = providerGate(account.provider, stop);
+        if (!lock) return false;
         if (account.provider == ProviderKind::Claude) return false;
         const auto cli = provider::findProviderCli(account.provider);
         if (cli.empty()) return false;
@@ -198,8 +204,8 @@ bool login(const AccountSpec& account, const std::wstring& home, CancelToken sto
 
 bool canImport(const AccountSpec& account, CancelToken stop) {
     try {
-        SrwLockGuard lock(providerGate(account.provider), stop);
-        if (stop.stop_requested() || !lock) return false;
+        auto lock = providerGate(account.provider, stop);
+        if (!lock) return false;
         if (!isDefaultProfile(account)) return false;
         if (account.provider == ProviderKind::Claude) return provider::hasClaudeDesktop();
         if (account.provider == ProviderKind::Codex) return fileExists(joinPath(account.profileDir, L"auth.json"));
@@ -218,8 +224,8 @@ AccountQuota fetchQuota(const AccountSpec& account, const std::wstring& home, bo
     if (stop.stop_requested()) return failed("Refresh cancelled");
     AccountQuota quota;
     try {
-        SrwLockGuard lock(providerGate(account.provider), stop);
-        if (stop.stop_requested() || !lock) return failed("Refresh cancelled");
+        auto lock = providerGate(account.provider, stop);
+        if (!lock) return failed("Refresh cancelled");
         if (account.provider == ProviderKind::Claude) {
             if (!isDefaultProfile(account)) return failed("Invalid profile");
             quota = provider::claudeDesktopHistory(stop);

@@ -11,42 +11,33 @@ namespace qg {
 namespace {
 std::wstring childEnvironment(Environment overrides, std::wstring_view batchPath) {
     if (!overrides.size() && batchPath.empty()) return {};
-    wchar_t* all = GetEnvironmentStringsW();
+    UniqueHandle<LPWCH, FreeEnvironmentStringsW> all(GetEnvironmentStringsW());
     if (!all) fail("Environment unavailable");
 
-    struct Free {
-        wchar_t* block;
-
-        ~Free() { FreeEnvironmentStringsW(block); }
-    } free{all};
-
-    std::vector<Environment::value_type> vars;
-    const auto compare = [](std::wstring_view left, std::wstring_view right) {
+    // A Windows environment block is sorted by ordinal, case-insensitive variable name.
+    const auto less = [](std::wstring_view left, std::wstring_view right) {
         return CompareStringOrdinal(left.data(), static_cast<int>(left.size()), right.data(),
-                                    static_cast<int>(right.size()), TRUE);
+                                    static_cast<int>(right.size()), TRUE) == CSTR_LESS_THAN;
     };
-    const auto assign = [&](std::wstring_view key, std::wstring_view value, bool remove) {
-        const auto where =
-            std::lower_bound(vars.begin(), vars.end(), key, [&](const auto& pair, const auto& sought) {
-                return compare(pair.first, sought) == CSTR_LESS_THAN;
-            });
-        const bool found = where != vars.end() && compare(where->first, key) == CSTR_EQUAL;
-        if (remove) {
-            if (found) vars.erase(where);
-        } else if (found) {
-            where->second = value;
-        } else {
-            vars.emplace(where, key, value);
-        }
+    using Variable = Environment::value_type;
+    std::vector<Variable> vars;
+    const auto assign = [&](std::wstring_view key, std::wstring_view value, bool remove = false) {
+        const auto pos = std::ranges::lower_bound(vars, key, less, &Variable::first);
+        if (pos == vars.end() || less(key, pos->first)) {
+            if (!remove) vars.emplace(pos, key, value);
+        } else if (remove)
+            vars.erase(pos);
+        else
+            pos->second = value;
     };
-    for (auto cursor = all; *cursor; cursor += wcslen(cursor) + 1) {
+    for (auto cursor = all.value; *cursor; cursor += wcslen(cursor) + 1) {
         const std::wstring_view entry(cursor);
-        const auto split = entry.find(L'=', 1);
-        if (split != entry.npos) assign(entry.substr(0, split), entry.substr(split + 1), false);
+        const auto split = entry.find(L'=', 1); // Drive-local entries start with '='.
+        if (split != entry.npos) assign(entry.substr(0, split), entry.substr(split + 1));
     }
     for (const auto& [key, value] : overrides)
         assign(key, value, value.empty());
-    if (!batchPath.empty()) assign(L"QuotaGadgetCli", batchPath, false);
+    if (!batchPath.empty()) assign(L"QuotaGadgetCli", batchPath);
     std::wstring block;
     for (const auto& [key, value] : vars) {
         block += key;

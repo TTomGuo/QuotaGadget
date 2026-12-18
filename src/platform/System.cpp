@@ -1,5 +1,5 @@
 // platform — Bridge startup preferences, tray state and message dispatch to Win32.
-// Shell UI stays on the message thread. Exclusive provider locks may also be acquired by workers.
+// Shell UI stays on the message thread.
 
 #include "System.h"
 #include "AppInstall.h"
@@ -99,24 +99,6 @@ int windowMessageLoop() {
         DispatchMessageW(&message);
     }
     return status < 0 ? 1 : 0;
-}
-
-SrwLockGuard::SrwLockGuard(SrwLock& lock) noexcept : owner(&lock) {
-    AcquireSRWLockExclusive(&lock.lock);
-}
-
-SrwLockGuard::SrwLockGuard(SrwLock& lock, CancelToken stop) noexcept {
-    while (!stop.stop_requested()) {
-        if (TryAcquireSRWLockExclusive(&lock.lock)) {
-            owner = &lock;
-            break;
-        }
-        if (stop.wait(25)) break;
-    }
-}
-
-SrwLockGuard::~SrwLockGuard() {
-    if (owner) ReleaseSRWLockExclusive(&owner->lock);
 }
 
 } // namespace qg

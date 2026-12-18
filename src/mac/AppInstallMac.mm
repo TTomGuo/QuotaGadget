@@ -2,8 +2,7 @@
 // Worker thread. Temporary directories and the read-only mount belong to one update attempt.
 
 #include "platform/AppInstall.h"
-#include "core/Types.h"
-#import <Foundation/Foundation.h>
+#include "NativeString.h"
 #include <CommonCrypto/CommonDigest.h>
 #include <cerrno>
 #include <cstdlib>
@@ -14,10 +13,6 @@
 
 namespace qg {
 namespace {
-NSString* nsPath(const std::wstring& path) {
-    return [NSString stringWithUTF8String:wideToUtf8(path).c_str()];
-}
-
 bool tool(NSString* path, NSArray<NSString*>* args, CancelToken stop = {}) {
     NSTask* task = [NSTask new];
     task.executableURL = [NSURL fileURLWithPath:path];
@@ -69,7 +64,7 @@ bool sha256(std::string_view bytes, unsigned char (&digest)[32]) {
 AppInstall::~AppInstall() = default;
 
 bool AppInstall::prepare() {
-    NSString* bundle = nsPath(target);
+    NSString* bundle = stringValue(target);
     struct statfs fs{};
     return [bundle.pathExtension isEqual:@"app"] && !statfs(bundle.fileSystemRepresentation, &fs) &&
            !(fs.f_flags & MNT_RDONLY) &&
@@ -77,7 +72,7 @@ bool AppInstall::prepare() {
 }
 
 bool AppInstall::replace(std::string_view bytes, CancelToken stop) {
-    NSString* bundle = nsPath(target);
+    NSString* bundle = stringValue(target);
     TempDir work([NSTemporaryDirectory() stringByAppendingPathComponent:@"QuotaGadget-XXXXXX"]);
     if (!work.path) return false;
     NSString* dmg = [work.path stringByAppendingPathComponent:@"release.dmg"];

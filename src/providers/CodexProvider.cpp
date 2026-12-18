@@ -224,8 +224,8 @@ std::string consumeCodexReset(const AccountSpec& account, const std::wstring& ho
     constexpr auto changed = "Account changed. Refresh quota before using a reset.";
     try {
         if (account.provider != ProviderKind::Codex) return "Invalid profile";
-        SrwLockGuard lock(providerGate(ProviderKind::Codex), stop);
-        if (!lock || stop.stop_requested()) return "Reset cancelled";
+        auto lock = providerGate(ProviderKind::Codex, stop);
+        if (!lock) return "Reset cancelled";
         const auto auth = joinPath(account.profileDir, L"auth.json");
         if (!isDefaultProfile(account) && !ownedProfilePath(home, account.profileDir)) return "Invalid profile";
         // The menu may outlive a sign-in change. Check disk identity before starting the CLI and again

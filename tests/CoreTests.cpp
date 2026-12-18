@@ -731,7 +731,8 @@ void typedWorker() {
     require(!queue.finish(0), "Unknown completion is ignored");
 
     // Hold the sign-in gate so cancellation is tested while the task is pending.
-    SrwLockGuard hold(providerGate(ProviderKind::Codex));
+    auto hold = providerGate(ProviderKind::Codex, {});
+    require(hold.owns_lock(), "Hold the provider gate until the pending sign-in observes cancellation");
     queue.start(window, AddAccountResult{invalid, home, true, {}, false, false, {}});
     queue.cancelSignIn();
     message = queue.finish(receiveWorkerMessage(window));

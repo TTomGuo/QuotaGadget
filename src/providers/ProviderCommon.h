@@ -4,6 +4,7 @@
 #pragma once
 #include "platform/FileSystem.h"
 #include "platform/Http.h"
+#include <mutex>
 #include <optional>
 
 namespace qg {
@@ -89,7 +90,7 @@ std::string agyCommand(const std::wstring& cli, bool tier, CancelToken);
 // for a refresh. A nonempty status must be shown without automatically retrying a possible redemption.
 std::string consumeCodexReset(const AccountSpec&, const std::wstring& home, std::string_view expectedAccountId,
                               CancelToken, decltype(&provider::findProviderCli) = provider::findProviderCli);
-// One process-lifetime, non-recursive lock per ProviderKind. Never nest a second operation under the same gate.
-SrwLock& providerGate(ProviderKind provider);
+// One non-recursive lock per provider. An empty guard means cancellation won the race to acquire it.
+[[nodiscard]] std::unique_lock<std::mutex> providerGate(ProviderKind, CancelToken);
 
 } // namespace qg
