@@ -365,11 +365,13 @@ void parserSweep() {
         }
         if (settings) {
             require(file && settings->opacity >= 0 && settings->opacity <= 100 &&
-                        !(settings->compact && settings->taskbar) && std::isfinite(settings->left.value_or(0)),
+                        !(settings->isCompact() && settings->isDocked()) &&
+                        std::isfinite(settings->left.value_or(0)),
                     "invalid settings bounds");
             if (i % 8 == 7) {
                 const auto saved = parseConfigJson(serializeConfigJson(*settings).dump());
-                require(saved.opacity == settings->opacity && saved.rows.size() == settings->rows.size(),
+                require(saved.style == settings->style && saved.opacity == settings->opacity &&
+                            saved.rows.size() == settings->rows.size(),
                         "settings changed on reload");
             }
         }

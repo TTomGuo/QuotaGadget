@@ -180,18 +180,18 @@ void checkToolbarPointer(WidgetTestMacApp* app) {
     [bar mouseDragged:mouse(bar, gear, NSEventTypeLeftMouseDragged)];
     if (pressed()) throw std::runtime_error("toolbar drag to another action retained pressed paint");
     [bar mouseUp:mouse(bar, gear, NSEventTypeLeftMouseUp)];
-    if (app->model->view.face != Face::Gadget || app->model->config.compact)
+    if (app->model->view.face != Face::Gadget || app->model->config.isCompact())
         throw std::runtime_error("toolbar drag between actions activated one");
     [bar mouseDown:mouse(bar, compact, NSEventTypeLeftMouseDown)];
     escape(bar);
     [bar mouseUp:mouse(bar, compact, NSEventTypeLeftMouseUp)];
     hover(card, detail);
     hover(bar, compact);
-    if (pressed() || app->model->config.compact)
+    if (pressed() || app->model->config.isCompact())
         throw std::runtime_error("toolbar Escape must clear the press and discard the release");
     app->model->config.rows.front().quota.windows = {{"Gemini 5h", 28, 0}};
     click(bar, compact);
-    if (!app->model->config.compact)
+    if (!app->model->config.isCompact())
         throw std::runtime_error("toolbar single click must switch to Compact and hide the header");
     const auto refresh = actionPoint(app->layout, Action::Refresh);
     const auto menuBar = actionPoint(app->layout, Action::ModeTaskbar);
@@ -205,7 +205,7 @@ void checkToolbarPointer(WidgetTestMacApp* app) {
     for (NSInteger count : {1, 2}) {
         const auto calls = app.manualRefreshes;
         click(card, refresh, count);
-        if (!app->model->config.compact || app.manualRefreshes != calls + 1 || !app->jobs.empty())
+        if (!app->model->config.isCompact() || app.manualRefreshes != calls + 1 || !app->jobs.empty())
             throw std::runtime_error(
                 "Compact Refresh must dispatch a manual refresh without expanding or bypassing isolation");
     }
@@ -214,7 +214,7 @@ void checkToolbarPointer(WidgetTestMacApp* app) {
         NSCursor.currentCursor != NSCursor.arrowCursor)
         throw std::runtime_error("Compact Menu Bar must show only its own tooltip and use the arrow");
     click(card, menuBar);
-    if (app->model->config.displayStyle() != DisplayStyle::Taskbar || app->cardPanel.visible)
+    if (app->model->config.style != DisplayStyle::Taskbar || app->cardPanel.visible)
         throw std::runtime_error("Compact Menu Bar single click must dock the card");
     clickStatus(app->statusItem.button, NSEventTypeLeftMouseUp);
     hover(card, actionPoint(app->layout, Action::Detail));
@@ -223,8 +223,7 @@ void checkToolbarPointer(WidgetTestMacApp* app) {
         app->layout.hit(floatControl.x, floatControl.y).tip != L"Float")
         throw std::runtime_error("menu bar flyout must offer Float in the same toolbar slot as Compact");
     click(bar, floatControl);
-    if (app->model->config.displayStyle() != DisplayStyle::Normal || app->model->view.barFlyout ||
-        !app->cardPanel.visible)
+    if (app->model->config.style != DisplayStyle::Normal || app->model->view.barFlyout || !app->cardPanel.visible)
         throw std::runtime_error("Float single click must restore the Normal card");
 }
 
@@ -333,7 +332,7 @@ void checkWidgetControls() {
     }
     checkToolbarPointer(app);
     click(surface, actionPoint(app->layout, Action::Detail), 2);
-    if (!app->model->config.compact || !loadConfigFile(fixture.path).compact || app->layout.glass ||
+    if (!app->model->config.isCompact() || !loadConfigFile(fixture.path).isCompact() || app->layout.glass ||
         container.layer.cornerRadius != 15 || NSMaxY(panel.frame) != NSMaxY(normal) ||
         NSMinX(panel.frame) != NSMinX(normal))
         throw std::runtime_error("double click must persist Compact and keep its pill anchored at top left");
@@ -351,7 +350,7 @@ void checkWidgetControls() {
     const auto saved = loadConfigFile(fixture.path);
     const NSRect moved = panel.frame;
     const CGFloat primaryTop = NSMaxY(NSScreen.screens.firstObject.frame);
-    if (!saved.compact || !app->model->config.compact || saved.left != NSMinX(moved) ||
+    if (!saved.isCompact() || !app->model->config.isCompact() || saved.left != NSMinX(moved) ||
         saved.top != primaryTop - NSMaxY(moved))
         throw std::runtime_error("drag must persist top-down coordinates and suppress the dock click");
     [surface mouseDown:mouse(surface, slot, NSEventTypeLeftMouseDown)];
@@ -361,7 +360,7 @@ void checkWidgetControls() {
     [surface mouseUp:mouse(surface, slot, NSEventTypeLeftMouseUp)];
     const auto cancelled = loadConfigFile(fixture.path);
     if (!NSEqualRects(panel.frame, moved) || cancelled.left != saved.left || cancelled.top != saved.top ||
-        !cancelled.compact)
+        !cancelled.isCompact())
         throw std::runtime_error("Escape must roll back an active drag and discard the release");
 
     [surface rightMouseDown:mouse(surface, NSMakePoint(40, 20), NSEventTypeRightMouseDown)];
@@ -485,7 +484,7 @@ void checkMenuBarFlyout(bool alwaysOnTop) {
     const auto floatingLevel = alwaysOnTop ? NSFloatingWindowLevel : NSNormalWindowLevel;
     const auto dock = [&] {
         [app activate:{Action::ModeTaskbar, -1, {}}];
-        require(loadConfigFile(fixture.path).taskbar && !panel.visible && !button.image.isTemplate &&
+        require(loadConfigFile(fixture.path).isDocked() && !panel.visible && !button.image.isTemplate &&
                     NSEqualSizes(button.image.size, NSMakeSize(52, 22)),
                 "docking replaces the status symbol with quota");
         NSImage* strip = button.image;
@@ -565,8 +564,7 @@ void checkMenuBarFlyout(bool alwaysOnTop) {
         require(app->layout.togglesOnDoubleClick(point.x, point.y, Face::Gadget),
                 "double-click fixture must hit the card");
         click(app->card, point, 2);
-        require(panel.visible && app->model->view.barFlyout &&
-                    app->model->config.displayStyle() == DisplayStyle::Taskbar,
+        require(panel.visible && app->model->view.barFlyout && app->model->config.style == DisplayStyle::Taskbar,
                 "double-click inside the flyout must not undock it");
     }
     [NSWorkspace.sharedWorkspace.notificationCenter postNotificationName:NSWorkspaceDidWakeNotification
@@ -595,7 +593,7 @@ void checkMenuBarFlyout(bool alwaysOnTop) {
     const auto drop = panel.frame;
     [app->card mouseUp:mouse(app->card, row, NSEventTypeLeftMouseUp)];
     const auto saved = loadConfigFile(fixture.path);
-    require(saved.displayStyle() == DisplayStyle::Normal && saved.left == NSMinX(drop) &&
+    require(saved.style == DisplayStyle::Normal && saved.left == NSMinX(drop) &&
                 saved.top == NSMaxY(NSScreen.screens.firstObject.frame) - NSMaxY(drop) &&
                 NSEqualRects(drop, panel.frame) && panel.level == floatingLevel && button.image.isTemplate,
             "drag detaches at the drop point and restores the floating level");
@@ -677,7 +675,7 @@ void checkResetMenu() {
     target.quota.email = "second@example.test";
     auto card = (NSView*)app->card;
     for (bool compact : {false, true}) {
-        app->model->config.compact = compact;
+        app->model->config.style = compact ? DisplayStyle::Compact : DisplayStyle::Normal;
         bool above = false;
         const auto checkPillClearance = [&] {
             if (!compact) return;
@@ -724,7 +722,7 @@ void checkResetMenu() {
         const auto confirmMenu = [&] {
             auto menu = open();
             const auto panel = app->menuPanel;
-            checkMenuRows(app->menuLayout, buildWidgetContextMenu(compact, &target));
+            checkMenuRows(app->menuLayout, buildWidgetContextMenu(app->model->config.style, &target));
             if (std::ranges::none_of(app->menuLayout.items,
                                      [](const Item& i) { return i.text == L"Use Reset (2)"; }))
                 throw std::runtime_error("18% remaining must offer Use Reset (2)");
@@ -799,7 +797,7 @@ void checkCardPixels() {
         state.light = light;
         state.face = Face::Gadget;
         for (bool compact : {false, true}) {
-            config.compact = compact;
+            config.style = compact ? DisplayStyle::Compact : DisplayStyle::Normal;
             for (int percent : {0, 50, 88, 100}) {
                 config.opacity = percent;
                 const auto layout = makeLayout(config, state);
@@ -859,7 +857,7 @@ void macPresentationTests() {
         if (std::ranges::none_of(settings.items, [&](const Item& i) { return i.text == label; }))
             throw std::runtime_error("macOS Settings labels");
     for (bool compact : {false, true}) {
-        const auto menu = buildTrayContextMenu(true, compact);
+        const auto menu = buildTrayContextMenu(true, compact ? DisplayStyle::Compact : DisplayStyle::Normal);
         const auto popup = buildPopupMenuLayout(menu, false, 2.f, 0);
         checkMenuRows(popup, menu);
         const auto& hover = popup.items.front();

@@ -5,6 +5,7 @@
 #include "Json.h"
 #include "Types.h"
 #include <optional>
+#include <utility>
 
 namespace qg {
 
@@ -18,8 +19,7 @@ struct AppConfig {
     // A missing coordinate requests default placement. taskbarOffset is horizontal from the placement bounds.
     std::optional<double> left, top, taskbarOffset;
     bool alwaysOnTop = true, launchAtStartup = false, hidden = false;
-    bool compact = false;
-    bool taskbar = false;
+    DisplayStyle style = DisplayStyle::Normal;
     // Percent in [0, 100]. The default is also where AppKit reaches full material opacity.
     static constexpr int defaultOpacity = 88;
     int opacity = defaultOpacity;
@@ -37,15 +37,12 @@ struct AppConfig {
     // Returns rows.end() for a missing provider/profile pair. Never cache this iterator across edits.
     std::vector<AccountRow>::iterator findAccount(const AccountSpec&);
 
-    // Docking wins if a legacy file sets both flags. setDisplayStyle keeps them mutually exclusive.
-    DisplayStyle displayStyle() const {
-        return taskbar ? DisplayStyle::Taskbar : compact ? DisplayStyle::Compact : DisplayStyle::Normal;
-    }
+    bool isCompact() const { return style == DisplayStyle::Compact; }
 
-    void setDisplayStyle(DisplayStyle style) {
-        taskbar = style == DisplayStyle::Taskbar;
-        compact = style == DisplayStyle::Compact;
-    }
+    bool isDocked() const { return style == DisplayStyle::Taskbar; }
+
+    // Keep the prior mode for rollback until the settings write succeeds.
+    DisplayStyle setDisplayStyle(DisplayStyle next) { return std::exchange(style, next); }
 
     bool lightTheme(bool appsUseLightTheme) const {
         return theme == "light" || (theme == "auto" && appsUseLightTheme);

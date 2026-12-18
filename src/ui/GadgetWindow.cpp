@@ -54,7 +54,7 @@ void GadgetWindow::deactivateFlyout(HWND next) {
 }
 
 void GadgetWindow::ensureTopmost() {
-    if (!hwnd || closing || raisingTopmost || model.config.taskbar || !model.config.alwaysOnTop ||
+    if (!hwnd || closing || raisingTopmost || model.config.isDocked() || !model.config.alwaysOnTop ||
         !IsWindowVisible(hwnd) || menu.visible())
         return;
     // SetWindowPos can synchronously send WM_WINDOWPOSCHANGED even without WM_WINDOWPOSCHANGING.
@@ -82,7 +82,7 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wParam, LPARAM lParam) {
         failedAttachTray = nullptr;
         tray.reset();
         updateTray();
-        if (model.config.taskbar)
+        if (model.config.isDocked())
             syncTaskbar(true, true);
         else
             ensureTopmost();
@@ -272,12 +272,12 @@ LRESULT GadgetWindow::inputMessage(HWND window, UINT msg, WPARAM wParam, LPARAM 
         }
         break;
     case WM_MOUSEHWHEEL:
-        if (!strip && (model.view.face != Face::Gadget || !model.config.compact)) return 0;
+        if (!strip && (model.view.face != Face::Gadget || !model.config.isCompact())) return 0;
         [[fallthrough]];
     case WM_MOUSEWHEEL: {
         if (drawing.maxScroll <= 0) return 0;
         const float direction = msg == WM_MOUSEHWHEEL ? 1.0f : -1.0f;
-        const bool across = strip || (state.face == Face::Gadget && model.config.compact);
+        const bool across = strip || (state.face == Face::Gadget && model.config.isCompact());
         const float step = across ? compactPitch : 36.f;
         state.scrollBy(direction * step * GET_WHEEL_DELTA_WPARAM(wParam) / WHEEL_DELTA, across, drawing.maxScroll);
         if (state.scroll == drawing.scroll) return 0;
@@ -460,7 +460,7 @@ bool GadgetWindow::open(HINSTANCE module, const wchar_t* windowClass) {
         model.saveConfigChecked();
     }
     arrange();
-    if (!startHidden && !model.config.taskbar) {
+    if (!startHidden && !model.config.isDocked()) {
         ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         ensureTopmost();
         UpdateWindow(hwnd);

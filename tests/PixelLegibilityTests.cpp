@@ -821,9 +821,9 @@ struct Matrix {
             }
             return base;
         };
-        menu(buildTrayContextMenu(false, true));
-        menu(buildTrayContextMenu(true, false, true));
-        const auto enabled = menu(buildWidgetContextMenu(false, &row, false, false, view.now));
+        menu(buildTrayContextMenu(false, DisplayStyle::Compact));
+        menu(buildTrayContextMenu(true, DisplayStyle::Taskbar));
+        const auto enabled = menu(buildWidgetContextMenu(DisplayStyle::Normal, &row, false, view.now));
         menu(buildResetConfirmation(row, view.now));
         for (int reason = 0; reason < 3; ++reason) {
             if (reason == 1) row.quota.error = "Offline";
@@ -832,7 +832,7 @@ struct Matrix {
                 for (auto& window : row.quota.windows)
                     window.usedPercent = 0;
             }
-            const auto items = buildWidgetContextMenu(false, &row, reason == 0, false, view.now);
+            const auto items = buildWidgetContextMenu(DisplayStyle::Normal, &row, reason == 0, view.now);
             const auto disabledMenu = menu(items);
             distinct(enabled, Action::UseReset, disabledMenu, items.front().label);
         }

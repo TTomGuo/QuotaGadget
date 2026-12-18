@@ -257,12 +257,12 @@ static int bench() {
         std::printf("%s %.3f us/op (%zu items)\n", name, us, items);
     };
     layoutTime("Normal", [&] { return makeLayout(config, view); });
-    config.compact = true;
+    config.style = DisplayStyle::Compact;
     layoutTime("Compact", [&] { return makeLayout(config, view); });
-    config.compact = false;
+    config.style = DisplayStyle::Normal;
     AppConfig taskbar;
     taskbar.rows = config.rows;
-    taskbar.taskbar = true;
+    taskbar.style = DisplayStyle::Taskbar;
     layoutTime("Taskbar", [&] { return makeLayout(taskbar, view); });
 
     struct Window {
@@ -288,7 +288,7 @@ static int bench() {
     open(0, card);
     open(1, makeLayout(taskbar, view));
     open(2, makeSettingsLayout(config, view));
-    open(3, buildPopupMenuLayout(buildWidgetContextMenu(false), false, 1.f));
+    open(3, buildPopupMenuLayout(buildWidgetContextMenu(DisplayStyle::Normal), false, 1.f));
     PROCESS_MEMORY_COUNTERS_EX mem{};
     check(
         K32GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&mem), sizeof(mem))

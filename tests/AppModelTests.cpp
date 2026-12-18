@@ -110,7 +110,7 @@ void savedResetSelection() {
             "reordered row still targets the selected profile and duplicate confirm is ignored");
     model.view.spin = 36;
     for (bool compact : {false, true}) {
-        model.config.compact = compact;
+        model.config.style = compact ? DisplayStyle::Compact : DisplayStyle::Normal;
         const auto layout = makeLayout(model.config, model.view);
         require(std::ranges::count_if(layout.items,
                                       [](const Item& item) {
@@ -253,10 +253,13 @@ void accountChanges() {
     const AccountSpec another{ProviderKind::Claude, joinPath(joinPath(fixture.home, L"profiles"), randomPathId())};
     require(!model.insertAccountRow(another) && model.config.rows.size() == 2,
             "failed insert leaves no in-memory row");
-    require(!model.toggleSetting(model.config.compact) && !model.config.compact && !model.view.status.empty(),
+    require(!model.toggleSetting(model.config.alwaysOnTop) && model.config.alwaysOnTop &&
+                !model.view.status.empty(),
             "failed setting save restores the previous value and reports the failure");
-    require(!model.setDisplayStyle(DisplayStyle::Taskbar) && model.config.displayStyle() == DisplayStyle::Normal &&
-                !model.config.taskbar,
+    require(!model.setDisplayStyle(DisplayStyle::Compact) && model.config.style == DisplayStyle::Normal,
+            "failed Compact save restores the previous style");
+    require(!model.setDisplayStyle(DisplayStyle::Taskbar) && model.config.style == DisplayStyle::Normal &&
+                !model.config.isDocked(),
             "failed display style save restores the previous style");
     require(!model.toggleSetting(model.config.autoUpdateApp) && model.config.autoUpdateApp,
             "failed auto-update preference save restores the app preference");
@@ -272,9 +275,9 @@ void accountChanges() {
     model.options.config = fixture.options.config;
     model.removeAccountRow(1);
     require(model.setDisplayStyle(DisplayStyle::Taskbar) &&
-                AppModel(fixture.options).config.displayStyle() == DisplayStyle::Taskbar &&
-                model.setDisplayStyle(DisplayStyle::Compact) && AppModel(fixture.options).config.compact &&
-                !AppModel(fixture.options).config.taskbar &&
+                AppModel(fixture.options).config.style == DisplayStyle::Taskbar &&
+                model.setDisplayStyle(DisplayStyle::Compact) && AppModel(fixture.options).config.isCompact() &&
+                !AppModel(fixture.options).config.isDocked() &&
                 loadConfigFile(fixture.options.config).rows.size() == 1,
             "successful removal and display style changes survive a reload");
 }
@@ -339,8 +342,8 @@ void opacityGesture() {
     require(model.dragOpacity(164) && model.config.opacity == 50 && !model.dragOpacity(164.1f) &&
                 !fileExists(fixture.options.config),
             "dragging updates the preview when the rounded percentage changes");
-    require(model.toggleSetting(model.config.compact) && loadConfigFile(fixture.options.config).opacity == 88 &&
-                model.config.opacity == 50,
+    require(model.toggleSetting(model.config.alwaysOnTop) &&
+                loadConfigFile(fixture.options.config).opacity == 88 && model.config.opacity == 50,
             "unrelated saves preserve the committed opacity during a drag");
     require(model.dragOpacity(240) && model.config.opacity == 100 &&
                 loadConfigFile(fixture.options.config).opacity == 88,
@@ -413,22 +416,22 @@ void actionTransitions() {
     require(denied.handled && !denied.transition && model.view.face == Face::Settings && model.view.undoCount,
             "unavailable dock preserves the settings session");
     const auto dock = act(Action::ModeTaskbar);
-    require(dock.transition && !dock.showFloatingCard && model.config.taskbar && model.view.face == Face::Gadget &&
-                !model.view.barFlyout && !model.view.undoCount,
+    require(dock.transition && !dock.showFloatingCard && model.config.isDocked() &&
+                model.view.face == Face::Gadget && !model.view.barFlyout && !model.view.undoCount,
             "docking closes settings and clears undo");
     require(!act(Action::Settings).showFloatingCard && act(Action::Done).cancelReorder &&
                 model.view.face == Face::Gadget,
             "docked settings do not open a floating card");
-    require(act(Action::ModeCompact).showFloatingCard && model.config.compact &&
-                act(Action::ToggleCompact).transition && model.config.displayStyle() == DisplayStyle::Normal &&
-                act(Action::ToggleCompact).transition && model.config.compact,
+    require(act(Action::ModeCompact).showFloatingCard && model.config.isCompact() &&
+                act(Action::ToggleCompact).transition && model.config.style == DisplayStyle::Normal &&
+                act(Action::ToggleCompact).transition && model.config.isCompact(),
             "double click toggles both floating modes");
     require(act(Action::AlwaysOnTop).alwaysOnTopChanged && !model.config.alwaysOnTop &&
                 act(Action::AutoUpdateApp).autoUpdateEnabled == false &&
                 act(Action::AutoUpdateApp).autoUpdateEnabled == true,
             "host receives persisted topmost and update timer changes");
     model.options.config = fixture.home; // A directory cannot be atomically replaced.
-    require(!act(Action::ModeNormal).transition && model.config.compact &&
+    require(!act(Action::ModeNormal).transition && model.config.isCompact() &&
                 !act(Action::AutoUpdateApp).autoUpdateEnabled,
             "failed saves leave the style and native timer unchanged");
     require(!act(Action::ThemeDark).themeChanged && model.config.theme == "auto" &&

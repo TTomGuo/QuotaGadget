@@ -445,7 +445,7 @@ void appUpdateSettingsTests() {
             "isolated mode keeps Auto and suppresses manual feedback even with a stale result");
     view.face = Face::Gadget;
     for (bool compact : {false, true}) {
-        config.compact = compact;
+        config.style = compact ? DisplayStyle::Compact : DisplayStyle::Normal;
         layout = makeLayout(config, view);
         require(!hasAction(layout, Action::AutoUpdateApp) && !hasAction(layout, Action::UpdateApp),
                 "Radial modes have no app update controls");

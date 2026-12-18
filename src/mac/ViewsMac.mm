@@ -243,7 +243,7 @@ Layout cardLayout(const AppConfig& config, const View& state) {
     }
     if (moved) {
         moved = false;
-        if (owner->model->config.taskbar && owner->model->setDisplayStyle(DisplayStyle::Normal))
+        if (owner->model->config.isDocked() && owner->model->setDisplayStyle(DisplayStyle::Normal))
             owner->model->view.barFlyout = false;
         owner->placedTopLeft.reset();
         [owner arrange];
@@ -282,7 +282,7 @@ Layout cardLayout(const AppConfig& config, const View& state) {
         owner->model->view.reorder.finish(false, steadyMillis());
         [owner animate];
     } else if (!trackingPress) {
-        if (owner->model->config.taskbar)
+        if (owner->model->config.isDocked())
             [owner dismissFlyout];
         else if (owner->model->view.face == Face::Settings)
             [owner activate:{Action::Done, -1, {}}];
@@ -298,7 +298,7 @@ Layout cardLayout(const AppConfig& config, const View& state) {
 - (void)scrollWheel:(NSEvent*)event {
     auto owner = app;
     auto delta = event.scrollingDeltaY;
-    const bool across = owner->model->config.compact && owner->model->view.face == Face::Gadget;
+    const bool across = owner->model->config.isCompact() && owner->model->view.face == Face::Gadget;
     if (across && fabs(event.scrollingDeltaX) > fabs(delta)) delta = event.scrollingDeltaX;
     const auto step = event.hasPreciseScrollingDeltas ? 1.f : across ? compactPitch : 12.f;
     owner->model->view.scrollBy(-delta * step, across, drawing->maxScroll);

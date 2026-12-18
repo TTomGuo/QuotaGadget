@@ -24,7 +24,8 @@ void popupMouseActions() {
     require(popup != nullptr, "create hidden popup for message dispatch");
     menu.owner = owner.hwnd;
     const auto open = [&](bool tray) {
-        menu.items = tray ? buildTrayContextMenu(false, false) : buildWidgetContextMenu(false);
+        menu.items = tray ? buildTrayContextMenu(false, DisplayStyle::Normal)
+                          : buildWidgetContextMenu(DisplayStyle::Normal);
         menu.layout = buildPopupMenuLayout(menu.items, false, menu.dpi / 96.f);
         menu.showing = true;
     };
@@ -72,7 +73,7 @@ void popupMouseActions() {
     account.quota.savedResets = 2;
     account.quota.resetExpiries = {3700};
     const auto checkDisabled = [&](std::wstring_view label, bool busy = false) {
-        menu.items = buildWidgetContextMenu(false, &account, busy, false, 1000);
+        menu.items = buildWidgetContextMenu(DisplayStyle::Normal, &account, busy, 1000);
         menu.layout = buildPopupMenuLayout(menu.items, false, menu.dpi / 96.f);
         menu.showing = true;
         require(menu.items[0].label == label && menu.items[0].icon == Mark::Reset &&
@@ -94,7 +95,7 @@ void popupMouseActions() {
     account.quota.error = "Fixture unavailable";
     checkDisabled(L"Unavailable (2)");
     account.quota.error.clear();
-    const auto items = buildWidgetContextMenu(false, &account, false, false, 1000);
+    const auto items = buildWidgetContextMenu(DisplayStyle::Normal, &account, false, 1000);
     const auto layout = buildPopupMenuLayout(items, false, menu.dpi / 96.f);
     require(items.front().label == L"Use Reset (2)" && layout.hit(20, 20).action == Action::UseReset,
             "18% remaining offers a clickable reset");
@@ -103,8 +104,7 @@ void popupMouseActions() {
 void popupMenuLayout() {
     for (bool light : {false, true}) {
         for (const auto style : {DisplayStyle::Normal, DisplayStyle::Compact, DisplayStyle::Taskbar}) {
-            const auto widget = buildWidgetContextMenu(style == DisplayStyle::Compact, nullptr, false,
-                                                       style == DisplayStyle::Taskbar);
+            const auto widget = buildWidgetContextMenu(style);
             auto layout = buildPopupMenuLayout(widget, light, 2.f, 0);
             require(layout.light == light && layout.cornerRadius == 11 && layout.width == 148 &&
                         layout.height == 187,
@@ -161,7 +161,7 @@ void popupMenuNavigation() {
     rect = placePopupMenuRect(work, {-100, 1020}, size, 6, true);
     require(rect.bottom == 1014, "tray placement preserves the gap when it fits");
 
-    const auto items = buildWidgetContextMenu(false);
+    const auto items = buildWidgetContextMenu(DisplayStyle::Normal);
     require(stepMenuIndex(items, -1, VK_DOWN) == 0 && stepMenuIndex(items, -1, VK_UP) == 6,
             "initial keyboard navigation starts at the nearest end");
     require(stepMenuIndex(items, 3, VK_DOWN) == 5 && stepMenuIndex(items, 5, VK_UP) == 3 &&

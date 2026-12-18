@@ -88,10 +88,11 @@ AppConfig parseConfigJson(std::string_view text) {
     config.taskbarOffset = coordinate(root["taskbarOffset"]);
     config.alwaysOnTop = root["alwaysOnTop"].flag(true);
     config.launchAtStartup = root[startupKey].flag();
-    config.compact = root["collapsed"].flag(root["compact"].flag());
-    config.taskbar = root["taskbar"].flag();
-    // Older writers could leave both flags set. A docked card must never enter floating Compact layout.
-    if (config.taskbar) config.compact = false;
+    // Older writers could leave both flags set. Docking takes precedence over floating Compact.
+    if (root["taskbar"].flag())
+        config.style = DisplayStyle::Taskbar;
+    else if (root["collapsed"].flag(root["compact"].flag()))
+        config.style = DisplayStyle::Compact;
     const double opacity = root["opacity"].number(config.opacity);
     config.opacity = static_cast<int>(std::lround(std::clamp(opacity, 0.0, 100.0)));
     config.hidden = root["hidden"].flag();
@@ -127,10 +128,10 @@ Json serializeConfigJson(const AppConfig& config) {
         root.set("taskbarOffset", config.taskbarOffset ? Json::num(*config.taskbarOffset) : Json{});
     root.setFlag("alwaysOnTop", config.alwaysOnTop);
     root.setFlag(startupKey, config.launchAtStartup);
-    root.setFlag("collapsed", config.compact);
+    root.setFlag("collapsed", config.isCompact());
     root.setNumber("opacity", config.opacity);
-    if (root["compact"].kind != Json::Null) root.setFlag("compact", config.compact);
-    if (config.taskbar || root["taskbar"].kind != Json::Null) root.setFlag("taskbar", config.taskbar);
+    if (root["compact"].kind != Json::Null) root.setFlag("compact", config.isCompact());
+    if (config.isDocked() || root["taskbar"].kind != Json::Null) root.setFlag("taskbar", config.isDocked());
     root.setFlag("hidden", config.hidden);
     root.setString("theme", config.theme);
     root.setFlag("autoUpdate", config.autoUpdateApp);

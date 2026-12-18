@@ -45,7 +45,7 @@ void layoutSweep() {
     };
     for (int i = 0; i < 1024; ++i) {
         AppConfig config;
-        config.compact = true;
+        config.style = DisplayStyle::Compact;
         auto& row = config.rows.emplace_back();
         row.account.provider = static_cast<ProviderKind>(random() % 3);
         auto& quota = row.quota;
@@ -136,7 +136,7 @@ void contextMenuTests() {
     for (const auto style : {DisplayStyle::Normal, DisplayStyle::Compact, DisplayStyle::Taskbar}) {
         const bool compact = style == DisplayStyle::Compact;
         const bool taskbar = style == DisplayStyle::Taskbar;
-        const auto tray = buildTrayContextMenu(true, compact, taskbar);
+        const auto tray = buildTrayContextMenu(true, style);
         MenuItems expected{{Action::Refresh, L"Refresh", Mark::Refresh}};
         if (taskbar) {
             expected.push_back({Action::ModeNormal, L"Float", Mark::Expand});
@@ -156,7 +156,7 @@ void contextMenuTests() {
         const size_t dividerIndex = 4;
 
         require(tray == expected, "visible tray offers the other display styles and Hide in base order");
-        auto hidden = buildTrayContextMenu(false, compact, taskbar);
+        auto hidden = buildTrayContextMenu(false, style);
         require(hidden.at(visibilityIndex).action == Action::Show && hidden[visibilityIndex].label == L"Show" &&
                     hidden[visibilityIndex].icon == Mark::Show,
                 "hidden tray offers Show with an open eye");
@@ -165,7 +165,7 @@ void contextMenuTests() {
         for (auto provider : {ProviderKind::Codex, ProviderKind::Claude, ProviderKind::Antigravity}) {
             auto account = row;
             account.account.provider = provider;
-            const auto widget = buildWidgetContextMenu(compact, &account, false, taskbar);
+            const auto widget = buildWidgetContextMenu(style, &account);
             const bool reset = provider == ProviderKind::Codex;
             require(widget.size() == tray.size() + (reset ? 2 : 0) &&
                         std::equal(tray.begin(), tray.end(), widget.begin() + (reset ? 2 : 0)),
@@ -230,8 +230,8 @@ void contextMenuTests() {
                     !close.rgb && !cancel.rgb && layout.hit(20, 70).action == Action::ConfirmReset,
                 "confirmation actions have a blue check and a neutral cancel glyph below the divider");
         for (bool busy : {false, true}) {
-            const auto reset =
-                buildPopupMenuLayout(buildWidgetContextMenu(false, &row, busy), light, 1, -1, measure);
+            const auto reset = buildPopupMenuLayout(buildWidgetContextMenu(DisplayStyle::Normal, &row, busy),
+                                                    light, 1, -1, measure);
             const auto& glyph = reset.items.at(1);
             const auto& label = reset.items.at(2);
             require(glyph.mark == Mark::Reset && glyph.ink == (busy ? Ink::Secondary : Ink::Accent) &&
@@ -280,7 +280,7 @@ void savedResetBadgeTests() {
         row.quota.windows = {{provider == ProviderKind::Antigravity ? "Gemini Week" : "Week", 0, 86400}};
     }
     for (bool compact : {false, true}) {
-        config.compact = compact;
+        config.style = compact ? DisplayStyle::Compact : DisplayStyle::Normal;
         for (bool light : {false, true}) {
             view.light = light;
             for (auto& row : config.rows)

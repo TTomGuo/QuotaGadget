@@ -430,13 +430,13 @@ struct GadgetBuilder : Builder {
         constexpr float dividerHeight = 14, dividerY = (height - dividerHeight) / 2;
         constexpr float buttonY = (height - stripControlSize) / 2,
                         buttonPitch = stripControlSize + stripControlGap;
-        const float left = (config.taskbar ? taskbarPad : stripPadding) - stripInset;
+        const float left = (config.isDocked() ? taskbarPad : stripPadding) - stripInset;
         out.regions.reserve(config.rows.size() + 2);
         out.items.reserve(24); // Only visible slots are painted.
         out.cornerRadius = height / 2;
         out.height = height;
-        const bool controls = !config.taskbar || view.hovered || view.focus.action != Action::Surface;
-        if (config.taskbar) out.glassOpacity = controls ? colors::taskbarHoverAlpha(view.light) : 0.f;
+        const bool controls = !config.isDocked() || view.hovered || view.focus.action != Action::Surface;
+        if (config.isDocked()) out.glassOpacity = controls ? colors::taskbarHoverAlpha(view.light) : 0.f;
         // Reserve the expanded controls even at rest. Scroll only to whole account boundaries.
         const float available = view.maxWidth - left - compactControlsWidth;
         clipped = true;
@@ -470,7 +470,7 @@ struct GadgetBuilder : Builder {
             if (static_cast<int>(i) == view.hoveredRow()) {
                 const Rect pill{slot.x, hoverInset, slot.w, height - 2 * hoverInset};
                 auto& tint = add(Mark::Box, pill, Ink::Tonal, hoverRadius);
-                if (!config.taskbar) tint.opacity = colors::compactHoverAlpha(view.light);
+                if (!config.isDocked()) tint.opacity = colors::compactHoverAlpha(view.light);
             }
             const auto& row = config.rows[i];
             stripAccount(row, PoolLimits(row), {slot.x + stripInset, ringY, kStripRing, kStripRing}, false);
@@ -486,7 +486,7 @@ struct GadgetBuilder : Builder {
         if (controls) {
             box({end + taskbarRestPadding, dividerY, stripDividerWidth, dividerHeight}, Ink::Divider);
             button(controlsX, buttonY, stripControlSize, Mark::Refresh, Action::Refresh, L"Refresh");
-            if (config.taskbar)
+            if (config.isDocked())
                 button(controlsX + buttonPitch, buttonY, stripControlSize, Mark::Expand, Action::ModeNormal,
                        L"Float");
             else
@@ -589,11 +589,12 @@ std::wstring formatTraySummary(const std::vector<AccountRow>& rows, size_t maxCh
     return result;
 }
 
-MenuItems buildTrayContextMenu(bool visible, bool compact, bool taskbar) {
+MenuItems buildTrayContextMenu(bool visible, DisplayStyle style) {
     MenuItems items{{Action::Refresh, L"Refresh", Mark::Refresh}};
-    if (compact || taskbar) items.push_back({Action::ModeNormal, taskbar ? L"Float" : L"Expand", Mark::Expand});
-    if (taskbar || !compact) items.push_back({Action::ModeCompact, L"Compact", Mark::Collapse});
-    if (!taskbar) items.push_back({Action::ModeTaskbar, systemBarLabel(), Mark::Taskbar});
+    if (style != DisplayStyle::Normal)
+        items.push_back({Action::ModeNormal, style == DisplayStyle::Taskbar ? L"Float" : L"Expand", Mark::Expand});
+    if (style != DisplayStyle::Compact) items.push_back({Action::ModeCompact, L"Compact", Mark::Collapse});
+    if (style != DisplayStyle::Taskbar) items.push_back({Action::ModeTaskbar, systemBarLabel(), Mark::Taskbar});
     items.push_back({Action::Settings, L"Settings", Mark::Gear});
     items.push_back({Action::Surface, {}});
     items.push_back(
@@ -642,8 +643,8 @@ bool canUseSavedReset(const AccountRow& row, const ActiveSavedResets& active) {
                                [](const auto& window) { return remainingPercent(window) < 100; });
 }
 
-MenuItems buildWidgetContextMenu(bool compact, const AccountRow* row, bool busy, bool taskbar, int64_t now) {
-    auto items = buildTrayContextMenu(true, compact, taskbar);
+MenuItems buildWidgetContextMenu(DisplayStyle style, const AccountRow* row, bool busy, int64_t now) {
+    auto items = buildTrayContextMenu(true, style);
     if (!row) return items;
     const auto active = activeSavedResets(*row, now);
     if (!active.count) return items;
@@ -689,10 +690,10 @@ Layout makeTaskbarLayout(const AppConfig& config, const View& view) {
 Layout makeLayout(const AppConfig& config, const View& view) {
     if (view.face == Face::Settings) return makeSettingsLayout(config, view);
 #ifdef _WIN32
-    if (config.taskbar && !view.barFlyout) return makeTaskbarLayout(config, view);
+    if (config.isDocked() && !view.barFlyout) return makeTaskbarLayout(config, view);
 #endif
     GadgetBuilder builder(config, view);
-    if (config.compact && !config.taskbar)
+    if (config.isCompact())
         builder.compact();
     else
         builder.normal();

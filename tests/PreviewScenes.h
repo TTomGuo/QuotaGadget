@@ -78,7 +78,7 @@ template <class Save, class Menu> void renderStressPreviews(Save save, Menu menu
                 save(prefix + name + ".png", layout, dpi);
             };
             for (bool compact : {false, true}) {
-                config.compact = compact;
+                config.style = compact ? DisplayStyle::Compact : DisplayStyle::Normal;
                 const std::string face = compact ? "compact-" : "normal-";
                 rows = extreme;
                 view.setPointer({Action::Detail, 0, {}});
@@ -104,7 +104,7 @@ template <class Save, class Menu> void renderStressPreviews(Save save, Menu menu
                 view.maxHeight = initial.maxHeight;
             }
             rows = extreme;
-            config.compact = false;
+            config.style = DisplayStyle::Normal;
             for (const auto action : {Action::Refresh, Action::ModeCompact, Action::Settings}) {
                 const auto name = std::string("header-") + (action == Action::Refresh       ? "refresh"
                                                             : action == Action::ModeCompact ? "compact"
@@ -117,7 +117,7 @@ template <class Save, class Menu> void renderStressPreviews(Save save, Menu menu
             }
             view.setPointer({});
             for (bool visible : {false, true}) {
-                auto popup = menu(buildTrayContextMenu(visible, true), light, dpi);
+                auto popup = menu(buildTrayContextMenu(visible, DisplayStyle::Compact), light, dpi);
                 scene(visible ? "menu-hide" : "menu-show", popup);
             }
             rows = settingsRows;

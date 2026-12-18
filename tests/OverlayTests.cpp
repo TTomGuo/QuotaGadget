@@ -39,7 +39,7 @@ void hoveredAccountRows() {
         return item.mark == Mark::Box && item.ink == Ink::Tonal && item.clipped;
     };
     for (bool compact : {false, true}) {
-        config.compact = compact;
+        config.style = compact ? DisplayStyle::Compact : DisplayStyle::Normal;
         View view;
         const auto idle = makeLayout(config, view);
         require(std::ranges::none_of(idle.items, isHighlight), "idle rows have no hover highlight");
@@ -133,7 +133,7 @@ void overlayTests() {
     ag.quota.fetchedEpoch = now;
     ag.quota.windows = {{"Claude/GPT Week", 9, now}, {"Claude/GPT 5h", 25, now + 1800}};
     AppConfig config;
-    config.compact = true;
+    config.style = DisplayStyle::Compact;
     config.rows = {codex, ag};
     const auto layout = makeLayout(config, view);
     require(layout.hit(20, 20).index == 0 && layout.hit(86, 20).index == 1,

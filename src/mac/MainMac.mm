@@ -66,7 +66,7 @@ using namespace qg;
             model->config.hidden = false;
             model->saveConfigChecked();
         }
-        if (!model->config.taskbar || !statusItem) {
+        if (!model->config.isDocked() || !statusItem) {
             [cardPanel orderFrontRegardless];
             [cardPanel makeFirstResponder:card];
         }
@@ -127,7 +127,7 @@ using namespace qg;
     NSStatusBarButton* button = statusItem.button;
     if (!button) return;
     const auto& config = model->config;
-    if (config.taskbar && !config.rows.empty()) {
+    if (config.isDocked() && !config.rows.empty()) {
         const auto appearance = [button.effectiveAppearance
             bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]];
         View barView;
@@ -150,7 +150,7 @@ using namespace qg;
 }
 
 - (void)dismissFlyout {
-    if (!model->config.taskbar || (!model->view.barFlyout && model->view.face != Face::Settings) ||
+    if (!model->config.isDocked() || (!model->view.barFlyout && model->view.face != Face::Settings) ||
         model->view.signingIn || card->trackingPress)
         return;
     [self hideStatus];
@@ -163,7 +163,7 @@ using namespace qg;
     auto& state = model->view;
     const auto& config = model->config;
     [self updateStatusItem];
-    const bool docked = config.taskbar && statusItem;
+    const bool docked = config.isDocked() && statusItem;
     const bool anchored = docked && (state.barFlyout || state.face == Face::Settings);
     cardPanel.level =
         anchored ? NSStatusWindowLevel : (config.alwaysOnTop ? NSFloatingWindowLevel : NSNormalWindowLevel);
@@ -259,7 +259,7 @@ using namespace qg;
 }
 
 - (void)setCardVisible:(BOOL)visible {
-    if (model->config.taskbar && statusItem) {
+    if (model->config.isDocked() && statusItem) {
         if (visible) {
             model->view.barFlyout = true;
             [self arrange];

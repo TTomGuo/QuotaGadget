@@ -210,7 +210,7 @@ void configRoundTrip() {
             "legacy defaults");
     std::reverse(settings.rows.begin(), settings.rows.end());
     settings.theme = "light";
-    settings.compact = true;
+    settings.style = DisplayStyle::Compact;
     saveConfigFile(files.config, settings);
     auto saved = Json::parse(readFileBytes(files.config));
     require(!saved[startup].flag(true) && saved[foreignStartup].text() == "untouched",
@@ -221,7 +221,7 @@ void configRoundTrip() {
     require(saved["accounts"].items()[1]["futureId"].text() == "keep" &&
                 loadConfigFile(files.config).rows[0].account.provider == ProviderKind::Antigravity,
             "nested data follows reordered account");
-    require(loadConfigFile(files.config).compact && loadConfigFile(files.config).theme == "light",
+    require(loadConfigFile(files.config).isCompact() && loadConfigFile(files.config).theme == "light",
             "saved view preferences");
     for (auto theme : {"auto", "dark", "light", "unknown"}) {
         saved.set("theme", Json::str(theme));
@@ -273,7 +273,7 @@ void compactCompatibility() {
         fixture.set("accounts", Json::parse(R"([{"provider":"antigravity","profileDir":"","futureId":"keep"}])"));
         writeFileAtomic(files.config, fixture.dump());
         AppConfig settings = loadConfigFile(files.config);
-        require(settings.compact == example.compact && settings.rows.size() == 1 &&
+        require(settings.isCompact() == example.compact && settings.rows.size() == 1 &&
                     settings.rows.front().account.provider == ProviderKind::Antigravity,
                 "load the mode and account independently of the legacy skin value");
         saveConfigFile(files.config, settings);
@@ -285,10 +285,10 @@ void compactCompatibility() {
                     saved["future"].dump() == fixture["future"].dump() &&
                     saved["accounts"].dump() == fixture["accounts"].dump(),
                 "mode save preserves accounts and unknown fields without creating a legacy key");
-        require(loadConfigFile(files.config).compact == example.compact, "reload the saved mode");
+        require(loadConfigFile(files.config).isCompact() == example.compact, "reload the saved mode");
     }
     const auto taskbarOnly = parseConfigJson(R"({"taskbar":true,"collapsed":true,"taskbarOffset":142.5})");
-    require(taskbarOnly.taskbar && !taskbarOnly.compact && taskbarOnly.displayStyle() == DisplayStyle::Taskbar &&
+    require(taskbarOnly.isDocked() && !taskbarOnly.isCompact() && taskbarOnly.style == DisplayStyle::Taskbar &&
                 taskbarOnly.taskbarOffset == 142.5,
             "taskbar display style takes precedence, stays mutually exclusive with compact, and loads offset");
     const auto savedTaskbar = serializeConfigJson(taskbarOnly);
@@ -296,12 +296,12 @@ void compactCompatibility() {
                 savedTaskbar["taskbarOffset"].number() == 142.5,
             "taskbar style and offset serialize cleanly without compact");
     auto reloadedTaskbar = parseConfigJson(savedTaskbar.dump());
-    require(reloadedTaskbar.displayStyle() == DisplayStyle::Taskbar && reloadedTaskbar.taskbarOffset == 142.5,
+    require(reloadedTaskbar.style == DisplayStyle::Taskbar && reloadedTaskbar.taskbarOffset == 142.5,
             "taskbar style and offset round-trip");
     reloadedTaskbar.setDisplayStyle(DisplayStyle::Normal);
     const auto savedNormal = serializeConfigJson(reloadedTaskbar);
     require(!savedNormal["taskbar"].flag() && !savedNormal["collapsed"].flag() &&
-                parseConfigJson(savedNormal.dump()).displayStyle() == DisplayStyle::Normal,
+                parseConfigJson(savedNormal.dump()).style == DisplayStyle::Normal,
             "switching back to normal persists taskbar=false");
 }
 
@@ -666,8 +666,8 @@ void coreContracts() {
     const auto raw =
         R"({"compact": true, "future": 123, "accounts": [{"provider":"antigravity","profileDir":"","extra":9}]})";
     auto config = parseConfigJson(raw);
-    require(config.compact && config.rows.size() == 1 && config.autoUpdateApp, "Compatibility fixture");
-    config.compact = false;
+    require(config.isCompact() && config.rows.size() == 1 && config.autoUpdateApp, "Compatibility fixture");
+    config.style = DisplayStyle::Normal;
     const auto serialized = serializeConfigJson(config);
     require(!serialized["collapsed"].flag(true) && !serialized["compact"].flag(true) &&
                 serialized["future"].number() == 123 &&

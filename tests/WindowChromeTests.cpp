@@ -249,7 +249,7 @@ void windowChrome() {
     // An invalid Claude profile keeps the real worker on the local error path and away from credentials.
     auto& row = card.model.config.rows.front();
     row.account = {ProviderKind::Claude, joinPath(fixture.home, L"invalid-claude-profile")};
-    card.model.config.compact = true;
+    card.model.config.style = DisplayStyle::Compact;
     card.model.view.spin = 348;
     card.arrange(true);
     const auto at = [&](float x) { return MAKELPARAM(card.pixels(x), card.pixels(21)); };
@@ -295,7 +295,7 @@ void windowChrome() {
             "refresh repaints the released control as hovered, not pressed");
     card.model.options.isolated = true;
     SendMessageW(popup.hwnd, WM_LBUTTONDBLCLK, MK_LBUTTON, inlineRefresh);
-    require(card.jobs.fetching(row.account) && card.model.config.compact,
+    require(card.jobs.fetching(row.account) && card.model.config.isCompact(),
             "Compact Refresh starts a quota fetch and does not expand on double-click");
     const auto checkSpin = [&](float angle) {
         const auto glyph = std::ranges::find_if(card.layout.items, [](const Item& item) {
@@ -322,8 +322,7 @@ void windowChrome() {
             "the native refresh worker finished locally");
     checkSpin(0);
     SendMessageW(popup.hwnd, WM_LBUTTONDBLCLK, MK_LBUTTON, at(25));
-    require(card.model.config.displayStyle() == DisplayStyle::Normal,
-            "Compact body double-click returns to Normal");
+    require(card.model.config.style == DisplayStyle::Normal, "Compact body double-click returns to Normal");
 
     card.activate({Action::Settings, -1, {}});
     const auto clickCard = [&](Action action) {
@@ -522,7 +521,7 @@ void windowChrome() {
         for (int x : {30, 146, 171, 196})
             noDrag(popup.hwnd, at(static_cast<float>(x)));
         clickMode(Action::ModeCompact);
-        require(card.model.config.displayStyle() == DisplayStyle::Compact,
+        require(card.model.config.style == DisplayStyle::Compact,
                 "Normal toolbar click switches to the Compact pill");
         require(key(VK_HOME) == Action::Detail && !card.statusWindow.visible() &&
                     key(VK_RIGHT) == Action::Refresh && key(VK_END) == Action::ModeTaskbar,
@@ -530,7 +529,7 @@ void windowChrome() {
         hoverWithoutPopup(popup.hwnd, at(25));
         SendMessageW(popup.hwnd, WM_LBUTTONDOWN, MK_LBUTTON, at(25));
         SendMessageW(popup.hwnd, WM_LBUTTONUP, 0, at(25));
-        require(card.model.config.compact && !card.flyoutOpen() && !card.statusWindow.visible(),
+        require(card.model.config.isCompact() && !card.flyoutOpen() && !card.statusWindow.visible(),
                 "single-clicking the floating strip leaves it compact");
         RECT original{}, dragged{};
         require(GetWindowRect(popup.hwnd, &original) != FALSE, "read the Compact strip frame");
@@ -548,7 +547,7 @@ void windowChrome() {
         SendMessageW(popup.hwnd, WM_LBUTTONDOWN, MK_LBUTTON, dockPoint);
         SendMessageW(popup.hwnd, WM_LBUTTONUP, 0, dockPoint);
         require(
-            card.model.config.taskbar && card.model.config.displayStyle() == DisplayStyle::Taskbar &&
+            card.model.config.isDocked() && card.model.config.style == DisplayStyle::Taskbar &&
                 card.taskbarHwnd != nullptr && IsWindow(card.taskbarHwnd) && !IsWindowVisible(popup.hwnd) &&
                 card.taskbarLayout.height == 30 && card.taskbarLayout.hit(25, 15).movable(),
             "switching to Taskbar hides the floating card and creates the horizontally draggable taskbar strip");
@@ -595,7 +594,7 @@ void windowChrome() {
         noDrag(card.taskbarHwnd, stripAt(card.taskbarLayout.width - 14));
         SendMessageW(card.taskbarHwnd, WM_LBUTTONDOWN, MK_LBUTTON, stripAt(card.taskbarLayout.width - 14));
         SendMessageW(card.taskbarHwnd, WM_LBUTTONUP, 0, stripAt(-10));
-        require(card.model.config.taskbar && card.taskbarHwnd && stripWidth() == restWidth &&
+        require(card.model.config.isDocked() && card.taskbarHwnd && stripWidth() == restWidth &&
                     card.taskbarLayout.glassOpacity == 0,
                 "releasing Float outside the strip returns to rest without undocking");
 
@@ -940,10 +939,10 @@ void windowChrome() {
                     require(card.statusWindow.visible() && status && status->light == light &&
                                 status->items.back().text == L"Details",
                             "live theme refresh retains the visible status message");
-                    prefs.taskbar = false;
+                    prefs.style = DisplayStyle::Normal;
                     card.theme();
                     require(card.model.view.light == light, "docking has no effect on app theme");
-                    prefs.taskbar = true;
+                    prefs.style = DisplayStyle::Taskbar;
                 }
             }
         }
@@ -1062,14 +1061,14 @@ void windowChrome() {
 
         card.activate({Action::Done, -1, {}});
         RECT tbRestored{};
-        require(card.model.config.taskbar && card.taskbarHwnd != nullptr && !IsWindowVisible(popup.hwnd) &&
+        require(card.model.config.isDocked() && card.taskbarHwnd != nullptr && !IsWindowVisible(popup.hwnd) &&
                     GetWindowRect(card.taskbarHwnd, &tbRestored) != FALSE && tbRestored.left == tbAfter.left &&
                     card.taskbarHwnd == strip,
                 "closing Settings returns to Taskbar at the saved offset without recreating the strip");
 
         const auto restoredFloatingNormal = [&] {
             RECT normalAfter{};
-            return card.model.config.displayStyle() == DisplayStyle::Normal && !card.taskbarHwnd &&
+            return card.model.config.style == DisplayStyle::Normal && !card.taskbarHwnd &&
                    !card.model.view.barFlyout && IsWindowVisible(popup.hwnd) &&
                    GetWindowRect(popup.hwnd, &normalAfter) != FALSE && normalAfter.left == floatingBefore.left &&
                    normalAfter.top == floatingBefore.top;
@@ -1090,7 +1089,7 @@ void windowChrome() {
         card.activate({Action::ModeTaskbar, -1, {}});
         card.activate({Action::ToggleFlyout, -1, {}});
         card.activate({Action::ModeCompact, -1, {}});
-        require(card.model.config.displayStyle() == DisplayStyle::Compact && !card.taskbarHwnd &&
+        require(card.model.config.style == DisplayStyle::Compact && !card.taskbarHwnd &&
                     IsWindowVisible(popup.hwnd),
                 "the explicit Compact command still undocks to floating Compact");
 
@@ -1099,12 +1098,12 @@ void windowChrome() {
         card.activate({Action::Settings, -1, {}});
         card.activate({Action::ModeCompact, -1, {}});
         RECT compactAfter{};
-        require(!card.model.config.taskbar && card.taskbarHwnd == nullptr && card.model.config.compact &&
+        require(!card.model.config.isDocked() && card.taskbarHwnd == nullptr && card.model.config.isCompact() &&
                     IsWindowVisible(popup.hwnd) && GetWindowRect(popup.hwnd, &compactAfter) != FALSE &&
                     compactAfter.top == floatingBefore.top,
                 "switching from Taskbar Settings to Compact restores the floating desktop position");
         card.activate({Action::ModeNormal, -1, {}});
-        require(card.model.config.displayStyle() == DisplayStyle::Normal,
+        require(card.model.config.style == DisplayStyle::Normal,
                 "switching to Normal restores the large floating card");
         card.activate({Action::ModeTaskbar, -1, {}});
         card.activate({Action::ToggleFlyout, -1, {}});
@@ -1116,9 +1115,8 @@ void windowChrome() {
         GetWindowRect(popup.hwnd, &drop);
         SendMessageW(popup.hwnd, WM_LBUTTONUP, 0, body);
         require(!card.taskbarHwnd && !card.outsideHook && !GadgetWindow::watchedWidget &&
-                    card.model.config.displayStyle() == DisplayStyle::Normal &&
-                    GetWindowRect(popup.hwnd, &detached) && EqualRect(&drop, &detached) &&
-                    loadConfigFile(config).left == card.model.config.left,
+                    card.model.config.style == DisplayStyle::Normal && GetWindowRect(popup.hwnd, &detached) &&
+                    EqualRect(&drop, &detached) && loadConfigFile(config).left == card.model.config.left,
                 "dragging the flyout detaches in place and saves its position");
         ShowWindow(trayParent.hwnd, SW_HIDE);
         bar.trayWindow = nullptr;
@@ -1421,7 +1419,7 @@ void routedTaskbarInput() {
             input.pump();
             require(card.layout.light == app && !card.surface.isLayered(),
                     "the DirectComposition card follows the app palette");
-            if (config.taskbar)
+            if (config.isDocked())
                 require(card.taskbarLayout.light == host && card.taskbarSurface.isLayered(),
                         "the layered strip follows the host palette");
         };
@@ -1440,7 +1438,7 @@ void routedTaskbarInput() {
         const auto detail = point(card.hwnd);
         input.click(detail, card.hwnd);
         input.click(detail, card.hwnd);
-        require(config.displayStyle() == DisplayStyle::Normal, "a routed double click expands Compact");
+        require(config.style == DisplayStyle::Normal, "a routed double click expands Compact");
         input.move(outside, peer);
         captureCard("normal");
         const auto changeDpi = [&](UINT next) {
@@ -1460,7 +1458,7 @@ void routedTaskbarInput() {
         input.key(VK_TAB, card.hwnd);
         require(card.model.view.focus.action == Action::ModeCompact, "focus Compact on the normal card");
         input.key(VK_RETURN, card.hwnd);
-        require(config.displayStyle() == DisplayStyle::Compact, "a routed key collapses Normal");
+        require(config.style == DisplayStyle::Compact, "a routed key collapses Normal");
         input.key(VK_END, card.hwnd);
         require(card.model.view.focus.action == Action::ModeTaskbar, "End selects Dock in Compact");
         input.key(VK_RETURN, card.hwnd);
@@ -1683,7 +1681,7 @@ void resetMenuFixture(const std::wstring& home, const AccountSpec& account) {
         target.quota.savedResets = 2;
         target.quota.email = "second@example.test";
         target.quota.codexAccountId = "acct_fixture";
-        card.model.config.compact = compact;
+        card.model.config.style = compact ? DisplayStyle::Compact : DisplayStyle::Normal;
         card.layout = makeLayout(card.model.config, card.model.view);
         const auto rowPoint =
             compact ? MAKELPARAM(card.pixels(94), card.pixels(20)) : MAKELPARAM(card.pixels(25), card.pixels(140));
@@ -1701,7 +1699,7 @@ void resetMenuFixture(const std::wstring& home, const AccountSpec& account) {
         const auto open = [&] {
             const auto* row = card.model.selectResetRow(card.hit(rowPoint));
             require(row == &target, "native card hit selects the second Codex account");
-            menu.items = buildWidgetContextMenu(compact, row);
+            menu.items = buildWidgetContextMenu(card.model.config.style, row);
             menu.layout = buildPopupMenuLayout(menu.items, false, menu.dpi / 96.f);
             if (compact) {
                 const auto& work = monitor.rcWork;

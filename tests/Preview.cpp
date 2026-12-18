@@ -256,7 +256,7 @@ int renderAllPreviews(const std::wstring& directory) {
             const std::wstring prefix = light ? L"light-" : L"dark-";
             view.face = Face::Gadget;
             for (bool compact : {false, true}) {
-                config.compact = compact;
+                config.style = compact ? DisplayStyle::Compact : DisplayStyle::Normal;
                 auto name = prefix + (compact ? L"compact.png" : L"radial.png");
                 const auto card = makeLayout(config, view);
                 savePreviewPng(renderer, card, joinPath(directory, name));
@@ -281,7 +281,7 @@ int renderAllPreviews(const std::wstring& directory) {
             capture(L"normal-expiring", sample, state);
             sample.rows = config.rows;
             for (bool compact : {false, true}) {
-                sample.compact = compact;
+                sample.style = compact ? DisplayStyle::Compact : DisplayStyle::Normal;
                 const std::wstring mode = compact ? L"compact-" : L"normal-";
                 capture(mode + L"fresh", sample, state);
                 for (auto& row : sample.rows) {
@@ -343,11 +343,11 @@ int renderAllPreviews(const std::wstring& directory) {
             config.theme = light ? "light" : "dark";
             view.face = Face::Settings;
             savePreviewPng(renderer, makeLayout(config, view), joinPath(directory, prefix + L"settings.png"));
-            savePreviewPng(renderer, buildPopupMenuLayout(buildWidgetContextMenu(config.compact), light, 2.f, 0),
+            savePreviewPng(renderer, buildPopupMenuLayout(buildWidgetContextMenu(config.style), light, 2.f, 0),
                            joinPath(directory, prefix + L"menu.png"));
             auto codex = config.rows.front();
             const auto resetMenu = [&](const wchar_t* name) {
-                const auto items = buildWidgetContextMenu(config.compact, &codex, false, false, view.now);
+                const auto items = buildWidgetContextMenu(config.style, &codex, false, view.now);
                 savePreviewPng(renderer, buildPopupMenuLayout(items, light, 2.f),
                                joinPath(directory, prefix + name));
             };
@@ -367,9 +367,9 @@ int renderAllPreviews(const std::wstring& directory) {
             };
             proof(L"settings", makeLayout(config, view));
             proof(L"banner", buildStatusLayout(L"Sync failed\nSelect Refresh to retry", light, 320, 100));
-            proof(L"menu",
-                  buildPopupMenuLayout(buildWidgetContextMenu(false, &config.rows.front(), false, false, view.now),
-                                       light, 2.f, 0));
+            proof(L"menu", buildPopupMenuLayout(
+                               buildWidgetContextMenu(DisplayStyle::Normal, &config.rows.front(), false, view.now),
+                               light, 2.f, 0));
             sample.rows = config.rows;
             sample.rows.front().quota.resetExpiries = codex.quota.resetExpiries;
             state = view;

@@ -20,7 +20,7 @@ int taskbarDockWidth(const Layout& strip, UINT dpi) {
 } // namespace
 
 bool GadgetWindow::flyoutOpen() const {
-    return model.config.taskbar && (model.view.barFlyout || model.view.face == Face::Settings);
+    return model.config.isDocked() && (model.view.barFlyout || model.view.face == Face::Settings);
 }
 
 void GadgetWindow::dismissFlyout() {
@@ -31,7 +31,7 @@ void GadgetWindow::dismissFlyout() {
 }
 
 bool GadgetWindow::widgetVisible() const {
-    if (model.config.taskbar) return !model.config.hidden;
+    if (model.config.isDocked()) return !model.config.hidden;
     return hwnd && IsWindowVisible(hwnd) != FALSE;
 }
 
@@ -104,7 +104,7 @@ void GadgetWindow::prepareTaskbarLayout(const TaskbarBounds& taskbar) {
 }
 
 void GadgetWindow::syncTaskbar(bool refreshLayout, bool commit) {
-    if (!closing && hwnd && model.config.taskbar && !model.config.hidden)
+    if (!closing && hwnd && model.config.isDocked() && !model.config.hidden)
         presentTaskbar(taskbarBounds(), refreshLayout, commit);
 }
 
@@ -182,7 +182,7 @@ void GadgetWindow::arrange(bool transition) {
     model.view.refreshing = jobs.fetching();
     RECT anchor{};
     bool restoreFloating = false;
-    if (model.config.taskbar) {
+    if (model.config.isDocked()) {
         if (!savedFloatingOrigin) {
             RECT floating{};
             GetWindowRect(hwnd, &floating);
@@ -326,7 +326,7 @@ void GadgetWindow::visibility(bool show) {
         clearFeedback();
     }
     model.config.hidden = !show;
-    if (model.config.taskbar) {
+    if (model.config.isDocked()) {
         if (!show) dismissFlyout();
         arrange(true);
     } else {
@@ -342,8 +342,7 @@ void GadgetWindow::trayMenu() {
     clearFeedback();
     POINT point{};
     if (GetCursorPos(&point))
-        menu.show(hwnd, point, true, model.view.light,
-                  buildTrayContextMenu(widgetVisible(), model.config.compact, model.config.taskbar));
+        menu.show(hwnd, point, true, model.view.light, buildTrayContextMenu(widgetVisible(), model.config.style));
 }
 
 void GadgetWindow::widgetMenu(HWND target, POINT point) {
@@ -355,10 +354,10 @@ void GadgetWindow::widgetMenu(HWND target, POINT point) {
     const auto* row = model.selectResetRow(hit(MAKELPARAM(client.x, client.y), target));
     const bool busy = model.view.resetting || (row && jobs.fetching(row->account));
     std::optional<RECT> compactCard;
-    if ((model.config.compact || target == taskbarHwnd) && !GetWindowRect(target, &compactCard.emplace())) return;
+    if ((model.config.isCompact() || target == taskbarHwnd) && !GetWindowRect(target, &compactCard.emplace()))
+        return;
     menu.show(hwnd, point, false, model.view.light,
-              buildWidgetContextMenu(model.config.compact, row, busy, model.config.taskbar, model.view.now),
-              compactCard);
+              buildWidgetContextMenu(model.config.style, row, busy, model.view.now), compactCard);
 }
 
 void GadgetWindow::releasePointer() {
@@ -381,11 +380,11 @@ void GadgetWindow::clearFeedback(bool forceArrange) {
 }
 
 void GadgetWindow::showStatus(std::wstring_view text) {
-    const HWND target = model.config.taskbar && !flyoutOpen() ? taskbarHwnd : hwnd;
+    const HWND target = model.config.isDocked() && !flyoutOpen() ? taskbarHwnd : hwnd;
     if (text.empty() || !target || !IsWindowVisible(target)) return;
     if (!GetCursorPos(&statusAnchor)) return;
     const bool strip = target == taskbarHwnd;
-    statusWindow.show(hwnd, target, strip ? taskbarDpi : dpi, model.view.light, model.config.compact || strip,
+    statusWindow.show(hwnd, target, strip ? taskbarDpi : dpi, model.view.light, model.config.isCompact() || strip,
                       text);
 }
 
@@ -485,7 +484,7 @@ void GadgetWindow::keyboard(HWND window, WPARAM key, bool shift, bool alt) {
     if (found == drawing.regions.end()) return;
     auto rect = found->rect;
     if (found->clipped) {
-        const bool across = strip || (model.config.compact && state.face == Face::Gadget);
+        const bool across = strip || (model.config.isCompact() && state.face == Face::Gadget);
         const auto viewport = drawing.viewport;
         const float startAt = across ? rect.x - viewport.x : rect.y - viewport.y;
         const float endAt = startAt + (across ? rect.w - viewport.w : rect.h - viewport.h);
@@ -498,7 +497,7 @@ void GadgetWindow::keyboard(HWND window, WPARAM key, bool shift, bool alt) {
             rect.y -= delta;
     }
     arrange();
-    if (enter && action == Action::Detail && !model.config.compact) {
+    if (enter && action == Action::Detail && !model.config.isCompact()) {
         POINT anchor{pixels(rect.x + rect.w / 2, window), pixels(rect.y + rect.h / 2, window)};
         ClientToScreen(window, &anchor);
         widgetMenu(window, anchor);
@@ -613,7 +612,7 @@ void GadgetWindow::mouseUp(HWND targetWindow, LPARAM lParam) {
     }
     state.setPointer(hit(lParam, targetWindow));
     if (savePosition && !taskbarSave) {
-        if (model.config.taskbar) {
+        if (model.config.isDocked()) {
             if (!model.setDisplayStyle(DisplayStyle::Normal)) {
                 arrange();
                 return;
@@ -644,7 +643,7 @@ void GadgetWindow::activate(const Hit& button) {
     auto& view = model.view;
     clearFeedback();
     const auto previousFace = view.face;
-    const auto previousStyle = config.displayStyle();
+    const auto previousStyle = config.style;
     ActionEffects effects;
     switch (button.action) {
     case Action::UseReset: {
@@ -684,7 +683,7 @@ void GadgetWindow::activate(const Hit& button) {
         refresh(true);
         return;
     case Action::ToggleFlyout:
-        if (!config.taskbar) return;
+        if (!config.isDocked()) return;
         if (flyoutOpen()) {
             dismissFlyout();
             return;
@@ -738,9 +737,9 @@ void GadgetWindow::activate(const Hit& button) {
         if (effects.themeChanged) theme();
         if (effects.autoUpdateEnabled.has_value()) scheduleAppUpdate();
     }
-    if (config.taskbar != (previousStyle == DisplayStyle::Taskbar))
+    if (config.isDocked() != (previousStyle == DisplayStyle::Taskbar))
         view.hovered = false; // The pointer was over a different window.
-    arrange(view.face != previousFace || config.displayStyle() != previousStyle || effects.themeChanged);
+    arrange(view.face != previousFace || config.style != previousStyle || effects.themeChanged);
     updateTray();
 }
 

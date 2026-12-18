@@ -104,7 +104,7 @@ NSPoint menuOrigin(NSPoint anchor, NSRect work, const Layout& menu, NSWindow* co
     statusLayout = buildStatusLayout(message, model->view.light, NSWidth(work), NSHeight(work));
     statusPanel.appearance = cardPanel.appearance;
     const auto size = CGSizeMake(statusLayout.width, statusLayout.height);
-    const auto origin = macStatusOrigin(cardPanel.frame, work, size, model->config.compact);
+    const auto origin = macStatusOrigin(cardPanel.frame, work, size, model->config.isCompact());
     showChild(statusPanel, cardPanel, {origin, size});
 }
 
@@ -122,7 +122,7 @@ NSPoint menuOrigin(NSPoint anchor, NSRect work, const Layout& menu, NSWindow* co
     menuLayout.glass = false;
     const NSRect old = menuPanel.frame, work = menuPanel.screen.visibleFrame;
     const auto origin = menuOrigin(NSMakePoint(NSMinX(old), NSMaxY(old)), work, menuLayout,
-                                   model->config.compact ? menuPanel.parentWindow : nil);
+                                   model->config.isCompact() ? menuPanel.parentWindow : nil);
     [menuPanel setFrame:{origin, {menuLayout.width, menuLayout.height}} display:NO];
     auto content = menuPanel.contentView.subviews.lastObject;
     content.frame = menuPanel.contentView.bounds;
@@ -142,10 +142,8 @@ NSPoint menuOrigin(NSPoint anchor, NSRect work, const Layout& menu, NSWindow* co
     model->view.now = nowEpochSeconds();
     const auto* row = model->selectResetRow(source == card ? layout.hit(point.x, point.y) : Hit{});
     const bool busy = model->view.resetting || [self fetchingRow:row];
-    menuItems =
-        fromStatusItem
-            ? buildTrayContextMenu(cardPanel.visible, model->config.compact, model->config.taskbar)
-            : buildWidgetContextMenu(model->config.compact, row, busy, model->config.taskbar, model->view.now);
+    menuItems = fromStatusItem ? buildTrayContextMenu(cardPanel.visible, model->config.style)
+                               : buildWidgetContextMenu(model->config.style, row, busy, model->view.now);
     menuLayout = buildPopupMenuLayout(menuItems, model->view.light, 2.f);
     menuLayout.glass = false;
     auto view = [[QuickMenuView alloc] initWithFrame:NSMakeRect(0, 0, menuLayout.width, menuLayout.height)];
@@ -161,7 +159,7 @@ NSPoint menuOrigin(NSPoint anchor, NSRect work, const Layout& menu, NSWindow* co
     menuPanel.level = NSPopUpMenuWindowLevel;
     menuPanel.acceptsMouseMovedEvents = YES;
     [menuPanel setFrameOrigin:menuOrigin(anchor, work, menuLayout,
-                                         !fromStatusItem && model->config.compact ? cardPanel : nil)];
+                                         !fromStatusItem && model->config.isCompact() ? cardPanel : nil)];
     if (!fromStatusItem) [cardPanel addChildWindow:menuPanel ordered:NSWindowAbove];
     [menuPanel makeKeyAndOrderFront:nil];
     [menuPanel makeFirstResponder:view];
@@ -194,7 +192,7 @@ NSPoint menuOrigin(NSPoint anchor, NSRect work, const Layout& menu, NSWindow* co
 }
 
 - (void)hideQuickMenu {
-    if (!model->config.taskbar || !cardPanel.visible) [self monitorClicks:NO];
+    if (!model->config.isDocked() || !cardPanel.visible) [self monitorClicks:NO];
     if (menuPanel.visible) [NSCursor.arrowCursor set];
     hideChild(menuPanel);
     menuPanel = nil;

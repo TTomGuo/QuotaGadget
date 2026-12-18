@@ -114,7 +114,7 @@ int renderMacPreviews(const char* directory) {
                 view.face = Face::Gadget;
                 save(dir / (prefix + "menubar.png"), makeMenuBarLayout(config, view));
                 for (bool compact : {false, true}) {
-                    config.compact = compact;
+                    config.style = compact ? DisplayStyle::Compact : DisplayStyle::Normal;
                     const auto card = makeLayout(config, view);
                     save(dir / (prefix + (compact ? "compact.png" : "radial.png")), card);
                     if (!compact) {
@@ -128,9 +128,9 @@ int renderMacPreviews(const char* directory) {
                 view.face = Face::Settings;
                 save(dir / (prefix + "settings.png"), makeLayout(config, view));
                 save(dir / (prefix + "menu.png"),
-                     buildPopupMenuLayout(buildTrayContextMenu(true, true), light, 2.f, 0));
+                     buildPopupMenuLayout(buildTrayContextMenu(true, DisplayStyle::Compact), light, 2.f, 0));
                 const auto& codex = config.rows.front();
-                const auto items = buildWidgetContextMenu(true, &codex, false, false, view.now);
+                const auto items = buildWidgetContextMenu(DisplayStyle::Compact, &codex, false, view.now);
                 save(dir / (prefix + "reset-menu.png"), buildPopupMenuLayout(items, light, 2.f));
                 save(dir / (prefix + "reset-confirm.png"),
                      buildPopupMenuLayout(buildResetConfirmation(codex, view.now), light, 2.f));

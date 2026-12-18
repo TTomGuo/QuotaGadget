@@ -366,12 +366,12 @@ ActiveSavedResets activeSavedResets(const AccountRow&, int64_t now);
 // Requires an active reset, a successful sample and at least one displayed percentage below 100.
 bool canUseSavedReset(const AccountRow&, const ActiveSavedResets&);
 // The optional account is borrowed for construction. A busy account keeps its count but disables redemption.
-MenuItems buildWidgetContextMenu(bool compact, const AccountRow* row = nullptr, bool busy = false,
-                                 bool taskbar = false, int64_t now = 0);
+MenuItems buildWidgetContextMenu(DisplayStyle, const AccountRow* row = nullptr, bool busy = false,
+                                 int64_t now = 0);
 // Recompute expiry for the confirmation snapshot. The host must revalidate identity before submission.
 MenuItems buildResetConfirmation(const AccountRow&, int64_t now);
 // The tray has no selected account and therefore never offers a reset.
-MenuItems buildTrayContextMenu(bool visible, bool compact, bool taskbar = false);
+MenuItems buildTrayContextMenu(bool visible, DisplayStyle);
 // Borrow from rows.at(index) or a static provider label. Keep the domain when local parts collide.
 std::string_view shortAccountLabel(const std::vector<AccountRow>&, size_t index);
 // Bound the shell summary in wchar_t units. Truncate between quota tokens with an ellipsis.

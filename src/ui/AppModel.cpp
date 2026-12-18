@@ -302,11 +302,9 @@ bool AppModel::toggleSetting(bool& setting) {
 }
 
 bool AppModel::setDisplayStyle(DisplayStyle style) {
-    const auto previous = config.displayStyle();
-    if (previous == style) return true;
-    config.setDisplayStyle(style);
-    if (saveConfigChecked()) return true;
-    config.setDisplayStyle(previous);
+    const auto previous = config.setDisplayStyle(style);
+    if (previous == style || saveConfigChecked()) return true;
+    config.style = previous;
     return false;
 }
 
@@ -329,29 +327,27 @@ ActionEffects AppModel::applyAction(Hit hit, bool canDock, bool rollbackThemeOnF
     case Action::ModeCompact:
     case Action::ToggleCompact:
     case Action::ModeTaskbar: {
-        const auto next = hit.action == Action::ModeTaskbar ? DisplayStyle::Taskbar
-                          : hit.action == Action::ModeCompact || (hit.action == Action::ToggleCompact &&
-                                                                  config.displayStyle() == DisplayStyle::Normal)
-                              ? DisplayStyle::Compact
-                              : DisplayStyle::Normal;
-        if ((next == DisplayStyle::Taskbar && !canDock) || !setDisplayStyle(next)) break;
+        auto next = DisplayStyle::Normal;
+        if (hit.action == Action::ModeTaskbar) {
+            if (!canDock) break;
+            next = DisplayStyle::Taskbar;
+        } else if (hit.action == Action::ModeCompact ||
+                   (hit.action == Action::ToggleCompact && config.style == DisplayStyle::Normal))
+            next = DisplayStyle::Compact;
+        if (!setDisplayStyle(next)) break;
         effects.transition = true;
         view.barFlyout = false;
         [[fallthrough]];
     }
     case Action::Done:
-        effects.cancelReorder = true;
-        if (view.undoCount) {
+    case Action::Settings:
+        if (hit.action != Action::Settings && view.undoCount) {
             removedRows.clear();
             updateUndoStatus();
         }
-        view.setFace(Face::Gadget);
-        effects.showFloatingCard = !config.taskbar;
-        break;
-    case Action::Settings:
-        view.setFace(Face::Settings);
+        view.setFace(hit.action == Action::Settings ? Face::Settings : Face::Gadget);
         effects.cancelReorder = true;
-        effects.showFloatingCard = !config.taskbar;
+        effects.showFloatingCard = !config.isDocked();
         break;
     case Action::Remove:
         effects.cancelReorder = true;

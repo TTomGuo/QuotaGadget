@@ -150,7 +150,7 @@ void savedResetExpiryTests() {
                 "at 24 hours the quiet reset row shows the earliest local date on the metric rails");
         for (bool full : {false, true}) {
             quota.windows.front().usedPercent = full ? 0 : 15;
-            const auto items = buildWidgetContextMenu(false, &row, false, false, view.now);
+            const auto items = buildWidgetContextMenu(DisplayStyle::Normal, &row, false, view.now);
             const auto& first = items.front();
             const auto popup = buildPopupMenuLayout(items, light, 2);
             const auto& label = textItem(popup, full ? L"At 100% (2)" : L"Use Reset (2)");
@@ -166,7 +166,7 @@ void savedResetExpiryTests() {
         quota.resetExpiries = {view.now, 0, -1, view.now + 14 * 3600 + 5 * 60};
         const auto soon = makeLayout(config, view);
         const auto& warning = textItem(soon, L"exp. 14h05m");
-        const auto items = buildWidgetContextMenu(false, &row, false, false, view.now);
+        const auto items = buildWidgetContextMenu(DisplayStyle::Normal, &row, false, view.now);
         const auto menu = buildPopupMenuLayout(items, light, 2);
         const auto& menuWarning = textItem(menu, warning.text);
         require(textItem(soon, L"1").bold && textItem(soon, L"1 reset").size == 9.5f &&
@@ -186,7 +186,8 @@ void savedResetExpiryTests() {
                 "a large count uses the space before a short right-aligned expiry");
         quota.savedResets = 2;
         quota.resetExpiries = {view.now - 1, view.now, expiry};
-        require(buildWidgetContextMenu(false, &row, false, false, view.now) == buildWidgetContextMenu(false),
+        require(buildWidgetContextMenu(DisplayStyle::Normal, &row, false, view.now) ==
+                    buildWidgetContextMenu(DisplayStyle::Normal),
                 "expired credits remove the reset action and its separator even with surplus dates");
         for (auto style : {DisplayStyle::Normal, DisplayStyle::Compact, DisplayStyle::Taskbar}) {
             config.setDisplayStyle(style);
@@ -306,10 +307,10 @@ template <class Render> void checkSurfaceContrast(bool light, Render render) {
     for (bool soon : {false, true}) {
         auto& row = config.rows.front();
         row.quota.resetExpiries.front() = view.now + (soon ? 3600 : 86400);
-        const auto menu = buildWidgetContextMenu(false, &row, false, false, view.now);
+        const auto menu = buildWidgetContextMenu(DisplayStyle::Normal, &row, false, view.now);
         for (int active = -1; active < static_cast<int>(menu.size()); ++active)
             check(buildPopupMenuLayout(menu, light, 2, active), "Quick Menu");
-        check(buildPopupMenuLayout(buildWidgetContextMenu(false, &row, true, true, view.now), light, 2),
+        check(buildPopupMenuLayout(buildWidgetContextMenu(DisplayStyle::Taskbar, &row, true, view.now), light, 2),
               "Quick Menu busy");
     }
     check(buildPopupMenuLayout(buildResetConfirmation(config.rows.front(), view.now), light, 2, 3),
@@ -472,7 +473,7 @@ void renderedInkContrast(bool light) {
     constexpr std::array surfaces{std::pair{Face::Gadget, false}, std::pair{Face::Gadget, true},
                                   std::pair{Face::Settings, false}};
     for (const auto& [face, compact] : surfaces) {
-        config.compact = compact;
+        config.style = compact ? DisplayStyle::Compact : DisplayStyle::Normal;
         view.face = face;
         view.maxHeight = 400;
         for (int opacity : {0, 25, 50, 88, 100}) {
@@ -658,12 +659,12 @@ template <class Measure> void requireLayoutTextFit(Measure measure) {
         return layout;
     };
     for (bool compact : {false, true}) {
-        config.compact = compact;
+        config.style = compact ? DisplayStyle::Compact : DisplayStyle::Normal;
         checkedLayout();
     }
     populatePreviewSample(config, view);
     checkedLayout();
-    config.compact = false;
+    config.style = DisplayStyle::Normal;
     checkedLayout();
     view.refreshing = true;
     checkedLayout();
@@ -689,7 +690,7 @@ template <class Measure> void requireLayoutTextFit(Measure measure) {
     config.rows[2].quota.email = "alex@example.com";
     config.rows[3].quota.email = "alex@work.dev";
     config.rows[3].quota.error = "Unavailable";
-    config.compact = false;
+    config.style = DisplayStyle::Normal;
     auto normal = checkedLayout();
     const auto& normalValue = textItem(normal, L"100%");
     const auto& timer = textItem(normal, L"6d23h");
@@ -698,7 +699,7 @@ template <class Measure> void requireLayoutTextFit(Measure measure) {
                 textItem(normal, L"9+").mono,
             "normal percentage, countdown and badge fit their columns");
 
-    config.compact = true;
+    config.style = DisplayStyle::Compact;
     view.setPointer({Action::Detail, 0, {}});
     const auto compact = checkedLayout();
     const auto& value = textItem(compact, L"100%");
@@ -712,7 +713,7 @@ template <class Measure> void requireLayoutTextFit(Measure measure) {
                 rect.w == 27 && value.align == Align::Left && nextRing->rect.x - (rect.x + rect.w) == 8,
             "compact 100% fits its hover pill and clears the next ring");
 
-    config.compact = false;
+    config.style = DisplayStyle::Normal;
     ag.windows = {{"Gemini", 0, reset}};
     textItem(checkedLayout(), L"Gemini");
     ag.windows = {{"Claude", 0, reset}};
@@ -873,11 +874,11 @@ void freshnessTests() {
         }
         quota = {};
         textItem(makeLayout(config, view), L"Loading…");
-        config.compact = true;
+        config.style = DisplayStyle::Compact;
         textItem(makeLayout(config, view), L"…");
         quota.error = "offline";
         textItem(makeLayout(config, view), L"!");
-        config.compact = false;
+        config.style = DisplayStyle::Normal;
         textItem(makeLayout(config, view), L"Quota unavailable");
     }
 }
@@ -937,7 +938,7 @@ void compactLimitTests() {
         require(label.align == Align::Right && label.rgb && contrast(0xdcdddf, *label.rgb) >= 4.5,
                 "plain Light tier reads on default glass over black");
     }
-    config.compact = true;
+    config.style = DisplayStyle::Compact;
     const auto compact = makeLayout(config, view);
     require(compact.width == 210 && compact.height == 30 && compact.cornerRadius == 15 &&
                 compact.hit(177, 15).action == Action::Refresh &&
@@ -966,7 +967,7 @@ void compactLimitTests() {
             "macOS sizes each account to its limiting value");
     {
         AppConfig mixed;
-        mixed.taskbar = true;
+        mixed.style = DisplayStyle::Taskbar;
         for (int left : {6, 9, 100, 10}) {
             auto& row = mixed.rows.emplace_back();
             row.quota.windows = {{"Week", 100. - left, 0}};
