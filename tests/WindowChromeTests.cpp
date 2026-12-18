@@ -193,6 +193,7 @@ void windowChrome() {
         LONG_PTR proc;
 
         ~RestoreProc() {
+            if (!IsWindow(hwnd)) return;
             SetWindowLongPtrW(hwnd, GWLP_WNDPROC, proc);
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
         }
@@ -333,18 +334,27 @@ void windowChrome() {
         SendMessageW(popup.hwnd, WM_TIMER, GadgetWindow::spinTimer, 0);
         checkSpin(angle);
     }
-    const auto deadline = steadyMillis() + 2000;
-    while (!card.jobs.empty() && steadyMillis() < deadline) {
-        MSG finished{};
-        if (PeekMessageW(&finished, popup.hwnd, WorkerQueue::finishedMessage, WorkerQueue::finishedMessage,
-                         PM_REMOVE))
-            DispatchMessageW(&finished);
-        else
-            MsgWaitForMultipleObjects(0, nullptr, FALSE, 50, QS_POSTMESSAGE);
-    }
+    const auto awaitWorker = [&](UINT message, DWORD mask) {
+        const auto deadline = steadyMillis() + 2000;
+        while (!card.jobs.empty() && steadyMillis() < deadline) {
+            MSG finished{};
+            if (PeekMessageW(&finished, popup.hwnd, message, message, PM_REMOVE))
+                DispatchMessageW(&finished);
+            else
+                MsgWaitForMultipleObjects(0, nullptr, FALSE, 50, mask);
+        }
+    };
+    awaitWorker(WorkerQueue::finishedMessage, QS_POSTMESSAGE);
     require(card.jobs.empty() && row.quota.error == "Invalid profile",
             "the native refresh worker finished locally");
     checkSpin(0);
+    row.quota.error.clear();
+    card.jobs.start(popup.hwnd, FetchResult{row.account, fixture.home, false, false, {}},
+                    [](HWND, UINT, WPARAM, LPARAM) -> BOOL { return FALSE; });
+    awaitWorker(WM_TIMER, QS_TIMER);
+    require(card.jobs.empty() && row.quota.error == "Invalid profile" &&
+                !card.jobs.mergeRefresh(row.account, true),
+            "the drain timer delivers a failed post to the model and releases the account");
     SendMessageW(popup.hwnd, WM_LBUTTONDBLCLK, MK_LBUTTON, at(25));
     require(card.model.config.style == DisplayStyle::Normal, "Compact body double-click returns to Normal");
 
@@ -1158,6 +1168,29 @@ void windowChrome() {
                 "the same point dismisses after the fallback strip hides");
         ShowWindow(popup.hwnd, SW_HIDE);
     }
+
+    // Hold every fetch until Quit cancels it. No worker can post a completion, even during shutdown.
+    auto hold = providerGate(ProviderKind::Claude, {});
+    const AccountSpec invalid{ProviderKind::Claude, joinPath(fixture.home, L"blocked")};
+    static std::atomic<unsigned> attempts;
+    attempts = 0;
+    for (unsigned i = 0; i < 3; ++i)
+        card.jobs.start(popup.hwnd, FetchResult{invalid, fixture.home, false, false, {}},
+                        [](HWND, UINT, WPARAM, LPARAM) -> BOOL {
+                            ++attempts;
+                            return FALSE;
+                        });
+    require(!attempts && !card.jobs.empty(), "Quit starts while all fetches are pending");
+    card.activate({Action::Quit, -1, {}});
+    require(card.closing && IsWindow(popup.hwnd) && !card.jobs.empty(),
+            "Quit keeps the completion window until all workers exit");
+    const auto watchdog = SetTimer(nullptr, 0, 5000, [](HWND, UINT, UINT_PTR, DWORD) { PostQuitMessage(1); });
+    require(watchdog != 0, "Arm the shutdown test timeout");
+    const int exitCode = windowMessageLoop();
+    KillTimer(nullptr, watchdog);
+    require(exitCode == 0 && !IsWindow(popup.hwnd) && card.jobs.empty() && attempts == 3,
+            "Failed posts drain while closing and destruction exits the native message loop");
+    popup.hwnd = nullptr;
 }
 
 bool onPrivateDesktop() {

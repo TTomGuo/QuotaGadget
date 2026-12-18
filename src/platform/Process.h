@@ -5,6 +5,7 @@
 
 #include "Handles.h"
 #include "core/Json.h"
+#include <algorithm>
 #include <exception>
 #include <functional>
 #include <initializer_list>
@@ -14,7 +15,7 @@ namespace qg {
 
 // Borrowed overrides apply only to the child. An empty value removes an inherited variable.
 using Environment = std::initializer_list<std::pair<std::wstring_view, std::wstring_view>>;
-// Usage captures up to 4 MiB of pending stdout. Login drains and discards it to avoid retaining secrets.
+// Ordinary usage captures up to 4 MiB in total. RPC caps each line including LF. Login discards stdout.
 enum class ProcessMode { Usage, Login };
 
 // One initialization reply (ID 1) authorizes one follow-up (ID 2). initial and the callable captures
@@ -36,21 +37,36 @@ struct ProcessOutput {
     // False aborts the exchange. True with no result means more input is needed.
     template <class Send> bool consume(std::string_view chunk, const std::wstring& cwd, Send send) {
         if (!rpc && mode == ProcessMode::Login) return true;
-        const auto previous = bytes.size();
-        if (chunk.size() > 4u * 1024 * 1024 - previous) return false;
-        bytes += chunk;
-        if (!rpc) return true;
-        // The previous fragment contained no newline. Search only the newly arrived suffix.
-        size_t begin = 0;
-        for (auto end = bytes.find('\n', previous); end != bytes.npos; end = bytes.find('\n', begin)) {
-            const auto line = std::string_view(bytes).substr(begin, end - begin);
-            begin = end + 1;
+        constexpr size_t limit = 4u * 1024 * 1024;
+        const auto readSize = chunk.size();
+        while (!chunk.empty()) {
+            const auto end = rpc ? chunk.find('\n') : chunk.npos;
+            const auto count = end == chunk.npos ? chunk.size() : end + 1;
+            if (count > limit - bytes.size()) return false;
+            if (end == chunk.npos) {
+                // Allow for a full pipe read even if this fragment followed a complete line.
+                if (rpc && bytes.size() + count > bytes.capacity()) {
+                    const auto capacity = std::max(bytes.size() + readSize, 2 * bytes.capacity());
+                    bytes.reserve(std::min(limit, capacity));
+                }
+                bytes += chunk;
+                return true;
+            }
+            // Charge only this line. A following reply in the same pipe read has its own allowance.
+            auto line = chunk.substr(0, end);
+            chunk.remove_prefix(count);
+            if (!bytes.empty()) {
+                bytes += line;
+                line = bytes;
+            }
             Json reply;
             try {
                 reply = Json::parse(line);
             } catch (const std::exception&) {
+                bytes.clear();
                 continue;
             }
+            bytes.clear();
             if (reply["method"].kind != Json::Null || reply["id"].number(-1) != expected) continue;
             const auto& answer = reply["result"];
             if (reply["error"].kind != Json::Null || answer.kind != Json::Object) return false;
@@ -63,7 +79,6 @@ struct ProcessOutput {
                 return false;
             expected = 2;
         }
-        if (begin) bytes.erase(0, begin);
         return true;
     }
 };

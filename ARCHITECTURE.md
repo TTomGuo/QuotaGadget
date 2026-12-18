@@ -93,10 +93,10 @@ The UI can inspect the stable tag and immutable fetch identity while the worker 
 
 | Boundary | Lifetime and synchronization |
 | --- | --- |
-| Windows | `WorkerQueue` inserts a stable list node before `CreateThread`. A `KernelHandle` owns the thread. `PostMessageW` sends `finishedMessage` with the node address in `LPARAM`. `finish` validates membership, waits for exit, moves the payload and erases the node. Posting alone does not establish that the thread has exited. |
+| Windows | `WorkerQueue` arms a UI timer before starting the first thread. A successful `PostMessageW` reserves the node for the `finishedMessage` carrying its address in `LPARAM`. `finish` validates membership and waits for thread exit. If posting fails, the worker sets an atomic flag. The timer takes only flagged nodes whose thread handles have signaled. Both paths move the payload and erase the node once. |
 | macOS | Both dispatch blocks retain the AppKit delegate, which owns the queue. The utility block calls `WorkerQueue::execute` before scheduling `finish:` on the main queue. Only that completion moves the result and erases the node. |
 | Cancellation | [CancelSource](src/platform/Handles.h) owns a sticky atomic flag and a manual-reset event on Windows or a wakeup pipe on macOS. `CancelToken` borrows them. A release store or exchange publishes cancellation, an acquire load observes it, and the signal wakes blocked waits. A default token cannot stop. |
-| Shutdown | Windows cancels first and keeps the completion HWND alive until the queue drains. Destruction also waits for remaining handles. AppKit returns `NSTerminateLater` while jobs remain and replies after the last completion. Closing hosts discard results. |
+| Shutdown | Windows cancels first and keeps the completion HWND and drain timer alive until the queue empties. Destruction also waits for remaining handles. AppKit returns `NSTerminateLater` while jobs remain and replies after the last completion. Closing hosts discard results. |
 | Test-only threads | [ProviderTestsWin.cpp](tests/ProviderTestsWin.cpp) uses `std::jthread` for login cancellation. The opt-in [Windows input test](tests/Tests.cpp) gives its tray and foreground peer separate threads. Production jobs use the native mechanisms above. |
 
 One non-recursive mutex per `ProviderKind` serializes import probes, login and quota requests across accounts. `providerGate` retries a busy mutex after a cancellable 25 ms wait. Codex reset redemption takes the same gate. Distinct providers can progress concurrently.
@@ -105,7 +105,7 @@ One non-recursive mutex per `ProviderKind` serializes import probes, login and q
 Cancellation is cooperative, so a result may arrive after a stop request. At handoff the host treats a stopped sign-in as cancelled even if the worker reported success.
 If a worker throws, both hosts keep its current payload for completion. Discovery can return accounts found before the exception.
 
-The [process contract](src/platform/Process.h) defaults to 90 seconds for usage and 600 seconds for login. A supplied monotonic deadline overrides those defaults. Codex app-server RPC uses 20 seconds. Both hosts cap pending stdout at 4 MiB and discard ordinary login output. RPC keeps the incomplete line between reads and scans only the new bytes for delimiters. One matching initialization reply permits exactly one follow-up request.
+The [process contract](src/platform/Process.h) defaults to 90 seconds for usage and 600 seconds for login. A supplied monotonic deadline overrides those defaults. Codex app-server RPC uses 20 seconds. Both hosts discard ordinary login output and cap ordinary usage output at 4 MiB in total. RPC applies the 4 MiB cap to each line including its newline, independent of pipe read boundaries. It keeps the incomplete line between reads and scans only the new bytes for delimiters. One matching initialization reply permits exactly one follow-up request.
 
 ## Native presentation
 

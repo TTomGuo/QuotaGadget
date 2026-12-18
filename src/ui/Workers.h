@@ -70,9 +70,12 @@ public:
     WorkerQueue& operator=(const WorkerQueue&) = delete;
 
 #ifdef _WIN32
-    // Keep the target HWND available until the queue drains. LPARAM is the opaque Job pointer.
+    // One UI-owned HWND per queue. Keep it and its drain timer alive through the last completion.
     static constexpr UINT finishedMessage = WM_APP + 1;
-    void start(HWND window, WorkerResult task);
+    static constexpr UINT_PTR drainTimer = 6;
+    void start(HWND window, WorkerResult task, decltype(&PostMessageW) post = PostMessageW);
+    // A successful post reserves its node for that message, even after the thread exits.
+    std::optional<WorkerResult> finishFailed();
 #else
     // Both dispatch blocks retain the owner. Schedule finish on the main queue after execute returns.
     Job* start(WorkerResult task);
@@ -92,6 +95,7 @@ public:
 
 private:
     std::list<Job> jobs;
+    std::optional<WorkerResult> take(std::list<Job>::iterator job);
 };
 
 } // namespace qg

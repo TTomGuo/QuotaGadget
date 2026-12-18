@@ -142,8 +142,8 @@ private:
     void refresh(bool manual);
     void scheduleAppUpdate();
     void checkAppUpdate(bool manual);
-    // Take ownership through WorkerQueue::finish before applying any model changes.
-    void done(LPARAM);
+    // Both completion paths have joined the worker before applying any model changes.
+    void done(WorkerResult&);
     LRESULT inputMessage(HWND, UINT, WPARAM, LPARAM);
     LRESULT message(UINT, WPARAM, LPARAM);
     LRESULT taskbarMessage(HWND, UINT, WPARAM, LPARAM);

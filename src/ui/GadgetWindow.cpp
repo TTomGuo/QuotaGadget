@@ -109,13 +109,20 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wParam, LPARAM lParam) {
         return 0;
     }
     case initialRefresh:
+        if (closing) return 0;
         if (firstLaunch && !model.options.isolated) jobs.start(hwnd, DiscoverResult{});
         refresh(false);
         return 0;
     case WorkerQueue::finishedMessage:
-        done(lParam);
+        if (auto result = jobs.finish(reinterpret_cast<WorkerQueue::Job*>(lParam))) done(*result);
         return 0;
     case WM_TIMER:
+        // Quit keeps this timer and the hidden window alive until the last worker hands off.
+        if (wParam == WorkerQueue::drainTimer) {
+            while (auto result = jobs.finishFailed())
+                done(*result);
+            return 0;
+        }
         if (closing) return 0;
         if (wParam == pollTimer)
             refresh(false);
@@ -510,16 +517,14 @@ void GadgetWindow::checkAppUpdate(bool manual) {
     if (model.view.face == Face::Settings) arrange();
 }
 
-void GadgetWindow::done(LPARAM message) {
-    auto result = jobs.finish(reinterpret_cast<WorkerQueue::Job*>(message));
-    if (!result) return;
+void GadgetWindow::done(WorkerResult& result) {
     if (closing) {
         if (jobs.empty()) DestroyWindow(hwnd);
         return;
     }
     const bool reorder =
         model.view.reorder.lifted() >= 0 || (captured && pressed.action == Action::ReorderAccount);
-    const auto effects = model.acceptWorkerResult(*result, nowEpochSeconds());
+    const auto effects = model.acceptWorkerResult(result, nowEpochSeconds());
     if (effects.relaunch) {
         if (model.view.face == Face::Settings && model.view.manualUpdateFeedback) arrange(true);
         relaunchOnExit = true;
@@ -529,13 +534,13 @@ void GadgetWindow::done(LPARAM message) {
     if (reorder && effects.cancelReorder) stopReorder();
     for (const auto& account : effects.fetch)
         fetch(account, effects.manual);
-    if (std::holds_alternative<AppUpdateTaskResult>(*result)) scheduleAppUpdate();
+    if (std::holds_alternative<AppUpdateTaskResult>(result)) scheduleAppUpdate();
     if (!jobs.fetching() && !model.view.resetting && !model.view.signingIn && !model.view.updatingApp) {
         KillTimer(hwnd, spinTimer);
         model.view.spin = 0;
     }
     arrange();
-    if (std::holds_alternative<ConsumeResetTask>(*result)) showStatus(model.view.status);
+    if (std::holds_alternative<ConsumeResetTask>(result)) showStatus(model.view.status);
     updateTray();
 }
 

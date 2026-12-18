@@ -143,6 +143,31 @@ void rpcFraming() {
     require(consume(limit) && consume("x") && output.bytes.empty(), "login stdout is drained without retention");
     output = {ProcessMode::Usage, &rpc};
     require(consume(limit) && !consume("\n"), "an unfinished RPC line must obey the same pending byte cap");
+    const auto maxLineBody = std::string_view(limit).substr(0, limit.size() - 1);
+    for (bool coalesced : {false, true}) {
+        output = {ProcessMode::Usage, &rpc};
+        sent = 0;
+        require(consume(maxLineBody) && (coalesced ? consume("\nx") : consume("\n") && consume("x")) &&
+                    output.bytes == "x" && consume("\n") && consume(wire) && sent == 1 && output.result,
+                "a 4 MiB line including LF accepts the next byte in either pipe read");
+        output = {ProcessMode::Usage, &rpc};
+        require(consume(maxLineBody) && !(coalesced ? consume("x\n") : consume("x") && consume("\n")),
+                "one extra byte before LF exceeds the line cap for both read splits");
+    }
+    output = {ProcessMode::Usage, nullptr};
+    require(consume(maxLineBody) && !consume("\nx"), "a newline cannot reset the non-RPC output cap");
+    const auto answer = std::string(R"({"text":")") + std::string(16384, 'x') + R"("})";
+    const auto replies = "{\"id\":1,\"result\":{}}\n{\"id\":2,\"result\":" + answer + "}\n";
+    auto pending = std::string_view(replies);
+    output = {ProcessMode::Usage, &rpc};
+    sent = 0;
+    for (size_t length : {1u, 8192u, 31u, 8192u}) {
+        require(consume(pending.substr(0, length)) && !output.result,
+                "uneven pipe reads preserve a partial reply");
+        pending.remove_prefix(length);
+    }
+    require(consume(pending) && output.result == answer && sent == 1 && output.bytes.empty(),
+            "a growing RPC line keeps the exact result across short and full pipe reads");
     output = {ProcessMode::Usage, &rpc};
     sent = 0;
     require(!consume("{\"id\":1,\"error\":{},\"result\":{}}\n") && !sent && !output.result,
@@ -794,6 +819,37 @@ void typedWorker() {
                 !queue.fetching(invalid),
             "Finished fetch result lands in typed variant");
     require(!queue.finish(nullptr), "Unknown completion is ignored");
+
+    const auto failPost = [](HWND, UINT, WPARAM, LPARAM) -> BOOL { return FALSE; };
+    const auto recover = [&]() -> WorkerResult {
+        const auto deadline = steadyMillis() + 5000;
+        while (steadyMillis() < deadline) {
+            if (auto completed = queue.finishFailed()) return std::move(*completed);
+            MsgWaitForMultipleObjects(0, nullptr, FALSE, 10, QS_TIMER);
+        }
+        throw std::runtime_error("Timed out recovering a failed worker post");
+    };
+    queue.start(window, FetchResult{invalid, home, false, false, {}}, failPost);
+    const auto failed = std::get<FetchResult>(recover());
+    require(failed.quota.error == "Invalid profile" && queue.empty() && !queue.mergeRefresh(invalid, true) &&
+                !queue.finishFailed(),
+            "A lost fetch completion hands off once and releases the account for another request");
+
+    // Hold a live posted pointer through several failed handoffs. Thread exit alone cannot release it.
+    queue.start(window, FetchResult{invalid, home, true, false, {}});
+    auto* posted = receiveWorkerMessage(window);
+    const std::vector<std::string> ids{"first", "second", "third"};
+    for (const auto& id : ids)
+        queue.start(window, ConsumeResetTask{{ProviderKind::Claude, {}}, {}, id}, failPost);
+    std::vector<std::string> delivered;
+    for (size_t i = 0; i < ids.size(); ++i)
+        delivered.push_back(std::get<ConsumeResetTask>(recover()).expectedAccountId);
+    require(std::ranges::is_permutation(delivered, ids) && !queue.finishFailed() && queue.fetching(invalid),
+            "Persistent post failures hand off each result once without taking a posted fetch");
+    message = queue.finish(posted);
+    require(message && std::get<FetchResult>(*message).manual && queue.empty() && !queue.finishFailed() &&
+                !KillTimer(window, WorkerQueue::drainTimer),
+            "Only the posted message takes its result and the last job stops the drain timer");
 
     // Hold the sign-in gate so cancellation is tested while the task is pending.
     auto hold = providerGate(ProviderKind::Codex, {});

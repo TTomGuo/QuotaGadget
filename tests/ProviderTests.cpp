@@ -474,6 +474,31 @@ void providerParserTests() {
                 provider::integer(Json::parse("1e2"), 100) == 100 &&
                 provider::integer(Json::parse("2.5"), 3) == -1,
             "provider integer bounds must not round up when converted to binary64");
+    for (const auto token : {"65535", "65535.000", "6.5535E+4", "6553500e-2", "0.0065535e7"})
+        require(provider::integer(Json::parse(token), 65535) == 65535,
+                "equivalent integer spellings include the exact upper bound");
+    for (const auto token : {"65535.000000000001", "65534.999999999999", "65535.00000000001", "65534.99999999999",
+                             "65535000000000001e-12", "65536e0"})
+        require(provider::integer(Json::parse(token), 65535) == -1,
+                "fractional neighbors of a port number cannot round into range");
+    for (const auto token : {"9007199254740993", "9007199254740993.0", "9.007199254740993e15"})
+        require(provider::integer(Json::parse(token), INT64_MAX) == 9007199254740993LL &&
+                    provider::integer(Json::parse(token), 9007199254740992LL) == -1,
+                "the first odd integer above 2^53 must not round down to its neighbor");
+    require(provider::integer(Json::parse("9007199254740991.0"), INT64_MAX) == 9007199254740991LL &&
+                provider::integer(Json::parse("9.007199254740994e15"), INT64_MAX) == 9007199254740994LL,
+            "the binary64 neighbors on either side of 2^53 also retain their exact values");
+    for (const auto token : {"9223372036854775807.0", "9.223372036854775807e18", "92233720368547758070e-1"})
+        require(provider::integer(Json::parse(token), INT64_MAX) == INT64_MAX,
+                "INT64_MAX is exact even when the unscaled digits exceed int64");
+    for (const auto token :
+         {"9223372036854775808.0", "9.223372036854775808e18", "9223372036854775806.999", "1e9223372036854775807",
+          "1e-9223372036854775808", "1e99999999999999999999", "1e-99999999999999999999", "-1e-400"})
+        require(provider::integer(Json::parse(token), INT64_MAX) == -1,
+                "out-of-range decimal values and nonzero discarded digits never wrap or underflow");
+    require(provider::integer(Json::parse("-0.000e99999999999999999999"), 0) == 0 &&
+                provider::integer(Json::parse("0.00"), -1) == -1,
+            "signed zero stays exact for any exponent and still obeys the upper bound");
     hist.set("version", Json::num(1));
     require(provider::historySample(hist, 9001).windows.size() == 1, "legacy desktop history v1");
     hist.set("version", Json::num(3));

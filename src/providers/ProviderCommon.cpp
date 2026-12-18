@@ -4,7 +4,6 @@
 #include "ProviderCommon.h"
 #include <algorithm>
 #include <charconv>
-#include <cmath>
 #include <exception>
 #include <ranges>
 
@@ -46,16 +45,47 @@ std::string address(const Json& json) {
 }
 
 int64_t integer(const Json& json, int64_t max) {
-    if (json.kind != Json::Number) return -1;
-    // Plain integer tokens retain their full precision even above 2^53.
-    const auto* end = json.value.data() + json.value.size();
+    if (json.kind != Json::Number || max < 0) return -1;
+    const std::string_view token = json.value;
+    const auto* end = token.data() + token.size();
     int64_t result;
-    const auto parsed = std::from_chars(json.value.data(), end, result);
+    const auto parsed = std::from_chars(token.data(), end, result);
     if (parsed.ptr == end) return parsed.ec == std::errc{} && result >= 0 && result <= max ? result : -1;
-    // Decimal and exponent spellings still accept integral values. The first unsafe cast is 2^63.
-    const double value = json.number(-1);
-    if (value < 0 || value >= 0x1p63 || std::floor(value) != value) return -1;
-    result = static_cast<int64_t>(value);
+
+    // JSON preserves the validated spelling. Move the decimal point without rounding through binary64.
+    const auto marker = token.find_first_of("eE");
+    const auto mantissa = token.substr(0, marker);
+    if (mantissa.find_first_not_of("0.", token.starts_with('-') ? 1 : 0) == token.npos) return 0;
+    if (token.starts_with('-')) return -1;
+    auto places = static_cast<int64_t>(std::min(mantissa.find('.'), mantissa.size()));
+    if (marker != token.npos) {
+        auto exponent = token.substr(marker + 1);
+        if (exponent.starts_with('+')) exponent.remove_prefix(1);
+        int64_t shift;
+        const auto parsedShift = std::from_chars(exponent.data(), end, shift);
+        if (parsedShift.ec != std::errc{} || parsedShift.ptr != end || shift < -places ||
+            shift > INT64_MAX - places)
+            return -1;
+        places += shift;
+    }
+    result = 0;
+    for (const auto c : mantissa) {
+        if (c == '.') continue;
+        if (places == 0) {
+            if (c != '0') return -1;
+            continue;
+        }
+        const int digit = c - '0';
+        if (digit < 0 || digit > 9 || result > (INT64_MAX - digit) / 10) return -1;
+        result = result * 10 + digit;
+        --places;
+    }
+    // A nonzero mantissa reaches the bound after at most 19 multiplications, even for a huge exponent.
+    while (places > 0) {
+        if (result > max / 10) return -1;
+        result *= 10;
+        --places;
+    }
     return result <= max ? result : -1;
 }
 

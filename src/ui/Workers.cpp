@@ -91,11 +91,14 @@ struct WorkerQueue::Job {
 #ifdef _WIN32
     HWND window{};
     KernelHandle thread;
+    decltype(&PostMessageW) post{};
+    std::atomic<bool> postFailed{};
 
     static DWORD WINAPI run(LPVOID data) noexcept {
         auto* job = static_cast<Job*>(data);
         execute(job);
-        PostMessageW(job->window, finishedMessage, 0, reinterpret_cast<LPARAM>(job));
+        if (!job->post(job->window, finishedMessage, 0, reinterpret_cast<LPARAM>(job)))
+            job->postFailed.store(true, std::memory_order_release);
         return 0;
     }
 #endif
@@ -109,18 +112,36 @@ WorkerQueue::~WorkerQueue() {
     // Each token borrows its node. The list and cancellation handles must outlive every worker.
     for (const auto& job : jobs)
         WaitForSingleObject(job.thread.value, INFINITE);
+    if (!jobs.empty()) KillTimer(jobs.front().window, drainTimer);
 #endif
 }
 
 #ifdef _WIN32
-void WorkerQueue::start(HWND window, WorkerResult task) {
+void WorkerQueue::start(HWND window, WorkerResult task, decltype(&PostMessageW) post) {
+    if (!window || !post || (!jobs.empty() && jobs.front().window != window))
+        fail("Invalid worker completion target");
     auto& job = jobs.emplace_back(std::move(task));
     job.window = window;
+    job.post = post;
+    if (jobs.size() == 1 && !SetTimer(window, drainTimer, 100, nullptr)) {
+        jobs.pop_back();
+        fail("Could not start the worker drain timer");
+    }
     job.thread.value = CreateThread(nullptr, 0, Job::run, &job, 0, nullptr);
     if (!job.thread) {
         jobs.pop_back();
+        if (jobs.empty()) KillTimer(window, drainTimer);
         fail("Could not start the worker thread");
     }
+}
+
+std::optional<WorkerResult> WorkerQueue::finishFailed() {
+    for (auto job = jobs.begin(); job != jobs.end(); ++job) {
+        if (job->postFailed.load(std::memory_order_acquire) &&
+            WaitForSingleObject(job->thread.value, 0) == WAIT_OBJECT_0)
+            return take(job);
+    }
+    return std::nullopt;
 }
 #else
 WorkerQueue::Job* WorkerQueue::start(WorkerResult task) {
@@ -168,6 +189,13 @@ std::optional<WorkerResult> WorkerQueue::finish(Job* completed) {
 #ifdef _WIN32
     // Posting may precede thread exit. The wait publishes all result writes before move and destruction.
     WaitForSingleObject(job->thread.value, INFINITE);
+#endif
+    return take(job);
+}
+
+std::optional<WorkerResult> WorkerQueue::take(std::list<Job>::iterator job) {
+#ifdef _WIN32
+    if (jobs.size() == 1) KillTimer(job->window, drainTimer);
 #endif
     if (auto* add = std::get_if<AddAccountResult>(&job->payload))
         add->cancelled = job->cancellation.token().stop_requested();
