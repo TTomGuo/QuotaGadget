@@ -115,7 +115,7 @@ private:
     void presentTaskbar(const TaskbarBounds& taskbar, bool refreshLayout, bool commit);
     void destroyTaskbarWindow();
     void stopTaskbarMode();
-    void restoreSavedFloatingOrigin();
+    void moveToMonitor(POINT origin);
     void syncTaskbar(bool refreshLayout = false, bool commit = false);
     void theme();
     void updateTray();

@@ -70,17 +70,13 @@ void GadgetWindow::stopTaskbarMode() {
     destroyTaskbarWindow();
 }
 
-void GadgetWindow::restoreSavedFloatingOrigin() {
-    if (!savedFloatingOrigin || !hwnd) return;
-    const POINT target = *savedFloatingOrigin;
-    savedFloatingOrigin.reset();
+void GadgetWindow::moveToMonitor(POINT origin) {
+    // SetWindowPos can send WM_DPICHANGED synchronously. Finish the move before rebuilding this layout.
     suppressDpiMove = true;
-    SetWindowPos(hwnd, nullptr, target.x, target.y, 0, 0,
+    SetWindowPos(hwnd, nullptr, origin.x, origin.y, 0, 0,
                  SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW);
     if (const UINT nextDpi = GetDpiForWindow(hwnd)) dpi = nextDpi;
     suppressDpiMove = false;
-    anchorOrigin = target;
-    placedOrigin = target;
 }
 
 void GadgetWindow::prepareTaskbarLayout(const TaskbarBounds& taskbar) {
@@ -207,7 +203,10 @@ void GadgetWindow::arrange(bool transition) {
         }
     } else if (savedFloatingOrigin || taskbarHwnd || taskbarTimerActive) {
         stopTaskbarMode();
-        restoreSavedFloatingOrigin();
+        if (const auto origin = std::exchange(savedFloatingOrigin, std::nullopt)) {
+            moveToMonitor(*origin);
+            anchorOrigin = placedOrigin = origin;
+        }
         restoreFloating = !model.config.hidden;
     }
     RECT rect{};
@@ -217,11 +216,7 @@ void GadgetWindow::arrange(bool transition) {
     const HMONITOR display = anchorToTaskbar ? MonitorFromRect(&anchor, MONITOR_DEFAULTTONEAREST)
                                              : MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
     if (anchorToTaskbar && MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) != display) {
-        suppressDpiMove = true;
-        SetWindowPos(hwnd, nullptr, anchor.left, anchor.top, 0, 0,
-                     SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW);
-        if (const UINT nextDpi = GetDpiForWindow(hwnd)) dpi = nextDpi;
-        suppressDpiMove = false;
+        moveToMonitor({anchor.left, anchor.top});
         GetWindowRect(hwnd, &rect);
     }
     bool monitor = GetMonitorInfoW(display, &info) != FALSE;

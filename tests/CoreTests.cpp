@@ -143,6 +143,23 @@ void rpcFraming() {
     require(consume(limit) && consume("x") && output.bytes.empty(), "login stdout is drained without retention");
     output = {ProcessMode::Usage, &rpc};
     require(consume(limit) && !consume("\n"), "an unfinished RPC line must obey the same pending byte cap");
+    output = {ProcessMode::Usage, &rpc};
+    sent = 0;
+    require(!consume("{\"id\":1,\"error\":{},\"result\":{}}\n") && !sent && !output.result,
+            "a matching RPC error cannot authorize a follow-up");
+
+    for (auto length : {RpcHandshake::lineCapacity - 1, RpcHandshake::lineCapacity}) {
+        rpc.next = [length](const Json&, const std::wstring&) { return std::string(length, 'x'); };
+        output = {ProcessMode::Usage, &rpc};
+        sent = 0;
+        const bool ok = output.consume(wire, {}, [&](const std::string& request) {
+            ++sent;
+            return request.size() == length;
+        });
+        const bool fits = length < RpcHandshake::lineCapacity;
+        require(ok == fits && sent == int(fits) && output.result.has_value() == fits,
+                "a follow-up must leave room for the newline before any bytes are sent");
+    }
 }
 
 void jsonRoundTrip() {

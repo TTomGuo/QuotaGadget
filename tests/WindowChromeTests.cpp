@@ -9,7 +9,31 @@
 
 namespace qg::test {
 
+namespace {
+void checkTaskbarScaling() {
+    // A monitor above and left of the primary. Each edge uses the same stored quarter-DIP positions.
+    constexpr RECT monitor{-1920, -1080, 0, 0};
+    for (const UINT dpi : {96u, 120u, 144u, 168u, 192u}) {
+        const LONG h = MulDiv(48, dpi, 96), width = MulDiv(302, dpi, 96), height = MulDiv(40, dpi, 96);
+        const LONG margin = MulDiv(4, dpi, 96);
+        for (const RECT bar : {RECT{-1920, -h, 0, 0}, RECT{-1920, -1080, 0, -1080 + h},
+                               RECT{-1920, -1080, -1920 + h, 0}, RECT{-h, -1080, 0, 0}}) {
+            const TaskbarBounds bounds{bar, monitor, dpi};
+            for (int quarters : {-40, 16, 401, 402, 403, 404, 8000}) {
+                const auto child = resolveTaskbarPosition(bounds, width, height, true, quarters / 4.);
+                const auto screen = resolveTaskbarPosition(bounds, width, height, false, quarters / 4.);
+                const LONG pixel = MulDiv(quarters, dpi, 4 * 96);
+                require(child.x + bar.left == screen.x && child.y + bar.top == screen.y &&
+                            screen.x == monitor.left + std::clamp(pixel, margin, 1920 - width - margin),
+                        "fractional DIP rounding and negative screen origins agree across all taskbar edges");
+            }
+        }
+    }
+}
+} // namespace
+
 void windowChrome() {
+    checkTaskbarScaling();
     require(SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED)), "initialize COM for native surfaces");
 
     struct Apartment {
@@ -1150,7 +1174,7 @@ namespace {
 // SendInput exercises USER32 routing. No command may direct a key or button to a particular HWND.
 struct RoutedInput {
     UINT outsideMessage{};
-    HWND keyTarget{}, releaseTarget{};
+    HWND keyTarget{}, pressTarget{}, releaseTarget{};
     int outsidePosts{}, refreshes{}, escapes{};
     DWORD pendingUp{};
 
@@ -1170,6 +1194,7 @@ struct RoutedInput {
             MSG msg{};
             while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
                 if (msg.message == WM_KEYDOWN) keyTarget = msg.hwnd;
+                if (msg.message == WM_LBUTTONDOWN) pressTarget = msg.hwnd;
                 if (msg.message == WM_LBUTTONUP) releaseTarget = msg.hwnd;
                 if (msg.message == outsideMessage) ++outsidePosts;
                 if (msg.message == WM_HOTKEY && HIWORD(msg.lParam) == VK_ESCAPE) ++escapes;
@@ -1494,8 +1519,14 @@ void routedTaskbarInput() {
                 require(banner.visible(), "open banner remains visible on theme change");
                 require(menu.layout.light == app && banner.layout.light == app,
                         "open overlays follow app palette");
-                require(menu.layout.items.front().rect == menu.layout.regions.front().rect,
-                        "open menu retains selection on theme change");
+                const bool retained = menu.layout.items.front().rect == menu.layout.regions.front().rect;
+                if (!retained) {
+                    POINT cursor{};
+                    GetCursorPos(&cursor);
+                    std::printf("Menu pointer expected (%ld,%ld), actual (%ld,%ld)\n", menuPoint.x, menuPoint.y,
+                                cursor.x, cursor.y);
+                }
+                require(retained, "open menu retains selection on theme change");
                 require(!menu.surface.isLayered() && !banner.surface.isLayered(),
                         "open overlays use DirectComposition");
                 readPresented(menu.window, menu.layout, menu.dpi, host, fixture, "menu");
@@ -1602,9 +1633,15 @@ void routedTaskbarInput() {
         const auto popup = deniedMenu(strip);
         const auto selected = input.refreshes;
         input.move(point(popup), popup);
+        input.pressTarget = input.releaseTarget = nullptr;
         input.button(MOUSEEVENTF_LEFTDOWN);
+        input.await([&] { return input.pressTarget != nullptr; }, "Windows routed the menu press");
+        require(input.pressTarget == popup && GetCapture() == popup && card.menu.visible(),
+                "the denied menu received the press and still owns capture");
         restorePeer();
         input.button(MOUSEEVENTF_LEFTUP);
+        input.await([&] { return input.releaseTarget != nullptr; }, "Windows routed the menu release");
+        require(input.releaseTarget == popup, "Windows delivered the release to the pressed menu");
         input.await([&] { return input.refreshes != selected; }, "the menu dispatched its selected action");
         require(GetForegroundWindow() == peer && input.refreshes == selected + 1,
                 "the inside release selects Refresh once while the peer holds foreground");

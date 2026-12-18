@@ -174,6 +174,45 @@ void probeRelease(const wchar_t* executable) {
             "close the isolated release normally");
 }
 
+// A helper can outlive the probe. Hold its process handle across the final job close so a reused
+// PID cannot pass the cleanup check. Defer any assertion until the original desktop is restored.
+bool closeInputJob(KernelHandle& job, DWORD minimum) {
+    JOBOBJECT_BASIC_ACCOUNTING_INFORMATION totals{};
+
+    struct {
+        DWORD assigned, listed;
+        ULONG_PTR pids[MAXIMUM_WAIT_OBJECTS];
+    } members{};
+
+    const bool counted =
+        QueryInformationJobObject(job.value, JobObjectBasicAccountingInformation, &totals, sizeof(totals),
+                                  nullptr) &&
+        QueryInformationJobObject(job.value, JobObjectBasicProcessIdList, &members, sizeof(members), nullptr);
+    KernelHandle active[MAXIMUM_WAIT_OBJECTS];
+    bool verified = counted && totals.TotalProcesses >= minimum && members.assigned == members.listed &&
+                    members.listed <= std::size(active);
+    for (DWORD i = 0; verified && i < members.listed; ++i) {
+        const auto pid = static_cast<DWORD>(members.pids[i]);
+        active[i].value = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+        if (!active[i] && GetLastError() == ERROR_INVALID_PARAMETER) {
+            std::printf("Private job member %lu already exited before close\n", pid);
+            continue;
+        }
+        BOOL member{};
+        verified = active[i] && IsProcessInJob(active[i].value, job.value, &member) && member;
+        if (verified)
+            std::printf("Private job member at close: %lu\n", pid);
+        else
+            active[i].close();
+    }
+    job.close();
+    for (const auto& process : active)
+        if (process && WaitForSingleObject(process.value, 5000) != WAIT_OBJECT_0) return false;
+    std::printf("Private input job: %lu total, %lu at close, cleanup %s\n", totals.TotalProcesses, members.listed,
+                verified ? "verified" : "unverified");
+    return verified;
+}
+
 int runPrivateInputTest(const wchar_t* release) {
     POINT saved{};
     Desktop original(OpenInputDesktop(0, FALSE, DESKTOP_SWITCHDESKTOP | DESKTOP_READOBJECTS));
@@ -221,7 +260,7 @@ int runPrivateInputTest(const wchar_t* release) {
         GetExitCodeProcess(process.value, &result);
     else if (switched)
         std::puts("Private input watchdog expired. Closing the probe and isolated release job.");
-    job.close();
+    const bool cleaned = closeInputJob(job, release ? 2u : 1u);
     const bool stopped = WaitForSingleObject(process.value, 5000) == WAIT_OBJECT_0;
     require(switched, "activate the private input desktop");
     Desktop current(OpenInputDesktop(0, FALSE, DESKTOP_READOBJECTS));
@@ -235,6 +274,7 @@ int runPrivateInputTest(const wchar_t* release) {
     require(SetCursorPos(saved.x, saved.y), "restore the cursor on the original desktop");
     require(stopped, "private job stopped the input probe");
     if (result) std::printf("Private input child exit 0x%08lx\n", result);
+    if (result == 0) require(cleaned, "the private job released all input probes and remaining descendants");
     return static_cast<int>(result);
 }
 } // namespace
