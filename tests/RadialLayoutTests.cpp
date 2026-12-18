@@ -327,8 +327,37 @@ template <class Render> void checkSurfaceContrast(bool light, Render render) {
           "Confirmation");
 }
 
-// Exercise the native 2x status-item and lifted-row composites on both renderers. A solid star
-// would have plenty of contrast, so also require colored pixels inside the tinted silhouette.
+struct StarInk {
+    unsigned colored{}, warmLeft{}, coolRight{};
+
+    void sample(uint32_t rgb, uint32_t base, bool light, bool left, uint8_t coverage) {
+        if (contrast(rgb, base) < 4.5) return;
+        const auto pixel = opaque(rgb);
+        const auto [lo, hi] = std::minmax({pixel[0], pixel[1], pixel[2]});
+        // Opaque tinted channels are <=153 in Light or >=102 in Dark. Allow soft edges.
+        if (hi - lo < 24 || (light ? hi > 161 : lo < 94)) return;
+        ++colored;
+        // Require at least 96% coverage. An antialiased edge must not supply the second hue.
+        if (coverage < 246) return;
+        const int r = pixel[0], g = pixel[1], b = pixel[2];
+        if (left && r >= b + 24 && r >= g + 12) ++warmLeft;
+        if (!left && b >= r + 24 && b >= g + 12) ++coolRight;
+    }
+
+    bool distinct() const { return warmLeft >= 2 && coolRight >= 2; }
+};
+
+// Composite a single saturated blue through the real glyph's coverage mask.
+uint32_t flatStar(bool light, uint32_t base, uint8_t alpha) {
+    const auto blue = opaque(light ? 0x1c597eu : 0x82bfe4u);
+    const auto background = opaque(base);
+    uint32_t rgb = 0;
+    for (size_t i = 0; i < 3; ++i)
+        rgb = (rgb << 8) | ((blue[i] * alpha + background[i] * (255 - alpha) + 127) / 255);
+    return rgb;
+}
+
+// Exercise the native 2x status-item and lifted-row composites on both renderers.
 template <class Render> void checkProviderContrast(bool light, Render render) {
     AppConfig config;
     View view;
@@ -339,29 +368,51 @@ template <class Render> void checkProviderContrast(bool light, Render render) {
         const auto logo = std::ranges::find(erased.items, mark, &Item::mark);
         require(logo != erased.items.end(), "missing provider artwork");
         const auto r = logo->rect;
-        erased.items.erase(logo);
         const int x = static_cast<int>(2 * r.x), y = static_cast<int>(2 * r.y), side = static_cast<int>(2 * r.w);
+        std::vector<uint8_t> coverage;
+        if (mark == Mark::Antigravity) {
+            auto isolated = frame;
+            isolated.items = {*logo};
+            isolated.glass = false;
+            // Copy the alpha crop before the next render reuses the Windows bitmap.
+            const auto mask = render(isolated, std::nullopt);
+            for (int dy = 0; dy < side; ++dy)
+                for (int dx = 0; dx < side; ++dx)
+                    coverage.push_back(static_cast<uint8_t>(mask(x + dx, y + dy) >> 24));
+        }
+        erased.items.erase(logo);
         const auto base = render(erased, backdrop)(x + side / 2, y + side / 2);
         const auto pixel = render(frame, backdrop);
         const auto tint = opaque(colors::claudeGlyph(light));
+        StarInk star, flat, fringe;
         unsigned cores = 0;
         for (int dy = 0; dy < side; ++dy) {
             for (int dx = 0; dx < side; ++dx) {
                 const auto rgb = pixel(x + dx, y + dy);
-                if (contrast(rgb, base) < 4.5) continue;
-                const auto rgba = opaque(rgb);
                 if (mark == Mark::Claude) {
+                    if (contrast(rgb, base) < 4.5) continue;
+                    const auto rgba = opaque(rgb);
                     if (std::abs(rgba[0] - tint[0]) <= 16 && std::abs(rgba[1] - tint[1]) <= 16 &&
                         std::abs(rgba[2] - tint[2]) <= 16)
                         ++cores;
                 } else {
-                    const auto [lo, hi] = std::minmax({rgba[0], rgba[1], rgba[2]});
-                    // Opaque tinted channels are <=153 in Light or >=102 in Dark. Allow soft edges.
-                    if (hi - lo >= 24 && (light ? hi <= 161 : lo >= 94)) ++cores;
+                    const auto alpha = coverage[dy * side + dx];
+                    star.sample(rgb, base, light, dx < side / 2, alpha);
+                    const auto blue = flatStar(light, base, alpha);
+                    flat.sample(blue, base, light, dx < side / 2, alpha);
+                    fringe.sample(alpha >= 246 ? blue : rgb, base, light, dx < side / 2, alpha);
                 }
             }
         }
-        require(cores >= 4, mark == Mark::Claude ? "Claude mask tint or contrast" : "star tint or contrast");
+        if (mark == Mark::Claude) {
+            require(cores >= 4, "Claude mask tint or contrast");
+        } else {
+            require(star.colored >= 4, "star tint or contrast");
+            require(star.distinct(), "star needs warm and cool regions inside the opaque silhouette");
+            require(flat.colored >= 4 && flat.coolRight >= 2 && !flat.distinct(),
+                    "a flat blue star must pass the tint check but fail the two-hue check");
+            require(fringe.coolRight >= 2 && !fringe.distinct(), "a colored fringe cannot rescue a flat core");
+        }
     };
     const auto strip = makeMenuBarLayout(config, view);
     view.face = Face::Settings;
@@ -568,14 +619,14 @@ void renderedInkContrast(bool light) {
         require(contrast(glass, quotaGradient(light, static_cast<float>(percent) / 100)) >= 4.5,
                 "percentage ink meets 4.5:1 on composited preview glass");
 
-    const auto renderSurface = [&](const Layout& settings, uint32_t backdrop) {
+    const auto renderSurface = [&](const Layout& settings, std::optional<uint32_t> backdrop) {
         target->BeginDraw();
-        target->Clear(D2D1::ColorF(backdrop));
+        target->Clear(backdrop ? D2D1::ColorF(*backdrop) : D2D1::ColorF(0, 0.f));
         const auto drawn = renderer.draw(target.Get(), settings);
         require(SUCCEEDED(target->EndDraw()) && SUCCEEDED(drawn), "draw composited ink swatches");
         return [&](int x, int y) {
             const auto bgra = sample(x, y);
-            return (uint32_t(bgra[2]) << 16) | (uint32_t(bgra[1]) << 8) | bgra[0];
+            return (uint32_t(bgra[3]) << 24) | (uint32_t(bgra[2]) << 16) | (uint32_t(bgra[1]) << 8) | bgra[0];
         };
     };
     checkTogglePillContrast(light, renderSurface);
@@ -639,11 +690,11 @@ void renderedMacArcs(bool light) {
     const auto width = static_cast<size_t>(scene.width * 2);
     const auto pixels = renderCard(scene);
     checkArcPixels(scene, [&](int x, int y) { return pixels.at(y * width + x); });
-    const auto renderSurface = [](const Layout& layout, uint32_t backdrop) {
-        return [pixels = renderCard(layout, opaque(backdrop)),
+    const auto renderSurface = [](const Layout& layout, std::optional<uint32_t> backdrop) {
+        return [pixels = renderCard(layout, backdrop ? opaque(*backdrop) : Rgba{}),
                 stride = static_cast<int>(std::ceil(layout.width * 2))](int x, int y) {
             const auto rgba = pixels.at(y * stride + x);
-            return (uint32_t(rgba[0]) << 16) | (uint32_t(rgba[1]) << 8) | rgba[2];
+            return (uint32_t(rgba[3]) << 24) | (uint32_t(rgba[0]) << 16) | (uint32_t(rgba[1]) << 8) | rgba[2];
         };
     };
     checkTogglePillContrast(light, renderSurface);
