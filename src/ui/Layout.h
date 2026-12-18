@@ -19,18 +19,18 @@ struct Pair {
     constexpr uint32_t operator()(bool isLight) const { return isLight ? light : dark; }
 };
 
-inline constexpr Pair syncFailed{0xc81e40, 0xf38ba8};         // 5.42 / 7.60
-inline constexpr Pair syncStale{0xb45309, 0xfbbf24};          // 4.81 / 10.54
-inline constexpr Pair syncFresh{0x047857, 0x94e3ae};          // 5.26 / 11.62
-inline constexpr Pair codexTier{0x166534, 0x86efac};          // 6.84 / 12.54
-inline constexpr Pair claudeTier{0x92400e, 0xfcd34d};         // 6.80 / 12.21
-inline constexpr Pair antigravityTier{0x1d4ed8, 0x93c5fd};    // 6.43 / 9.76
-inline constexpr Pair resetWarning{0x9e4908, 0xfbbf24};       // 5.90 / 10.54, 4.53 on #dcdddf
-inline constexpr Pair menuDanger{0xb91c1c, 0xfca5a5};         // 6.20 / 9.27
-inline constexpr Pair destructive{0x991b1b, menuDanger.dark}; // 7.97 / 9.27
-inline constexpr Pair toggleOn{0x1a3789, 0xc7ecfe};           // 10.32 / 14.13
-inline constexpr Pair updateWarning{0x92400e, 0xfbbf24};      // 6.80 / 10.54
-inline constexpr Pair updateSuccess{0x065f46, 0x6ee7b7};      // 7.37 / 11.55
+inline constexpr Pair syncFailed{0xc81e40, 0xf38ba8};      // 5.42 / 7.60
+inline constexpr Pair syncStale{0xad4c08, 0xfbbf24};       // Stale dot must also clear LightTaskbar.
+inline constexpr Pair syncFresh{0x047857, 0x94e3ae};       // 5.26 / 11.62
+inline constexpr Pair codexTier{0x166534, 0x86efac};       // 6.84 / 12.54
+inline constexpr Pair claudeTier{0x92400e, 0xfcd34d};      // 6.80 / 12.21
+inline constexpr Pair antigravityTier{0x1d4ed8, 0x93c5fd}; // 6.43 / 9.76
+inline constexpr Pair resetWarning{0x9e4908, 0xfbbf24};    // 5.90 / 10.54, 4.53 on #dcdddf
+inline constexpr Pair menuDanger{0xb91c1c, 0xfca5a5};      // 6.20 / 9.27
+inline constexpr Pair destructive{0x881616, 0xffc5c5};     // Pressed destructive fill over an elevated row.
+inline constexpr Pair toggleOn{0x1a3789, 0xc7ecfe};        // 10.32 / 14.13
+inline constexpr Pair updateWarning{0x92400e, 0xfbbf24};   // 6.80 / 10.54
+inline constexpr Pair updateSuccess{0x065f46, 0x6ee7b7};   // 7.37 / 11.55
 
 inline constexpr uint32_t lightResetBadge = 0x2563eb; // White on blue 5.17, DarkInk on Dark Accent 8.36.
 inline constexpr uint32_t lightMenuAccent = 0x1d4ed8; // 6.52 / 8.11 with Dark Accent on MenuGlass.
@@ -165,7 +165,8 @@ enum class Action {
     Quit,
     UseReset,
     ConfirmReset,
-    CancelReset
+    CancelReset,
+    Count // Keep last. The native pixel matrix requires a rendered case for each preceding action.
 };
 
 // index is -1 for an unindexed target. tip borrows descriptive text and must outlive every copy of the hit.

@@ -1,4 +1,6 @@
 #ifdef _WIN32
+#include "FileFixture.h"
+#include "PixelReadback.h"
 #include "Preview.h"
 #include "PreviewScenes.h"
 #include "Test.h"
@@ -76,15 +78,26 @@ void inputPeer(std::stop_token stop, HDESK desktop, bool tray) {
                                   tray ? height - 160 : 20, width - 40, tray ? 80 : height - 40, nullptr, nullptr,
                                   GetModuleHandleW(nullptr), nullptr);
     if (!window) return;
-    if (!tray) {
-        const auto count = +[](HWND w, UINT message, WPARAM wp, LPARAM lp) -> LRESULT {
-            static int presses{};
-            if (message == WM_LBUTTONDOWN || message == WM_LBUTTONDBLCLK) ++presses;
-            if (message == WM_APP) return presses;
-            return DefWindowProcW(w, message, wp, lp);
-        };
-        SetWindowLongPtrW(window, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(count));
-    }
+    const auto host = +[](HWND w, UINT message, WPARAM wp, LPARAM lp) -> LRESULT {
+        static thread_local int presses{};
+        static thread_local bool light{};
+        if (message == WM_LBUTTONDOWN || message == WM_LBUTTONDBLCLK) ++presses;
+        if (message == WM_APP) return presses;
+        if (message == WM_APP + 1) {
+            light = wp != 0;
+            return RedrawWindow(w, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
+        }
+        if (message == WM_PAINT) {
+            PAINTSTRUCT ps{};
+            auto dc = BeginPaint(w, &ps);
+            SetDCBrushColor(dc, light ? RGB(238, 242, 248) : RGB(28, 31, 39));
+            FillRect(dc, &ps.rcPaint, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+            EndPaint(w, &ps);
+            return 0;
+        }
+        return DefWindowProcW(w, message, wp, lp);
+    };
+    SetWindowLongPtrW(window, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(host));
     ShowWindow(window, tray ? SW_SHOWNOACTIVATE : SW_SHOW);
     while (!stop.stop_requested()) {
         MSG msg{};
@@ -95,7 +108,73 @@ void inputPeer(std::stop_token stop, HDESK desktop, bool tray) {
     DestroyWindow(window);
 }
 
-int runPrivateInputTest() {
+// An explicit path additionally exercises the shipping entry point and resources in a separate process.
+// Close only the isolated HWND whose PID matches the process we created on this private desktop.
+void probeRelease(const wchar_t* executable) {
+    require(onPrivateDesktop(), "start the release probe only on the private desktop");
+    require(SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED)), "initialize release readback");
+
+    struct Apartment {
+        ~Apartment() { CoUninitialize(); }
+    } apartment;
+
+    FileFixture fixture;
+    const auto path = (fixture.root / L"accounts.json").wstring();
+    AppConfig config;
+    config.left = 120;
+    config.top = 100;
+    config.theme = "light";
+    config.rows.push_back({{ProviderKind::Antigravity, {}}, {}});
+    auto& sample = config.rows.front().quota;
+    sample.fetchedEpoch = nowEpochSeconds();
+    sample.email = "orbit@example.com";
+    sample.windows = {{"Gemini 5h", 8, sample.fetchedEpoch + 2730},
+                      {"Claude Week", 94, sample.fetchedEpoch + 4830}};
+    saveConfigFile(path, config);
+    saveCacheFile((fixture.root / L"cache.json").wstring(), config);
+    View view;
+    view.light = true;
+    view.now = sample.fetchedEpoch;
+    const auto peer = FindWindowW(L"STATIC", L"QuotaGadget.Test.Peer");
+    require(peer && SendMessageW(peer, WM_APP + 1, FALSE, 0), "paint private release backdrop");
+    wchar_t desktop[128]{};
+    DWORD size{};
+    require(GetUserObjectInformationW(GetThreadDesktop(GetCurrentThreadId()), UOI_NAME, desktop, sizeof(desktop),
+                                      &size),
+            "identify the private desktop");
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    startup.lpDesktop = desktop;
+    PROCESS_INFORMATION child{};
+    auto args = std::wstring(L"\"") + executable + L"\" --isolated --no-tray --config \"" + path + L"\"";
+    require(
+        CreateProcessW(executable, args.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, &child),
+        "start the supplied isolated release");
+    KernelHandle process(child.hProcess), thread(child.hThread);
+
+    struct Cleanup {
+        HANDLE process;
+
+        ~Cleanup() {
+            if (WaitForSingleObject(process, 0) == WAIT_TIMEOUT) TerminateProcess(process, 1);
+        }
+    } cleanup{process.value};
+
+    require(WaitForInputIdle(process.value, 5000) == 0, "wait for the isolated release");
+    const auto window = FindWindowW(L"QuotaGadget.Desktop.Cpp.Isolated", nullptr);
+    DWORD pid{};
+    require(window && GetWindowThreadProcessId(window, &pid) && pid == child.dwProcessId &&
+                IsWindowVisible(window),
+            "find the isolated release window");
+    std::printf("Isolated release PID %lu (--isolated --no-tray --config <fixture>)\n", pid);
+    readPresented(window, makeLayout(config, view), GetDpiForWindow(window), false, "release", "normal");
+    DWORD code{};
+    require(PostMessageW(window, WM_CLOSE, 0, 0) && WaitForSingleObject(process.value, 3000) == WAIT_OBJECT_0 &&
+                GetExitCodeProcess(process.value, &code) && !code,
+            "close the isolated release normally");
+}
+
+int runPrivateInputTest(const wchar_t* release) {
     POINT saved{};
     Desktop original(OpenInputDesktop(0, FALSE, DESKTOP_SWITCHDESKTOP | DESKTOP_READOBJECTS));
     require(original && GetCursorPos(&saved), "read the current input desktop");
@@ -109,6 +188,7 @@ int runPrivateInputTest() {
     require(length && length < exe.size(), "resolve the test executable");
     exe.resize(length);
     auto command = L"\"" + exe + L"\" --taskbar-input-child";
+    if (release) command += L" \"" + std::filesystem::canonical(release).wstring() + L"\"";
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
     startup.lpDesktop = name.data();
@@ -123,7 +203,8 @@ int runPrivateInputTest() {
     KernelHandle process(child.hProcess), thread(child.hThread);
     const bool switched = SwitchDesktop(desktop.value) != FALSE;
     DWORD result = 1;
-    if (switched && WaitForSingleObject(child.hProcess, 20000) == WAIT_OBJECT_0)
+    // Include both hosts' DWM fences and PrintWindow round trips in the private desktop watchdog.
+    if (switched && WaitForSingleObject(child.hProcess, 40000) == WAIT_OBJECT_0)
         GetExitCodeProcess(child.hProcess, &result);
     else
         TerminateProcess(child.hProcess, 1);
@@ -137,6 +218,7 @@ int runPrivateInputTest() {
     require(stillPrivate, "the private desktop remained active throughout the input test");
     require(SwitchDesktop(original.value), "restore the original desktop");
     require(SetCursorPos(saved.x, saved.y), "restore the cursor on the original desktop");
+    if (result) std::printf("Private input child exit 0x%08lx\n", result);
     return static_cast<int>(result);
 }
 } // namespace
@@ -249,6 +331,7 @@ int runAll() {
 #ifdef _WIN32
         {"Windows install paths and file identity", installPathTests},
         {"frameless DWM popup", windowChrome},
+        {"control pixel legibility and presentation parity", pixelLegibility},
 #endif
         {"provider parsers", providerParserTests},
 #ifdef _WIN32
@@ -298,10 +381,12 @@ int runAll() {
 int wmain(int argc, wchar_t** argv) {
     if (argc == 1) return qg::test::runAll();
     const std::wstring_view mode(argv[1]);
-    if (argc == 2 && (mode == L"--taskbar-input" || mode == L"--taskbar-input-child")) {
+    if ((argc == 2 || argc == 3) && (mode == L"--taskbar-input" || mode == L"--taskbar-input-child")) {
         try {
-            if (mode == L"--taskbar-input") return qg::test::runPrivateInputTest();
+            const auto* release = argc == 3 ? argv[2] : nullptr;
+            if (mode == L"--taskbar-input") return qg::test::runPrivateInputTest(release);
             qg::test::routedTaskbarInput();
+            if (release) qg::test::probeRelease(release);
             return 0;
         } catch (const std::exception& error) {
             std::printf("FAIL routed taskbar input (%s)\n", error.what());

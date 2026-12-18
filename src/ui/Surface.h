@@ -8,11 +8,13 @@ namespace qg {
 
 namespace test {
 void windowChrome();
-}
+struct PixelProbe;
+} // namespace test
 
 // A swap chain and a layered DIB share a renderer. Only a successful paint publishes a retained snapshot.
 class Surface {
     friend void test::windowChrome();
+    friend struct test::PixelProbe;
     Renderer renderer;
     unsigned generation{};
     ComPtr<IDXGISwapChain1> chain;

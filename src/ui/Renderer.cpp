@@ -12,6 +12,10 @@
 namespace qg {
 
 namespace {
+// Keep the provider silhouettes and the star's gradient legible on tinted rows in both palettes.
+constexpr colors::Pair claudeGlyph{0x993818, 0xffc7a3};
+constexpr float starTint = .40f;
+
 // D2D tessellates in layout coordinates. Translating an origin-centered path
 // changes edge coverage at fractional DPI, so placement is part of the geometry key.
 struct Shape {
@@ -418,14 +422,20 @@ struct Renderer::State {
             iconBitmap = icons.emplace_back(id, size, std::move(created)).bitmap.Get();
         }
         const auto rect = bounds(item.rect);
-        if (item.mark == Mark::Codex) {
-            brush->SetColor(d2dColor(Ink::Primary, light));
+        if (item.mark == Mark::Antigravity || item.mark == Mark::TrayDark || item.mark == Mark::TrayLight)
+            target->DrawBitmap(iconBitmap, rect, item.opacity);
+        if (item.mark == Mark::Codex || item.mark == Mark::Claude || item.mark == Mark::Antigravity) {
+            if (item.mark == Mark::Claude)
+                brush->SetColor(D2D1::ColorF(claudeGlyph(light)));
+            else if (item.mark == Mark::Antigravity)
+                brush->SetColor(D2D1::ColorF(light ? colors::black : colors::white, starTint));
+            else
+                brush->SetColor(d2dColor(Ink::Primary, light));
             auto aa = target->GetAntialiasMode();
             target->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
             target->FillOpacityMask(iconBitmap, brush.Get(), D2D1_OPACITY_MASK_CONTENT_GRAPHICS, &rect, nullptr);
             target->SetAntialiasMode(aa);
-        } else
-            target->DrawBitmap(iconBitmap, rect, item.opacity);
+        }
     }
 
     void rowShadow(const Item& item, bool light) {

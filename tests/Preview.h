@@ -20,6 +20,7 @@ struct PreviewBitmap {
 };
 
 int checkExplorerIcon(const wchar_t* executable, const wchar_t* output);
+void saveCapturePng(const std::wstring& path, UINT width, UINT height, UINT dpi, void* bgrx);
 int renderAllPreviews(const std::wstring& directory);
 #else
 using PreviewPixel = std::array<uint8_t, 4>;

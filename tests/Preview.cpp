@@ -65,8 +65,18 @@ void PreviewBitmap::save(const std::wstring& path, float dpi) {
     writePng(wic.Get(), bitmap.Get(), path, dpi);
 }
 
+// GDI's fourth byte is undefined. Preserve exactly the three channels used for live comparisons.
+void saveCapturePng(const std::wstring& path, UINT width, UINT height, UINT dpi, void* bgrx) {
+    auto wic = imaging();
+    ComPtr<IWICBitmap> bitmap;
+    check(wic->CreateBitmapFromMemory(width, height, GUID_WICPixelFormat32bppBGR, width * 4, width * height * 4,
+                                      static_cast<BYTE*>(bgrx), &bitmap));
+    writePng(wic.Get(), bitmap.Get(), path, static_cast<float>(dpi));
+}
+
 namespace {
-void savePreviewPng(Renderer& renderer, const Layout& layout, const std::wstring& path, float dpi = 192) {
+void savePreviewPng(Renderer& renderer, const Layout& layout, const std::wstring& path, float dpi = 192,
+                    std::optional<bool> hostLight = {}) {
     PreviewBitmap image(layout.width, layout.height, dpi);
     auto& target = image.target;
     target->BeginDraw();
@@ -74,7 +84,8 @@ void savePreviewPng(Renderer& renderer, const Layout& layout, const std::wstring
     // Composite the glass over a neutral desktop while keeping the corners transparent.
     ComPtr<ID2D1SolidColorBrush> backdrop;
     check(target->CreateSolidColorBrush(
-        d2dColor(layout.light ? Ink::LightTaskbar : Ink::DarkTaskbar, layout.light), &backdrop));
+        d2dColor(hostLight.value_or(layout.light) ? Ink::LightTaskbar : Ink::DarkTaskbar, layout.light),
+        &backdrop));
     target->FillRoundedRectangle(rounded({0, 0, layout.width, layout.height}, layout.cornerRadius),
                                  backdrop.Get());
     const auto hr = renderer.draw(target.Get(), layout);
@@ -348,6 +359,30 @@ int renderAllPreviews(const std::wstring& directory) {
             resetMenu(L"reset-menu-full.png");
             codex.quota.resetExpiries = {view.now + 14 * 3600 + 5 * 60};
             resetMenu(L"reset-menu-full-expiring.png");
+            const auto proof = [&](std::wstring_view name, const Layout& layout) {
+                savePreviewPng(renderer, layout,
+                               joinPath(directory, prefix + L"192-on-" + (light ? L"dark-" : L"light-") +
+                                                       std::wstring(name) + L".png"),
+                               192, !light);
+            };
+            proof(L"settings", makeLayout(config, view));
+            proof(L"banner", buildStatusLayout(L"Sync failed\nSelect Refresh to retry", light, 320, 100));
+            proof(L"menu",
+                  buildPopupMenuLayout(buildWidgetContextMenu(false, &config.rows.front(), false, false, view.now),
+                                       light, 2.f, 0));
+            sample.rows = config.rows;
+            sample.rows.front().quota.resetExpiries = codex.quota.resetExpiries;
+            state = view;
+            state.setFace(Face::Gadget);
+            sample.setDisplayStyle(DisplayStyle::Normal);
+            proof(L"normal", makeLayout(sample, state));
+            sample.setDisplayStyle(DisplayStyle::Taskbar);
+            state.barFlyout = true;
+            state.focus = {Action::Refresh, -1, {}};
+            proof(L"flyout", makeLayout(sample, state));
+            state.barFlyout = false;
+            sample.setDisplayStyle(DisplayStyle::Compact);
+            proof(L"compact", makeLayout(sample, state));
         }
         savePreviewPng(renderer, makeIconSheetLayout(), joinPath(directory, L"icon-b1-sheet.png"));
         saveOpacityShowcase(renderer, joinPath(directory, L"opacity-showcase.png"));

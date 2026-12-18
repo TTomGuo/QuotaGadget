@@ -6,12 +6,17 @@
 
 namespace qg {
 
+namespace test {
+void routedTaskbarInput();
+}
+
 // Arm or cancel leave reporting for a borrowed HWND. A failed request cannot establish tracking.
 bool trackMouse(HWND window, DWORD flags);
 
 // GWLP_USERDATA borrows the derived object. The base destructor disconnects dispatch before HWND teardown.
 class PopupHost {
     friend void test::windowChrome();
+    friend void test::routedTaskbarInput();
 
 public:
     bool ownsPointWindow(HWND target) const { return window && target == window; }

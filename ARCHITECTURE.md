@@ -213,22 +213,32 @@ bash build/build-mac.sh --lint-only
 bash build/build-mac.sh --render-previews obj/mac-previews
 ```
 
-- [Tests.cpp](tests/Tests.cpp) runs 36 groups on Windows against the same shared objects as the app. [WindowChromeTests.cpp](tests/WindowChromeTests.cpp) creates real HWNDs under a private tray parent and simulates foreground denial and split themes. It dispatches mouse data through the hook callback and the native queue without sending input to other apps. Keep the desktop quiet during the separate foreground, capture and z-order assertions.
-- Run `obj\stage\obj\QuotaGadgetTests.exe --taskbar-input` separately in an interactive session. It switches briefly to a private desktop, starts an isolated widget with a separate-process tray and foreground peer, and routes real input through Windows. A thread-local activation veto exercises denied menu handoffs. The controller restores the original desktop and cursor after the probe, including on failure or timeout.
+- [Tests.cpp](tests/Tests.cpp) runs 37 Windows groups against the same shared objects as the app. [WindowChromeTests.cpp](tests/WindowChromeTests.cpp) creates real HWNDs under a private tray parent and simulates foreground denial and split themes. Its standard group dispatches mouse data through the hook callback and the native queue without sending input to other apps. Keep the desktop quiet during the separate foreground, capture and z-order assertions.
+- [PixelLegibilityTests.cpp](tests/PixelLegibilityTests.cpp) maps each `Action` and requires every ID to be exercised in each app and host palette. An exhaustive switch catches new enum members. Each control must own the expected label or glyph. Drag grips are pointer-only, keyboard reordering uses the row, and the two toggle gestures use existing hit regions. Disabled commands ignore presses. The Quick Menu uses one highlight for hover, held press and keyboard selection. [UI design](UI_DESIGN.md#measurement-reference) describes the ink tests.
+- [PixelReadback.cpp](tests/PixelReadback.cpp) paints every scene through real `Surface` instances. It compares every premultiplied BGRA byte in the layered DIB and presented DXGI buffer against fresh WIC and offscreen DXGI renders. It rejects silent fallback, invalid premultiplication and single-bit corruption. A separate analytic scene checks source-over ordering and clip boundaries, including the first draw after the clip ends.
+- Run `obj\stage\obj\QuotaGadgetTests.exe --taskbar-input` separately in an unlocked interactive session. It switches briefly to a private desktop, starts an isolated widget with a separate-process tray and foreground peer, and routes real input through Windows. A thread-local activation veto exercises denied menu handoffs. Both the attached child and topmost fallback must continue dragging over the peer before release. The controller allows 40 seconds and restores the original desktop and cursor, provided the session stayed on the private desktop.
+- The routed test reads each visible HWND with `PrintWindow` and the desktop with `BitBlt` after a DWM fence. It checks the strip, both floating modes, flyout, Settings, menu and banner against WIC, including theme changes with open overlays and a DPI round trip. Mean maximum-channel error must be at most 1. At least 90% of each glyph's reference pixels must match within 16 channel levels. The desktop pixels must also pass the foreground contrast check.
+- Optionally pass the newly built executable as the second argument to probe its entry point, resources and an isolated synthetic account. Set `QUOTAGADGET_TEST_PROOFS` to save pairs of raw RGB print images and desktop composites. A print image can have black behind transparent pixels.
+
+```powershell
+$env:QUOTAGADGET_TEST_PROOFS = "$PWD\obj\live-proofs"
+& obj\stage\obj\QuotaGadgetTests.exe --taskbar-input obj\stage\QuotaGadget.exe
+```
+
 - On the verification workstation, the local foreground launcher accepts a complete child command. For example, run `& obj\no-tooltip-foreground.exe 'obj\stage\obj\QuotaGadgetTests.exe'`. The launcher is an ignored local helper. A fresh checkout can run `obj\stage\obj\QuotaGadgetTests.exe` directly in a foreground terminal.
 - The Windows build checks the 256 × 256 Explorer icon using a uniquely named copy to avoid the shell cache. [Preview.cpp](tests/Preview.cpp) renders the synthetic [preview scenes](tests/PreviewScenes.h) through the native renderer, including the 192-DPI scenes used in the [README](README.md). macOS has a [separate native harness](tests/mac/PreviewMac.mm).
 - For an offline interactive session, pass `--isolated --config <scratch>/accounts.json --no-tray` to the executable. Put synthetic accounts and an optional sibling `cache.json` outside the real gadget, Codex and Claude data trees. The files can still change. The host suppresses live discovery, refresh, sign-in, redemption, startup registration and self-update. A custom path requires isolation, and the configuration cannot itself be named `cache.json`.
 
 ### Golden preview comparison
 
-Use the same Windows graphics stack, fonts, locale and fixtures for both builds. The reference run at `f8878a2` contains 292 PNGs.
+Use the same Windows graphics stack, fonts, locale and fixtures for both builds. The Windows set contains 304 PNGs, including twelve 192-DPI app surfaces on the opposite desktop palette.
 The build's required-file check is a smoke test. Compare the complete name sets and all file contents in two separate render directories.
-The following PowerShell 7 example assumes a retained reference under `obj\critic589-after` and new output in `obj\previews`.
+The following PowerShell 7 example assumes a retained reference under `obj\reference` and new output in `obj\previews`.
 
 ```powershell
-$before = @(Get-ChildItem -LiteralPath obj\critic589-after -File -Filter *.png | Sort-Object Name)
+$before = @(Get-ChildItem -LiteralPath obj\reference -File -Filter *.png | Sort-Object Name)
 $after = @(Get-ChildItem -LiteralPath obj\previews -File -Filter *.png | Sort-Object Name)
-if ($before.Count -ne 292 -or $after.Count -ne $before.Count) { throw 'Preview count changed' }
+if ($before.Count -ne 304 -or $after.Count -ne $before.Count) { throw 'Preview count changed' }
 for ($i = 0; $i -lt $before.Count; $i++) {
     $a = $before[$i]
     $b = $after[$i]

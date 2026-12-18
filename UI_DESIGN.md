@@ -55,6 +55,14 @@ The following Windows minima use **direct rendering** onto `#eef2f8` and `#1c1f2
 
 Taskbar quota text follows the bar in every app mode. Minimum Light / Dark ratios are **5.48 / 7.12** at rest, **5.70 / 7.20** with controls and **5.07 / 5.71** over the hovered slot.
 
+The [Windows pixel matrix](tests/PixelLegibilityTests.cpp) measures the 192-DPI premultiplied window pixels over both host colors. To find ink it redraws each surface with the foreground removed, retaining the focus ring, control fill, clips and borders. For overlapping glyphs it removes only the glyph under test. It compares corresponding pixels inside each item's bounds.
+
+Every label or glyph must contribute at least eight pixels with contrast ≥ 1.25:1. An enabled one must also have at least four core pixels at ≥ 4.5:1. This accommodates antialiased edges. Erasing or fading the focused Refresh glyph or Quit label must fail. Disabled captions use their enabled peer's wording for a separate comparison. At least 24 caption pixels must differ by 72 or more summed RGB levels, even without a wording change.
+
+| Lowest contrast among the four strongest pixels per enabled item | Light over Light | Light over Dark | Dark over Light | Dark over Dark |
+| --- | ---: | ---: | ---: | ---: |
+| Strip, Flyout, Compact, Normal, Settings, Quick Menu and banner | 4.901 | 4.575 | 4.549 | 5.136 |
+
 ### Base palette
 
 | `Ink` | Light · alpha | Dark · alpha | Ratio | Use |
@@ -62,7 +70,7 @@ Taskbar quota text follows the bar in every app mode. Minimum Light / Dark ratio
 | `Glass` | `#fafbfe` 0.88 | `#16181e` 0.86 | — | Card, Settings and status surface. Gadget opacity can replace the default alpha. |
 | `MenuGlass` | `#fbfcfe` 0.97 | `#181a20` 0.96 | — | Windows Quick Menu and confirmation. AppKit supplies native menu material. |
 | `Primary` | `#14171f` 1.00 | `#f3f5f8` 1.00 | 17.18 / 16.12 | Names, headings, active text, Codex mask and control glyphs. |
-| `Secondary` | `#0f172a` 0.54 | `#ffffff` 0.52 | 3.83 / 5.57 | Control glyphs, grips and scroll thumb. Keep small labels on SecondaryText. |
+| `Secondary` | `#0f172a` 0.70 | `#ffffff` 0.74 | 6.51 / 9.98 | Control glyphs, grips and scroll thumb. Keep small labels on SecondaryText. |
 | `SecondaryText` | `#0f172a` 0.69 | `#ffffff` 0.64 | 6.30 / 7.75 | Email, time, period, detail, help and off-state labels. |
 | `Track` | `#0f172a` 0.10 | `#03060b` 0.36 | — | Theme well, inactive preference fills and incomplete slider track. |
 | `Divider` | `#0f172a` 0.07 | `#ffffff` 0.07 | — | Account hairlines, menu separators, Settings rules and strip divider. |
@@ -82,14 +90,14 @@ The following `colors::Pair` tokens are opaque. The sample ratios use the raw to
 | Token | Light | Dark | Ratio | Use |
 | --- | --- | --- | --- | --- |
 | `syncFailed` | `#c81e40` | `#f38ba8` | 5.42 / 7.60 | Failed sync and empty end of quota ramp. |
-| `syncStale` | `#b45309` | `#fbbf24` | 4.81 / 10.54 | Stale sync. |
+| `syncStale` | `#ad4c08` | `#fbbf24` | 5.28 / 10.54 | Stale sync, including the taskbar warning dot. |
 | `syncFresh` | `#047857` | `#94e3ae` | 5.26 / 11.62 | Fresh status and full end of quota ramp. |
 | `codexTier` | `#166534` | `#86efac` | 6.84 / 12.54 | Codex plan. |
 | `claudeTier` | `#92400e` | `#fcd34d` | 6.80 / 12.21 | Claude plan. |
 | `antigravityTier` | `#1d4ed8` | `#93c5fd` | 6.43 / 9.76 | Antigravity plan. |
 | `resetWarning` | `#9e4908` | `#fbbf24` | 5.90 / 10.54 | Sub-day saved-reset expiry. |
 | `menuDanger` | `#b91c1c` | `#fca5a5` | 6.20 / 9.27 | Destructive Quick Menu action. |
-| `destructive` | `#991b1b` | `#fca5a5` | 7.97 / 9.27 | Hot remove glyph or Quit text. |
+| `destructive` | `#881616` | `#ffc5c5` | 9.26 / 11.77 | Hot remove glyph or Quit text. |
 | `toggleOn` | `#1a3789` | `#c7ecfe` | 10.32 / 14.13 | Checked preference and auto-update labels. |
 | `updateWarning` | `#92400e` | `#fbbf24` | 6.80 / 10.54 | Retry or installer required. |
 | `updateSuccess` | `#065f46` | `#6ee7b7` | 7.37 / 11.55 | Updated or up to date. |
@@ -108,7 +116,9 @@ The following `colors::Pair` tokens are opaque. The sample ratios use the raw to
 
 On measured menu glass the danger label is 6.29 / 9.16 and the warning expiry is 5.99 / 10.41.
 The amber `#9e4908` also reaches **4.53:1** on `#dcdddf`, the Light stress background used by the reset tests.
-The header darkens the Light failed and stale tokens to `#af1b38` and `#9e4908`, giving 6.63:1 and 5.90:1 on Normal glass.
+The header darkens the Light failed and stale tokens to `#af1b38` and `#984307`, giving 6.63:1 and 6.41:1 on Normal glass.
+
+The [Windows renderer](src/ui/Renderer.cpp) uses the Claude silhouette as a mask for `#993818` / `#ffc7a3` (6.86 / 11.69 on Normal glass). It draws the Antigravity gradient and applies a 40% black / white tint through the same star mask so the mark stays visible on raised account rows.
 
 ### Quota scale
 

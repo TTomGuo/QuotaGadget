@@ -1,4 +1,5 @@
 #include "ui/GadgetWindow.h"
+#include "PixelReadback.h"
 #include "ProviderFixtures.h"
 #include <algorithm>
 #include <cstdio>
@@ -1137,7 +1138,6 @@ void windowChrome() {
     }
 }
 
-namespace {
 bool onPrivateDesktop() {
     UniqueHandle<HDESK, CloseDesktop> input(OpenInputDesktop(0, FALSE, DESKTOP_READOBJECTS));
     wchar_t active[128]{}, local[128]{};
@@ -1148,6 +1148,7 @@ bool onPrivateDesktop() {
            std::wstring_view(active).starts_with(L"QuotaGadget.Test.") && std::wstring_view(active) == local;
 }
 
+namespace {
 // SendInput exercises USER32 routing. No command may direct a key or button to a particular HWND.
 struct RoutedInput {
     UINT outsideMessage{};
@@ -1207,12 +1208,31 @@ struct RoutedInput {
     }
 
     void move(POINT point, HWND target) {
-        require(onPrivateDesktop() && SetCursorPos(point.x, point.y), "route a pointer move");
-        pump();
         POINT current{};
-        require(GetCursorPos(&current) && current.x == point.x && current.y == point.y &&
-                    WindowFromPoint(current) == target,
-                "the pointer is over the expected private window");
+        INPUT motion{};
+        motion.type = INPUT_MOUSE;
+        motion.mi.dwFlags = MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK | MOUSEEVENTF_MOVE;
+        const auto absolute = [](LONG p, int origin, int extent) {
+            return static_cast<LONG>(((p - origin) * 65536LL + 32768) / extent);
+        };
+        motion.mi.dx =
+            absolute(point.x, GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_CXVIRTUALSCREEN));
+        motion.mi.dy =
+            absolute(point.y, GetSystemMetrics(SM_YVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN));
+        // RDP can reassert the previous desktop's position during the handoff. Use the same bounded wait as
+        // keyboard routing and require both the physical position and window before sending the next event.
+        const auto deadline = steadyMillis() + 1500;
+        HWND actual{};
+        do {
+            require(onPrivateDesktop() && SendInput(1, &motion, sizeof(motion)) == 1, "route a pointer move");
+            pump();
+            require(onPrivateDesktop() && GetCursorPos(&current), "read the private pointer");
+            actual = WindowFromPoint(current);
+            if (current.x == point.x && current.y == point.y && actual == target) return;
+        } while (steadyMillis() < deadline);
+        std::printf("Pointer target (%ld,%ld) HWND %p, actual (%ld,%ld) HWND %p\n", point.x, point.y,
+                    static_cast<void*>(target), current.x, current.y, static_cast<void*>(actual));
+        throw std::runtime_error("the pointer is over the wrong private window");
     }
 
     void button(DWORD flags) {
@@ -1268,7 +1288,16 @@ void routedTaskbarInput() {
     config.setDisplayStyle(DisplayStyle::Compact);
     config.left = 120;
     config.top = 100;
+    config.taskbarOffset = bounds.monitor.right * .56 * 96 / bounds.dpi;
     config.rows.push_back({{ProviderKind::Codex, {}}, {}});
+    auto& sample = config.rows.front().quota;
+    sample.email = "alex@example.com";
+    sample.fetchedEpoch = nowEpochSeconds();
+    sample.windows = {{"5h", 14, sample.fetchedEpoch + 1800}, {"Week", 34, sample.fetchedEpoch + 86400}};
+    static bool systemLight, appsLight;
+    card.readTheme = [](const wchar_t* name) {
+        return std::wstring_view(name) == L"SystemUsesLightTheme" ? systemLight : appsLight;
+    };
     require(card.open(GetModuleHandleW(nullptr), L"QuotaGadget.Test.Input"), "open the private widget");
     input.pump();
     const auto point = [](HWND window) {
@@ -1360,12 +1389,59 @@ void routedTaskbarInput() {
     std::puts("PASS floating and tray menu dismissal, denied listener fallback and delayed activation");
 
     for (bool child : {true, false}) {
+        const auto* fixture = child ? "child" : "fallback";
         bounds.trayWindow = child ? tray : nullptr;
         focusPeer();
         SetForegroundWindow(card.hwnd);
         SetFocus(card.hwnd);
         input.pump();
         require(GetForegroundWindow() == card.hwnd, "begin keyboard docking with the floating card active");
+        const auto flip = [&](bool app, bool host) {
+            systemLight = host;
+            // Exercise System on the attached child and forced app themes opposite the OS preference on fallback.
+            config.theme = child ? "auto" : app ? "light" : "dark";
+            appsLight = child ? app : !app;
+            require(SendMessageW(peer, WM_APP + 1, host, 0) && SendMessageW(tray, WM_APP + 1, host, 0),
+                    "paint both private backdrops");
+            SendMessageW(card.hwnd, WM_SETTINGCHANGE, 0, reinterpret_cast<LPARAM>(L"ImmersiveColorSet"));
+            input.pump();
+            require(card.layout.light == app && !card.surface.isLayered(),
+                    "the DirectComposition card follows the app palette");
+            if (config.taskbar)
+                require(card.taskbarLayout.light == host && card.taskbarSurface.isLayered(),
+                        "the layered strip follows the host palette");
+        };
+        const auto captureCard = [&](const char* panel, HWND strip = nullptr) {
+            for (bool host : {false, true}) {
+                for (bool app : {true, false}) {
+                    flip(app, host);
+                    if (strip) readPresented(strip, card.taskbarLayout, card.taskbarDpi, host, fixture, "strip");
+                    readPresented(card.hwnd, card.layout, card.dpi, host, fixture, panel);
+                }
+            }
+        };
+        captureCard("compact");
+        const auto detail = point(card.hwnd);
+        input.click(detail, card.hwnd);
+        input.click(detail, card.hwnd);
+        require(config.displayStyle() == DisplayStyle::Normal, "a routed double click expands Compact");
+        input.move(outside, peer);
+        captureCard("normal");
+        const auto originalDpi = card.dpi;
+        for (const auto next : {originalDpi == 144 ? 96u : 144u, originalDpi}) {
+            RECT suggested{};
+            require(GetWindowRect(card.hwnd, &suggested), "read the normal card position");
+            SendMessageW(card.hwnd, WM_DPICHANGED, MAKELONG(next, next), reinterpret_cast<LPARAM>(&suggested));
+            input.pump();
+            require(card.dpi == next, "apply the suggested DPI");
+            readPresented(card.hwnd, card.layout, card.dpi, systemLight, fixture, "normal-dpi");
+        }
+        input.key(VK_HOME, card.hwnd);
+        input.key(VK_TAB, card.hwnd);
+        input.key(VK_TAB, card.hwnd);
+        require(card.model.view.focus.action == Action::ModeCompact, "focus Compact on the normal card");
+        input.key(VK_RETURN, card.hwnd);
+        require(config.displayStyle() == DisplayStyle::Compact, "a routed key collapses Normal");
         input.key(VK_END, card.hwnd);
         require(card.model.view.focus.action == Action::ModeTaskbar, "End selects Dock in Compact");
         input.key(VK_RETURN, card.hwnd);
@@ -1378,24 +1454,89 @@ void routedTaskbarInput() {
         input.key(VK_HOME, strip);
         input.key(child ? VK_SPACE : VK_RETURN, strip);
         require(card.flyoutOpen(), "a routed key opened the flyout");
+        captureCard("flyout", strip);
+        // The right edge opens the real menu beside the card. Leave the opposite side clear for the banner.
+        RECT flyout{};
+        require(GetWindowRect(card.hwnd, &flyout), "flyout position");
+        input.click({flyout.right - card.pixels(4), flyout.top + card.pixels(15)}, card.hwnd, true);
+        auto& menu = card.menu;
+        auto& banner = card.statusWindow;
+        require(menu.visible() && GetCapture() == menu.window, "open the live menu");
+        input.move(point(menu.window), menu.window);
+        const auto menuPoint = point(menu.window);
+        require(SendMessageW(menu.window, WM_NCHITTEST, 0, MAKELPARAM(menuPoint.x, menuPoint.y)) == HTCLIENT &&
+                    GetCursor() == LoadCursorW(nullptr, IDC_ARROW),
+                "menu uses the arrow at the routed pointer");
+        input.key(VK_HOME, menu.window);
+        card.showStatus(L"Sync failed\nSelect Refresh to retry");
+        for (bool host : {false, true, false}) {
+            for (bool app : {false, true}) {
+                flip(app, host);
+                require(menu.visible() && GetCapture() == menu.window,
+                        "open menu retains capture on theme change");
+                require(banner.visible(), "open banner remains visible on theme change");
+                require(menu.layout.light == app && banner.layout.light == app,
+                        "open overlays follow app palette");
+                require(menu.layout.items.front().rect == menu.layout.regions.front().rect,
+                        "open menu retains selection on theme change");
+                require(!menu.surface.isLayered() && !banner.surface.isLayered(),
+                        "open overlays use DirectComposition");
+                readPresented(menu.window, menu.layout, menu.dpi, host, fixture, "menu");
+                readPresented(banner.window, banner.layout, banner.dpi, host, fixture, "banner");
+            }
+        }
+        input.key(VK_ESCAPE, menu.window);
+        banner.hide();
         input.key(VK_ESCAPE, card.hwnd);
         require(!card.flyoutOpen(), "a routed Escape closed the flyout");
+        input.click(point(strip), strip);
+        require(card.flyoutOpen(), "a routed click reopens the flyout");
+        input.key(VK_HOME, card.hwnd);
+        for (int step = 0; step < 3; ++step)
+            input.key(VK_TAB, card.hwnd);
+        require(card.model.view.focus.action == Action::Settings, "focus Settings on the flyout");
+        input.key(VK_RETURN, card.hwnd);
+        require(card.model.view.face == Face::Settings, "open Settings through routed input");
+        captureCard("settings");
+        input.key(VK_ESCAPE, card.hwnd);
+        require(!card.flyoutOpen(), "a routed Escape closed docked Settings");
 
         focusPeer();
         const auto start = point(strip);
+        const auto stripX = [&] {
+            RECT rect{};
+            require(GetWindowRect(strip, &rect), "read the strip's screen position");
+            return rect.left;
+        };
+        const auto pressX = stripX();
         input.move(start, strip);
+        require(SendMessageW(strip, WM_NCHITTEST, 0, MAKELPARAM(start.x, start.y)) == HTCLIENT &&
+                    GetCursor() == LoadCursorW(nullptr, IDC_ARROW),
+                "strip uses the arrow at the routed pointer");
+        readPresented(strip, card.taskbarLayout, card.taskbarDpi, systemLight, fixture, "strip-hover");
         input.button(MOUSEEVENTF_LEFTDOWN);
         restorePeer();
         require(card.captured && GetCapture() == strip, "strip down acquires capture without foreground");
         input.move({start.x + card.pixels(8, strip), start.y}, strip);
-        require(card.moved, "the real strip drag latched");
+        require(card.moved && GetCursor() == LoadCursorW(nullptr, IDC_SIZEALL),
+                "the real strip drag latched with a move cursor");
+        const auto latchedX = stripX();
         const POINT end{start.x + card.pixels(90, strip), start.y - card.pixels(80, strip)};
         input.move(end, peer);
+        const auto dockWidth = card.pixels(
+            card.taskbarLayout.viewport.x + card.taskbarLayout.viewport.w + compactControlsWidth, strip);
+        const auto maxX = bounds.placementBounds().right - card.pixels(taskbarLeftMargin, strip) - dockWidth;
+        const auto expectedX = std::min(pressX + end.x - start.x, maxX);
+        std::printf("Drag screen x (px) start=%ld latched=%ld expected=%ld actual=%ld limit=%ld\n", pressX,
+                    latchedX, expectedX, stripX(), maxX);
+        require(card.moved && GetCapture() == strip && stripX() == expectedX &&
+                    (expectedX > latchedX || latchedX == maxX),
+                "captured drag continues over the peer before release, up to the placement limit");
         input.releaseTarget = nullptr;
         input.button(MOUSEEVENTF_LEFTUP);
         input.await([&] { return input.releaseTarget != nullptr; }, "Windows routed the outside release");
         require(input.releaseTarget == strip && GetForegroundWindow() == peer && !card.captured && !card.moved &&
-                    !GetCapture() && !card.flyoutOpen() && point(strip).x > start.x,
+                    !GetCapture() && !card.flyoutOpen() && stripX() == expectedX && expectedX > pressX,
                 "an outside release reaches the dragging strip and clears capture");
         const auto dropped = point(strip);
         input.move(dropped, strip);

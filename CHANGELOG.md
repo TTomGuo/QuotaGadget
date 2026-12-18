@@ -6,6 +6,14 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- Increased the contrast of toolbar icons, account grips, stale warnings and pressed remove and Quit controls. The Windows Claude and Antigravity marks also stay legible over highlighted rows.
+
+### Added
+
+- Windows builds now compare rendered controls with their backgrounds across both app and desktop palettes and check that layered and DirectComposition frames match offscreen rendering. The optional private-desktop test also checks visible pixels and drag movement over another window.
+
 ## [1.6.0] - 2026-12-17
 
 ### Added
