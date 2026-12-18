@@ -12,6 +12,31 @@
 namespace qg {
 
 namespace {
+// Small, bounded caches in their owning D2D target or factory. Returned pointers are borrowed until
+// the next insertion. Flush at capacity to stop retaining old sweep angles, DPI variants and font sizes.
+template <class Key, class Resource, size_t limit> class ResourceCache {
+    std::vector<std::pair<Key, ComPtr<Resource>>> entries;
+
+public:
+    Resource* find(const Key& key) const {
+        for (const auto& [stored, value] : entries)
+            if (key == stored) return value.Get();
+        return nullptr;
+    }
+
+    Resource* store(const Key& key, ComPtr<Resource> value) {
+        if (entries.size() == limit) clear();
+        return entries.emplace_back(key, std::move(value)).second.Get();
+    }
+
+    void clear() { entries.clear(); }
+};
+
+struct IconKey {
+    int id, size;
+    bool operator==(const IconKey&) const = default;
+};
+
 // D2D tessellates in layout coordinates. Translating an origin-centered path
 // changes edge coverage at fractional DPI, so placement is part of the geometry key.
 struct Shape {
@@ -20,11 +45,10 @@ struct Shape {
     bool operator==(const Shape&) const = default;
 };
 
-using Paths = std::vector<std::pair<Shape, ComPtr<ID2D1PathGeometry>>>;
+using Paths = ResourceCache<Shape, ID2D1PathGeometry, 256>;
 
 ID2D1PathGeometry* shapePath(ID2D1Factory* factory, Paths& paths, Shape shape) {
-    for (const auto& [key, geometry] : paths)
-        if (key == shape) return geometry.Get();
+    if (auto* geometry = paths.find(shape)) return geometry;
     const auto [mark, x, y, radius, start, sweep] = shape;
     ComPtr<ID2D1PathGeometry> path;
     check(factory->CreatePathGeometry(&path));
@@ -100,9 +124,7 @@ ID2D1PathGeometry* shapePath(ID2D1Factory* factory, Paths& paths, Shape shape) {
         sink->EndFigure(D2D1_FIGURE_END_CLOSED);
     }
     check(sink->Close());
-    // Keep exact sweep keys without retaining historical quota values indefinitely.
-    if (paths.size() >= 256) paths.clear();
-    return paths.emplace_back(shape, std::move(path)).second.Get();
+    return paths.store(shape, std::move(path));
 }
 
 void drawGlyph(ID2D1RenderTarget* target, ID2D1Factory* factory, Paths& paths, ID2D1SolidColorBrush* brush,
@@ -229,7 +251,7 @@ struct GraphicsContext::Resources {
     };
 
     const wchar_t* monoFamily = nullptr;
-    std::vector<std::pair<FontKey, ComPtr<IDWriteTextFormat>>> fonts;
+    ResourceCache<FontKey, IDWriteTextFormat, 64> fonts;
 
     struct TextEntry {
         FontKey font;
@@ -242,12 +264,7 @@ struct GraphicsContext::Resources {
     // Keep two entries per bucket so a pair of colliding labels can coexist across paints.
     std::array<std::array<TextEntry, 2>, 192> texts;
 
-    struct Pixels {
-        int id, size;
-        ComPtr<IWICBitmap> bitmap;
-    };
-
-    std::vector<Pixels> icons;
+    ResourceCache<IconKey, IWICBitmap, 32> icons;
 
     void initializeText() {
         if (!write)
@@ -260,9 +277,7 @@ struct GraphicsContext::Resources {
     }
 
     IDWriteTextFormat* textFormat(const FontKey& key) {
-        const auto stored =
-            std::find_if(fonts.begin(), fonts.end(), [&](const auto& entry) { return entry.first == key; });
-        if (stored != fonts.end()) return stored->second.Get();
+        if (auto* stored = fonts.find(key)) return stored;
         ComPtr<IDWriteTextFormat> font;
         if (key.mono && !monoFamily) {
             ComPtr<IDWriteFontCollection> families;
@@ -291,8 +306,7 @@ struct GraphicsContext::Resources {
         check(write->CreateEllipsisTrimmingSign(font.Get(), &ellipsis));
         const DWRITE_TRIMMING trim{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
         check(font->SetTrimming(&trim, ellipsis.Get()));
-        if (fonts.size() == 64) fonts.clear();
-        return fonts.emplace_back(key, std::move(font)).second.Get();
+        return fonts.store(key, std::move(font));
     }
 
     ComPtr<IDWriteTextLayout> createTextLayout(const Item& item, const FontKey& key, float width, float height) {
@@ -322,9 +336,9 @@ struct GraphicsContext::Resources {
         return bucket[0].layout.Get();
     }
 
-    IWICBitmap* iconPixels(int id, int size) {
-        for (auto& entry : icons)
-            if (entry.id == id && entry.size == size) return entry.bitmap.Get();
+    IWICBitmap* iconPixels(IconKey key) {
+        if (auto* stored = icons.find(key)) return stored;
+        const auto [id, size] = key;
         if (!wic) wic = imaging();
         auto source = id >= 201 ? png(wic.Get(), id) : tray(wic.Get(), id, size);
         ComPtr<IWICBitmapScaler> scaler;
@@ -337,8 +351,7 @@ struct GraphicsContext::Resources {
                                  WICBitmapPaletteTypeCustom));
         ComPtr<IWICBitmap> bitmap;
         check(wic->CreateBitmapFromSource(pixels.Get(), WICBitmapCacheOnLoad, &bitmap));
-        if (icons.size() == 32) icons.clear();
-        return icons.emplace_back(id, size, std::move(bitmap)).bitmap.Get();
+        return icons.store(key, std::move(bitmap));
     }
 };
 
@@ -363,12 +376,7 @@ struct Renderer::State {
     ComPtr<ID2D1RenderTarget> target;
     ComPtr<ID2D1SolidColorBrush> brush;
 
-    struct Icon {
-        int id, size;
-        ComPtr<ID2D1Bitmap> bitmap;
-    };
-
-    std::vector<Icon> icons;
+    ResourceCache<IconKey, ID2D1Bitmap, 32> icons;
 
     void attach(ID2D1RenderTarget* rt) {
         auto& shared = *graphics.resources;
@@ -396,26 +404,23 @@ struct Renderer::State {
     }
 
     void icon(const Item& item, bool light) {
-        int id = item.mark == Mark::Codex         ? 201
-                 : item.mark == Mark::Claude      ? 202
-                 : item.mark == Mark::Antigravity ? 203
-                 : item.mark == Mark::TrayDark    ? 102
-                                                  : 103;
+        const int id = item.mark == Mark::Codex         ? 201
+                       : item.mark == Mark::Claude      ? 202
+                       : item.mark == Mark::Antigravity ? 203
+                       : item.mark == Mark::TrayDark    ? 102
+                                                        : 103;
         float dpiX = 96, dpiY = 96;
         target->GetDpi(&dpiX, &dpiY);
-        const int size = std::max(1, static_cast<int>(std::lround(item.rect.w * dpiX / 96)));
-        const auto stored = std::find_if(icons.begin(), icons.end(),
-                                         [&](const Icon& entry) { return entry.id == id && entry.size == size; });
-        auto* iconBitmap = stored != icons.end() ? stored->bitmap.Get() : nullptr;
+        const IconKey key{id, std::max(1, static_cast<int>(std::lround(item.rect.w * dpiX / 96)))};
+        auto* iconBitmap = icons.find(key);
         if (!iconBitmap) {
             ComPtr<ID2D1Bitmap> created;
             check(target->CreateBitmapFromWicBitmap(
-                graphics.resources->iconPixels(id, size),
+                graphics.resources->iconPixels(key),
                 D2D1::BitmapProperties(
                     D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96, 96),
                 &created));
-            if (icons.size() == 32) icons.clear();
-            iconBitmap = icons.emplace_back(id, size, std::move(created)).bitmap.Get();
+            iconBitmap = icons.store(key, std::move(created));
         }
         const auto rect = bounds(item.rect);
         if (item.mark == Mark::Antigravity || item.mark == Mark::TrayDark || item.mark == Mark::TrayLight)
