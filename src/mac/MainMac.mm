@@ -328,15 +328,6 @@ using namespace qg;
     case Action::Refresh:
         [self refresh:YES];
         break;
-    case Action::AddCodex:
-        [self add:ProviderKind::Codex];
-        break;
-    case Action::AddClaude:
-        [self add:ProviderKind::Claude];
-        break;
-    case Action::AddAntigravity:
-        [self add:ProviderKind::Antigravity];
-        break;
     case Action::Cancel:
         for (const auto& j : jobs)
             if (std::holds_alternative<AddAccountResult>(j->result)) j->cancel.requestStop();
@@ -358,6 +349,10 @@ using namespace qg;
         [NSApp terminate:nil];
         return;
     default: {
+        if (const auto provider = providerForAddAction(hit.action)) {
+            if (auto task = model->prepareAddAccount(*provider)) [self startJob:std::move(*task)];
+            break;
+        }
         const auto effects = model->applyAction(hit, statusItem != nil, true);
         if (!effects.handled) return;
         if (effects.autoUpdateEnabled.has_value()) [self scheduleAppUpdate];
@@ -406,10 +401,6 @@ using namespace qg;
 - (void)refresh:(BOOL)manual {
     for (const auto& row : model->config.rows)
         [self fetch:row.account manual:manual];
-}
-
-- (void)add:(ProviderKind)provider {
-    if (auto task = model->prepareAddAccount(provider)) [self startJob:std::move(*task)];
 }
 
 - (void)scheduleAppUpdate {

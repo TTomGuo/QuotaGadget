@@ -442,6 +442,11 @@ void layoutTests() {
     require(!layout.togglesOnDoubleClick(40, 21, view.face), "Settings ignores gadget double-click");
     require(!hasAction(layout, Action::AddAntigravity) && hasAction(layout, Action::AddClaude),
             "singleton add availability");
+    require(providerForAddAction(Action::AddCodex) == ProviderKind::Codex &&
+                providerForAddAction(Action::AddClaude) == ProviderKind::Claude &&
+                providerForAddAction(Action::AddAntigravity) == ProviderKind::Antigravity &&
+                !providerForAddAction(Action::Disabled) && !providerForAddAction(Action::Cancel),
+            "Both hosts dispatch only active add buttons to their own provider");
     config.rows.push_back({{ProviderKind::Claude, {}}, {}});
     const auto withClaude = makeLayout(config, view);
     for (std::wstring_view label : {L"✓ Claude", L"✓ Antigravity", L"+ Codex"}) {
@@ -559,10 +564,13 @@ void layoutTests() {
     layout = makeLayout(config, view);
     require(hasItem([](const Item& i) { return i.rgb == 0xef4444u && i.opacity == .14f; }), "remove hover");
     view.setPointer(remove, remove);
+    require(view.hover.tip.empty() && view.press.tip.empty() &&
+                !view.setPointer({Action::Remove, remove.index, L"new tip"}, remove),
+            "Pointer identity neither retains borrowed tips nor repaints on tip-only changes");
     layout = makeLayout(config, view);
     require(hasItem([](const Item& i) { return i.rgb == 0xef4444u && i.opacity == .24f; }), "remove press");
     view.setPointer(layout.hit(250, second), remove);
-    require(view.pressedAction == Action::Surface && view.hoveredIndex == 1,
+    require(view.press.action == Action::Surface && view.hover.index == 1,
             "same action on another row is not pressed");
     view.setPointer({});
     view.reorder.begin(config.rows.size(), 0);

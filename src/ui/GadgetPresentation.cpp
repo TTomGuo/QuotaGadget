@@ -642,6 +642,7 @@ void GadgetWindow::activate(const Hit& button) {
     auto& config = model.config;
     auto& view = model.view;
     clearFeedback();
+    if (const auto provider = providerForAddAction(button.action)) return add(*provider);
     const auto previousFace = view.face;
     const auto previousStyle = config.style;
     ActionEffects effects;
@@ -699,15 +700,6 @@ void GadgetWindow::activate(const Hit& button) {
         return;
     case Action::Quit:
         close();
-        return;
-    case Action::AddCodex:
-        add(ProviderKind::Codex);
-        return;
-    case Action::AddClaude:
-        add(ProviderKind::Claude);
-        return;
-    case Action::AddAntigravity:
-        add(ProviderKind::Antigravity);
         return;
     case Action::Cancel:
         jobs.cancelSignIn();

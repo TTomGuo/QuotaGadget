@@ -88,13 +88,10 @@ std::wstring_view View::tooltip(Hit target) const {
 
 bool View::setPointer(Hit target, Hit down) {
     if (down.action != Action::SetOpacity && !target.sameTarget(down)) down = {};
-    if (hoveredAction == target.action && hoveredIndex == target.index && pressedAction == down.action &&
-        pressedIndex == down.index)
-        return false;
-    hoveredAction = target.action;
-    hoveredIndex = target.index;
-    pressedAction = down.action;
-    pressedIndex = down.index;
+    if (hover.sameTarget(target) && press.sameTarget(down)) return false;
+    // Layouts can be rebuilt while captured. Never retain their borrowed tooltip text.
+    hover = {target.action, target.index, {}};
+    press = {down.action, down.index, {}};
     return true;
 }
 
@@ -117,9 +114,20 @@ void View::scrollBy(float delta, bool horizontal, float limit) {
     if ((scroll == 0 && scrollRemainder < 0) || (scroll == limit && scrollRemainder > 0)) scrollRemainder = 0;
 }
 
-Mark providerMark(ProviderKind provider) {
-    if (provider == ProviderKind::Codex) return Mark::Codex;
-    return provider == ProviderKind::Claude ? Mark::Claude : Mark::Antigravity;
+const ProviderControl& providerControl(ProviderKind kind) {
+    static constexpr ProviderControl controls[]{
+        {Action::AddCodex, Mark::Codex, colors::codexTier, L"+ Codex", nullptr, L"Signing in to Codex…"},
+        {Action::AddClaude, Mark::Claude, colors::claudeTier, L"+ Claude", L"✓ Claude", L"Adding Claude…"},
+        {Action::AddAntigravity, Mark::Antigravity, colors::antigravityTier, L"+ Antigravity", L"✓ Antigravity",
+         L"Adding Antigravity…"}};
+    static_assert(std::size(controls) == std::size(providerLabels));
+    return controls[providerIndex(kind)];
+}
+
+std::optional<ProviderKind> providerForAddAction(Action action) {
+    for (const auto& provider : providerLabels)
+        if (providerControl(provider.kind).action == action) return provider.kind;
+    return {};
 }
 
 Builder::Builder(bool light) {
@@ -136,8 +144,8 @@ Item& Builder::add(Mark mark, Rect rect, Ink ink, float radius) {
     return item;
 }
 
-void Builder::box(Rect rect, Ink ink, float radius) {
-    add(Mark::Box, rect, ink, radius);
+Item& Builder::box(Rect rect, Ink ink, float radius) {
+    return add(Mark::Box, rect, ink, radius);
 }
 
 Item& Builder::text(Rect rect, std::wstring_view value, float size, Ink ink, bool bold, Align align) {

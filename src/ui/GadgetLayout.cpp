@@ -165,7 +165,7 @@ struct GadgetBuilder : Builder {
         if (!secondary && view.resetting == row.account)
             add(Mark::Refresh, center, Ink::Accent).angle = view.spin;
         else
-            add(secondary ? Mark::Claude : providerMark(row.account.provider), center);
+            add(secondary ? Mark::Claude : providerControl(row.account.provider).mark, center);
         if (resets) resetBadge(gauge, resets, compact);
     }
 
@@ -180,8 +180,8 @@ struct GadgetBuilder : Builder {
         const Rect halo{pill.x - kHalo, pill.y - kHalo, w + 2 * kHalo, h + 2 * kHalo};
         // A partial badge would misstate the count. Omit it at either clipping edge.
         if (compact && (halo.x < out.viewport.x || halo.x + halo.w > out.viewport.x + out.viewport.w)) return;
-        add(Mark::Box, halo, Ink::Glass, h / 2 + kHalo).opacity = *out.glassOpacity;
-        auto& fill = add(Mark::Box, pill, Ink::Accent, h / 2);
+        box(halo, Ink::Glass, h / 2 + kHalo).opacity = *out.glassOpacity;
+        auto& fill = box(pill, Ink::Accent, h / 2);
         if (view.light) fill.rgb = colors::lightResetBadge;
         auto& badge = text(pill, count > 9 ? L"9+" : std::to_wstring(count), compact ? stripFont : cardFont,
                            view.light ? Ink::White : Ink::DarkInk, true, Align::Center);
@@ -246,8 +246,8 @@ struct GadgetBuilder : Builder {
         constexpr float expiryLimit = 65;
         const float right = out.width - kCardPad;
         float y = top + kAccountPad;
-        auto& name = text({kCardPad, y, 0, kAccountHeaderHeight}, utf8ToWide(providerName(provider)), kValueSize,
-                          Ink::Primary, true);
+        auto& name = text({kCardPad, y, 0, kAccountHeaderHeight}, utf8ToWide(providerLabel(provider).name),
+                          kValueSize, Ink::Primary, true);
         // Round measured bounds outwards. The email yields space to the provider name and capped tier.
         name.rect.w = std::ceil(measureGadgetText(name).width);
         const float emailX = name.rect.x + name.rect.w + kColumnGap;
@@ -255,9 +255,7 @@ struct GadgetBuilder : Builder {
         if (!quota.tier.empty()) {
             auto& tier = text({0, y, 0, kAccountHeaderHeight}, utf8ToWide(quota.tier), kAccountSize, Ink::Primary,
                               true, Align::Right);
-            tier.rgb = provider == ProviderKind::Codex    ? colors::codexTier(view.light)
-                       : provider == ProviderKind::Claude ? colors::claudeTier(view.light)
-                                                          : colors::antigravityTier(view.light);
+            tier.rgb = providerControl(provider).tier(view.light);
             tier.rect.w = std::min(tierLimit, std::ceil(measureGadgetText(tier).width));
             tier.rect.x = right - tier.rect.w;
             emailRight = tier.rect.x - kColumnGap;
@@ -295,9 +293,9 @@ struct GadgetBuilder : Builder {
     void button(float x, float y, float size, Mark mark, Action action, const wchar_t* tip,
                 float radius = kButtonRadius) {
         const Rect rect{x, y, size, size};
-        if (view.hoveredAction == action || view.focus.action == action)
-            add(Mark::Box, rect, view.light ? Ink::Tonal : Ink::Elevated, radius).opacity =
-                colors::controlAlpha(view.pressedAction == action);
+        if (view.hover.action == action || view.focus.action == action)
+            box(rect, view.light ? Ink::Tonal : Ink::Elevated, radius).opacity =
+                colors::controlAlpha(view.press.action == action);
         control(rect, mark, action, tip, action == Action::Refresh ? view.spin : 0);
     }
 
@@ -321,7 +319,7 @@ struct GadgetBuilder : Builder {
             const auto color = view.light ? colors::scaleRgbSevenEighths(status.color(true)) : status.color(false);
             label.rgb = color;
             const Rect dot{kCardPad, (headerHeight - kDotSize) / 2, kDotSize, kDotSize};
-            add(Mark::Box, dot, Ink::Primary, kDotSize / 2).rgb = color;
+            box(dot, Ink::Primary, kDotSize / 2).rgb = color;
         }
         region({labelInset, buttonY, refreshX - 2 * labelInset, buttonSize}, Action::Freshness);
         button(refreshX, buttonY, buttonSize, Mark::Refresh, Action::Refresh, L"Refresh", buttonRadius);
@@ -367,7 +365,7 @@ struct GadgetBuilder : Builder {
         constexpr float diameter = kDotSize + 2 * kHalo;
         box({x - kHalo, y - kHalo, diameter, diameter}, view.light ? Ink::LightTaskbar : Ink::DarkTaskbar,
             diameter / 2);
-        add(Mark::Box, {x, y, kDotSize, kDotSize}, Ink::Primary, kDotSize / 2).rgb = color;
+        box({x, y, kDotSize, kDotSize}, Ink::Primary, kDotSize / 2).rgb = color;
     }
 
     void stripAccount(const AccountRow& row, const PoolLimits& limits, Rect gauge, bool menu) {
@@ -469,7 +467,7 @@ struct GadgetBuilder : Builder {
             out.viewport.w += slot.w;
             if (static_cast<int>(i) == view.hoveredRow()) {
                 const Rect pill{slot.x, hoverInset, slot.w, height - 2 * hoverInset};
-                auto& tint = add(Mark::Box, pill, Ink::Tonal, hoverRadius);
+                auto& tint = box(pill, Ink::Tonal, hoverRadius);
                 if (!config.isDocked()) tint.opacity = colors::compactHoverAlpha(view.light);
             }
             const auto& row = config.rows[i];
@@ -507,7 +505,8 @@ std::wstring freshnessDetail(std::span<const AccountRow> rows, const View& view)
         const auto& quota = row.quota;
         result += L"\n";
         if (rows.size() > 1)
-            result += utf8ToWide(quota.email.empty() ? providerName(row.account.provider) : quota.email) + L" · ";
+            result +=
+                utf8ToWide(quota.email.empty() ? providerLabel(row.account.provider).name : quota.email) + L" · ";
         wchar_t stamp[40]{};
         const auto local = localTime(quota.fetchedEpoch);
         if (!quota.windows.empty() && local.tm_mday &&
@@ -524,7 +523,7 @@ std::wstring freshnessDetail(std::span<const AccountRow> rows, const View& view)
 std::string_view shortAccountLabel(const std::vector<AccountRow>& rows, size_t index) {
     const auto& row = rows.at(index);
     const std::string_view email = row.quota.email;
-    if (email.empty()) return providerName(row.account.provider);
+    if (email.empty()) return providerLabel(row.account.provider).name;
     const auto prefix = email.substr(0, email.find('@'));
     for (const auto& other : rows) {
         const std::string_view otherEmail = other.quota.email;
@@ -560,7 +559,7 @@ std::wstring formatTraySummary(const std::vector<AccountRow>& rows, size_t maxCh
         const auto& row = rows[i];
         std::wstring token;
         if (i) token += L'\n';
-        token += utf8ToWide(providerName(row.account.provider));
+        token += utf8ToWide(providerLabel(row.account.provider).name);
         if (!row.quota.email.empty() && std::ranges::any_of(rows, [&](const AccountRow& other) {
                 return &other != &row && other.account.provider == row.account.provider;
             })) {

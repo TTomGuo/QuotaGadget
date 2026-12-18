@@ -24,16 +24,12 @@ struct SettingsBuilder : Builder {
     SettingsBuilder(const AppConfig& accounts, const View& state)
         : Builder(state.light), config(accounts), view(state) {}
 
-    bool over(Action action, int index = -1) const {
-        return view.hoveredAction == action && view.hoveredIndex == index;
-    }
+    bool over(Action action, int index = -1) const { return view.hover.sameTarget({action, index, {}}); }
 
-    bool down(Action action, int index = -1) const {
-        return view.pressedAction == action && view.pressedIndex == index;
-    }
+    bool down(Action action, int index = -1) const { return view.press.sameTarget({action, index, {}}); }
 
     void pill(Rect rect, Action action, bool enabled) {
-        add(Mark::Box, rect, enabled && over(action) ? Ink::Elevated : Ink::Tonal, rect.h / 2).opacity =
+        box(rect, enabled && over(action) ? Ink::Elevated : Ink::Tonal, rect.h / 2).opacity =
             enabled ? colors::controlAlpha(down(action)) : colors::disabledAlpha;
     }
 
@@ -46,7 +42,7 @@ struct SettingsBuilder : Builder {
     void destructive(Rect rect, Action action, int index = -1) {
         const bool hot = over(action, index);
         if (hot) {
-            auto& background = add(Mark::Box, rect, Ink::Primary, kControlRadius);
+            auto& background = box(rect, Ink::Primary, kControlRadius);
             background.rgb = colors::destructiveFill;
             const auto tint = action == Action::Remove ? colors::removeTint : colors::quitTint;
             background.opacity = tint(hot, down(action, index));
@@ -74,7 +70,7 @@ struct SettingsBuilder : Builder {
         box(rect, lifted || hot ? Ink::Elevated : Ink::Tonal, kCardRadius);
         // A one-DIP radius leaves only partially covered pixels at 100% scaling.
         add(Mark::Grip, centered(gripX, gripWidth, gripHeight), hot ? Ink::Primary : Ink::Secondary, 1.25f);
-        add(providerMark(row.account.provider), centered(iconX, iconSize, iconSize));
+        add(providerControl(row.account.provider).mark, centered(iconX, iconSize, iconSize));
         text({nameX, rect.y, nameWidth, rect.h},
              utf8ToWide(shortAccountLabel(config.rows, static_cast<size_t>(index))), kBodySize, Ink::Primary,
              true);
@@ -110,8 +106,7 @@ struct SettingsBuilder : Builder {
             const bool chosen = action == selected;
             if (chosen) box(rect, Ink::Elevated, kControlRadius);
             if (over(action))
-                add(Mark::Box, rect, Ink::Primary, kControlRadius).opacity =
-                    colors::themeTint(over(action), down(action));
+                box(rect, Ink::Primary, kControlRadius).opacity = colors::themeTint(over(action), down(action));
             text(rect, name, kLabelSize, chosen || over(action) ? Ink::Primary : Ink::SecondaryText, chosen,
                  Align::Center);
             region(rect, action);
@@ -146,14 +141,12 @@ struct SettingsBuilder : Builder {
     void togglePill(Rect rect, const wchar_t* label, bool on, Action action, float radius) {
         if (on) {
             const float opacity = colors::toggleTint(over(action), down(action));
-            add(Mark::Box, rect, Ink::Accent, radius).opacity =
-                view.light ? opacity - colors::lightToggleReduction : opacity;
+            box(rect, Ink::Accent, radius).opacity = view.light ? opacity - colors::lightToggleReduction : opacity;
             // Keep 4.5:1 even on the pressed tint over the least favorable desktop backdrop.
             text(rect, label, kLabelSize, Ink::Primary, true, Align::Center).rgb = colors::toggleOn(view.light);
         } else {
             const auto idle = action == Action::AutoUpdateApp ? Ink::Tonal : Ink::Track;
-            add(Mark::Box, rect, over(action) ? Ink::Elevated : idle, radius).opacity =
-                colors::controlAlpha(down(action));
+            box(rect, over(action) ? Ink::Elevated : idle, radius).opacity = colors::controlAlpha(down(action));
             text(rect, label, kLabelSize, over(action) ? Ink::Primary : Ink::SecondaryText, false, Align::Center);
         }
         region(rect, action);
@@ -173,10 +166,8 @@ struct SettingsBuilder : Builder {
             return;
         }
         add(Mark::Refresh, {spinnerX, y, spinnerWidth, kStatusHeight}, Ink::Secondary).angle = view.spin;
-        const auto label = view.status == L"Cancelling sign-in…"                 ? view.status.c_str()
-                           : view.signingInProvider == ProviderKind::Claude      ? L"Adding Claude…"
-                           : view.signingInProvider == ProviderKind::Antigravity ? L"Adding Antigravity…"
-                                                                                 : L"Signing in to Codex…";
+        const auto label = view.status == L"Cancelling sign-in…" ? view.status.c_str()
+                                                                 : providerControl(view.signingInProvider).pending;
         text({labelX, y, labelWidth, kStatusHeight}, label, kLabelSize, Ink::SecondaryText);
         button(actionRect, L"Cancel", Action::Cancel);
     }
@@ -197,7 +188,7 @@ struct SettingsBuilder : Builder {
         if (!view.appUpdateAvailable) return;
         const Rect rect{checkX, y, checkWidth, kPillHeight};
         if (result) {
-            auto& background = add(Mark::Box, rect, Ink::Primary, pillRadius);
+            auto& background = box(rect, Ink::Primary, pillRadius);
             background.rgb = warning ? colors::updateWarningFill : colors::updateSuccessFill;
             background.opacity = colors::updateTint(over(action), down(action));
         } else
@@ -238,7 +229,7 @@ struct SettingsBuilder : Builder {
         out.items.reserve(36 + 5 * config.rows.size());
         const Rect back{kPad, backY, backSize, backSize};
         if (over(Action::Done))
-            add(Mark::Box, back, view.light ? Ink::Tonal : Ink::Elevated, backRadius).opacity =
+            box(back, view.light ? Ink::Tonal : Ink::Elevated, backRadius).opacity =
                 colors::controlAlpha(down(Action::Done));
         add(Mark::Back, back, over(Action::Done) ? Ink::Primary : Ink::Secondary);
         region(back, Action::Done, L"Back");
@@ -259,20 +250,10 @@ struct SettingsBuilder : Builder {
             y -= ReorderState::pitch - ReorderState::height;
         y += kSectionGap;
 
-        struct AddControl {
-            Action action;
-            ProviderKind provider;
-            const wchar_t* add;
-            const wchar_t* present;
-        };
-
-        static constexpr AddControl controls[]{
-            {Action::AddCodex, ProviderKind::Codex, L"+ Codex", nullptr},
-            {Action::AddClaude, ProviderKind::Claude, L"+ Claude", L"✓ Claude"},
-            {Action::AddAntigravity, ProviderKind::Antigravity, L"+ Antigravity", L"✓ Antigravity"}};
         float x = kPad;
-        for (const auto& control : controls) {
-            const bool present = control.present && config.hasProvider(control.provider);
+        for (const auto& provider : providerLabels) {
+            const auto& control = providerControl(provider.kind);
+            const bool present = control.present && config.hasProvider(provider.kind);
             button({x, y, addWidth, addHeight}, present ? control.present : control.add, control.action,
                    !view.signingIn && !present);
             x += addWidth + kSectionGap;

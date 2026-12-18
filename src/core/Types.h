@@ -13,6 +13,21 @@ namespace qg {
 // Ordinal values are persisted in cache.json and index the provider gates. Preserve their order.
 enum class ProviderKind { Codex, Claude, Antigravity };
 
+struct ProviderLabel {
+    ProviderKind kind;
+    std::string_view name, key;
+};
+
+// Discovery order and legacy numeric IDs are stable across platforms.
+inline constexpr ProviderLabel providerLabels[]{{ProviderKind::Codex, "Codex", "codex"},
+                                                {ProviderKind::Claude, "Claude", "claude"},
+                                                {ProviderKind::Antigravity, "Antigravity", "antigravity"}};
+size_t providerIndex(ProviderKind);
+
+inline const ProviderLabel& providerLabel(ProviderKind provider) {
+    return providerLabels[providerIndex(provider)];
+}
+
 // Stable lookup key across row moves. The profile path is owned and may be empty for Antigravity.
 // Windows equality folds ASCII case. macOS compares the stored spelling.
 struct AccountSpec {
@@ -81,10 +96,6 @@ std::wstring fileName(std::wstring_view path);
 std::wstring fileExtension(std::wstring_view path);
 // Empty for a relative path. A Windows UNC root includes both server and share.
 std::wstring pathRoot(std::wstring_view path);
-// Both display name and configuration key borrow static storage.
-std::string_view providerName(ProviderKind);
-std::string_view providerKey(ProviderKind);
-
 // Clamp finite values to [0, 100] and treat non-finite usage as exhausted. Compare before rounding.
 double remaining(const QuotaWindow& window);
 // Whole display percentage. Round half points upward, including at the nested Claude warning threshold.

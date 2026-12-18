@@ -663,6 +663,17 @@ void coreContracts() {
     } catch (const std::runtime_error&) {
     }
     pathContracts();
+    const auto ids = parseConfigJson(R"({"accounts":[{"provider":0,"profileDir":"c"},
+        {"Provider":1,"ProfileDir":"p"},{"provider":2,"profileDir":""}]})");
+    const auto keyed = serializeConfigJson(ids);
+    const auto& entries = keyed["accounts"].items();
+    require(entries.size() == 3 && ids.rows[0].account.provider == ProviderKind::Codex &&
+                ids.rows[1].account.provider == ProviderKind::Claude &&
+                ids.rows[2].account.provider == ProviderKind::Antigravity &&
+                entries[0]["provider"].stringView() == "codex" &&
+                entries[1]["provider"].stringView() == "claude" &&
+                entries[2]["provider"].stringView() == "antigravity",
+            "Numeric cache IDs and legacy provider spellings map to stable modern keys");
     const auto raw =
         R"({"compact": true, "future": 123, "accounts": [{"provider":"antigravity","profileDir":"","extra":9}]})";
     auto config = parseConfigJson(raw);

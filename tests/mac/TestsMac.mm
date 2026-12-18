@@ -266,7 +266,7 @@ void checkOpacitySlider(MacApp* app, const std::wstring& path) {
     if (NSCursor.currentCursor != NSCursor.arrowCursor) throw std::runtime_error("opacity slider hover cursor");
     auto checkDrag = [&](int percent) {
         if (app->model->config.opacity != percent || loadConfigFile(path).opacity != 88 ||
-            app->model->view.pressedAction != Action::SetOpacity || !NSEqualRects(frame, app->cardPanel.frame))
+            app->model->view.press.action != Action::SetOpacity || !NSEqualRects(frame, app->cardPanel.frame))
             throw std::runtime_error("slider must update on press and drag without moving or saving");
     };
     [surface mouseDown:event(101, NSEventTypeLeftMouseDown)];

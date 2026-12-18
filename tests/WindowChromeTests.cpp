@@ -285,13 +285,13 @@ void windowChrome() {
     require(card.model.view.hoveredRow() == 0, "Compact hover highlights the account");
     for (auto target : {inlineRefresh, inlineTaskbar, inlineRefresh}) {
         hoverWithoutPopup(popup.hwnd, target);
-        require(card.model.view.hoveredRow() == -1 && card.model.view.hoveredAction == card.hit(target).action,
+        require(card.model.view.hoveredRow() == -1 && card.model.view.hover.action == card.hit(target).action,
                 "Compact control hover clears the account highlight");
     }
     card.model.options.isolated = false;
     SendMessageW(popup.hwnd, WM_LBUTTONDOWN, MK_LBUTTON, inlineRefresh);
     SendMessageW(popup.hwnd, WM_LBUTTONUP, 0, inlineRefresh);
-    require(card.model.view.hoveredAction == Action::Refresh && card.model.view.pressedAction == Action::Surface,
+    require(card.model.view.hover.action == Action::Refresh && card.model.view.press.action == Action::Surface,
             "refresh repaints the released control as hovered, not pressed");
     card.model.options.isolated = true;
     SendMessageW(popup.hwnd, WM_LBUTTONDBLCLK, MK_LBUTTON, inlineRefresh);
@@ -785,7 +785,7 @@ void windowChrome() {
         SendMessageW(strip, WM_MOUSEMOVE, 0, stripAt(51));
         across(stripAt(51), stripAt(52));
         require(card.flyoutOpen(), "a one DIP move between account slots still opens the flyout");
-        require(card.stripView.hoveredRow() == 1 && card.stripView.pressedAction == Action::Surface,
+        require(card.stripView.hoveredRow() == 1 && card.stripView.press.action == Action::Surface,
                 "release keeps the hover pill on the account under the pointer");
         SendMessageW(strip, WM_LBUTTONDOWN, MK_LBUTTON, stripAt(51));
         card.model.config.rows.front().quota.windows.front().usedPercent = 99;

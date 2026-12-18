@@ -94,10 +94,10 @@ void AppModel::updateUndoStatus() {
     if (!removedRows.empty()) {
         const auto& row = removedRows.back().row;
         const auto& email = row.quota.email;
-        view.status =
-            L"Removed " +
-            utf8ToWide(email.empty() ? providerName(row.account.provider) : email.substr(0, email.find('@'))) +
-            L".";
+        view.status = L"Removed " +
+                      utf8ToWide(email.empty() ? providerLabel(row.account.provider).name
+                                               : email.substr(0, email.find('@'))) +
+                      L".";
     }
 }
 

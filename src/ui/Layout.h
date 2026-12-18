@@ -194,10 +194,9 @@ struct View {
     bool barFlyout = false;
     Face face = Face::Gadget;
     bool light = false, signingIn = false, hovered = false;
-    Action hoveredAction = Action::Surface, pressedAction = Action::Surface;
-    int hoveredIndex = -1, pressedIndex = -1;
+    Hit hover, press, focus;
 
-    int hoveredRow() const { return face == Face::Gadget && hoveredAction == Action::Detail ? hoveredIndex : -1; }
+    int hoveredRow() const { return face == Face::Gadget && hover.action == Action::Detail ? hover.index : -1; }
 
     // Return whether paint state changed. Only the opacity slider remains pressed outside its hit rectangle.
     bool setPointer(Hit target, Hit down = {});
@@ -209,7 +208,6 @@ struct View {
     std::optional<AccountSpec> resetting;
     size_t undoCount = 0;
     bool refreshing = false;
-    Hit focus{};
     bool manualUpdateFeedback = false;
     std::wstring status;
     std::wstring appUpdateStatus;
@@ -258,6 +256,17 @@ enum class Mark {
 };
 // Horizontal text placement within the item bounds. Clipping is independent of alignment.
 enum class Align { Left, Center, Right };
+
+// The same choice drives the Settings button, the native dispatchers and the progress label.
+struct ProviderControl {
+    Action action;
+    Mark mark;
+    colors::Pair tier;
+    const wchar_t *add, *present, *pending;
+};
+
+const ProviderControl& providerControl(ProviderKind);
+std::optional<ProviderKind> providerForAddAction(Action);
 
 // One ordered drawing command. Text is owned. size is the font size or stroke width in DIPs.
 struct Item {
@@ -382,8 +391,6 @@ Layout makeSettingsLayout(const AppConfig&, const View&);
 // Clamp Settings-local x to the track and round to the nearest whole percent.
 int opacityFromSliderDip(float dipX);
 
-Mark providerMark(ProviderKind provider);
-
 // Append in paint order. An Item reference expires on vector reallocation. Region tips remain borrowed.
 struct Builder {
     Layout out;
@@ -391,7 +398,7 @@ struct Builder {
 
     explicit Builder(bool light);
     Item& add(Mark mark, Rect rect, Ink ink = Ink::Primary, float radius = 0);
-    void box(Rect rect, Ink ink, float radius = 0);
+    Item& box(Rect rect, Ink ink, float radius = 0);
     Item& text(Rect rect, std::wstring_view value, float size = 12, Ink ink = Ink::Primary, bool bold = false,
                Align align = Align::Left);
     Item& detailText(Rect rect, std::wstring_view value, float size, bool warning);

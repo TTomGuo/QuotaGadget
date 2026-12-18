@@ -52,9 +52,9 @@ void executeTask(AddAccountResult& task, CancelToken stop) {
 }
 
 void executeTask(DiscoverResult& task, CancelToken stop) {
-    for (const auto provider : {ProviderKind::Codex, ProviderKind::Claude, ProviderKind::Antigravity}) {
+    for (const auto& provider : providerLabels) {
         if (stop.stop_requested()) break;
-        AccountSpec account{provider, defaultProfileDir(provider)};
+        AccountSpec account{provider.kind, defaultProfileDir(provider.kind)};
         if (canImport(account, stop)) task.found.push_back(std::move(account));
     }
 }

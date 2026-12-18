@@ -36,9 +36,10 @@ AccountSpec accountFrom(const Json& record) {
     const Json& kind = member(record, "provider", "Provider");
     const Json& dir = member(record, "profileDir", "ProfileDir");
     if (dir.kind != Json::String || dir.value.find('\0') != std::string::npos) bad();
-    for (ProviderKind provider : {ProviderKind::Codex, ProviderKind::Claude, ProviderKind::Antigravity}) {
-        if (kind.stringView() == providerKey(provider) || kind.stringView() == providerName(provider) ||
-            kind.number(-1) == static_cast<int>(provider))
+    const auto name = kind.stringView();
+    const auto id = kind.number(-1);
+    for (const auto& [provider, label, key] : providerLabels) {
+        if (name == key || name == label || id == static_cast<int>(provider))
             return {provider, utf8ToWide(dir.value)};
     }
     bad();
@@ -117,7 +118,7 @@ Json serializeConfigJson(const AppConfig& config) {
                 break;
             }
         }
-        item.setString("provider", providerKey(row.account.provider));
+        item.setString("provider", providerLabel(row.account.provider).key);
         item.setString("profileDir", wideToUtf8(row.account.profileDir));
         accounts.push(std::move(item));
     }

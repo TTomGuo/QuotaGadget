@@ -86,7 +86,6 @@ Layout cardLayout(const AppConfig& config, const View& state);
 // Move the task into shared storage. Utility work may post a completion but cannot mutate the model.
 - (void)startJob:(qg::WorkerResult)work;
 - (void)refresh:(BOOL)manual;
-- (void)add:(qg::ProviderKind)provider;
 - (void)scheduleAppUpdate;
 - (void)checkAppUpdate:(BOOL)manual;
 @end

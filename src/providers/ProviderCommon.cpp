@@ -82,9 +82,10 @@ std::wstring under(const wchar_t* key, std::wstring_view relative) {
 
 std::unique_lock<std::mutex> providerGate(ProviderKind provider, CancelToken stop) {
     // The stable ProviderKind ordinal selects the credential and tier-cache serialization domain.
-    static constinit std::mutex gates[3];
+    static constinit std::mutex gates[std::size(providerLabels)];
+    const auto index = providerIndex(provider);
     while (!stop.stop_requested()) {
-        std::unique_lock lock(gates[static_cast<size_t>(provider)], std::try_to_lock);
+        std::unique_lock lock(gates[index], std::try_to_lock);
         if (stop.stop_requested()) break;
         if (lock) return lock;
         if (stop.wait(25)) break;
