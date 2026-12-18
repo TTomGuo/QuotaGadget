@@ -31,6 +31,8 @@ struct GraphicsContext {
     HRESULT initDevice();
     // Invalidate dependent swap chains across surfaces without discarding independent text resources.
     void resetDevice();
+    // Use the same format and layout cache for geometry and paint.
+    DWRITE_TEXT_METRICS measureText(const Item&, float width = unboundedTextWidth);
 
     ComPtr<ID2D1Factory> factory;
     ComPtr<ID3D11Device> device;
@@ -50,8 +52,7 @@ public:
     Renderer& operator=(const Renderer&) = delete;
     // The target must come from the shared factory. The caller brackets draw with BeginDraw and EndDraw.
     HRESULT draw(ID2D1RenderTarget*, const Layout&);
-    // Uses the same DirectWrite format and layout cache as paint. Width includes trailing spaces when requested.
-    DWRITE_TEXT_METRICS measureText(const Item&, float width = unboundedTextWidth);
+
     // Release target references before resizing a swap chain or deleting a bound DC.
     void detach();
 

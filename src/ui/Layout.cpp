@@ -229,7 +229,8 @@ bool Layout::togglesOnDoubleClick(float x, float y, Face face) const {
 }
 
 Layout buildPopupMenuLayout(std::span<const MenuItem> items, bool light, float scale, int active,
-                            TextMeasureFn measure) {
+                            TextMeasureFn fn) {
+    TextMeasurer measure(fn);
     constexpr float padding = 5, rowHeight = 28, labelLeft = 30, labelRight = 14;
     constexpr float headerLeft = padding + 8, headerRowHeight = 21;
     constexpr float minWidth = 148, maxWidth = 440, detailGap = 14;
@@ -309,8 +310,8 @@ Layout buildPopupMenuLayout(std::span<const MenuItem> items, bool light, float s
     return std::move(menu.out);
 }
 
-Layout buildStatusLayout(std::wstring_view text, bool light, float maxWidth, float maxHeight,
-                         TextMeasureFn measure) {
+Layout buildStatusLayout(std::wstring_view text, bool light, float maxWidth, float maxHeight, TextMeasureFn fn) {
+    TextMeasurer measure(fn);
     constexpr float inset = 10, padding = 6, radius = 9;
     constexpr float minWidth = 44, widthCap = 320, minLineWidth = 1, measureSlack = 2;
     constexpr float lineHeight = 18, titleSize = 12, bodySize = 11.5f;

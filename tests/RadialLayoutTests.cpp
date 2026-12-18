@@ -191,8 +191,7 @@ void savedResetExpiryTests() {
         const auto large = makeLayout(config, view);
         const auto& many = textItem(large, L"123456 resets");
         const auto& shortExpiry = textItem(large, L"exp. 9m");
-        require(measureGadgetText(many).width <= many.rect.w &&
-                    many.rect.x + many.rect.w + 4 <= shortExpiry.rect.x &&
+        require(TextMeasurer{}(many).width <= many.rect.w && many.rect.x + many.rect.w + 4 <= shortExpiry.rect.x &&
                     shortExpiry.rect.x + shortExpiry.rect.w == large.width - 12,
                 "a large count uses the space before a short right-aligned expiry");
         quota.savedResets = 2;
@@ -443,20 +442,21 @@ void renderedInkContrast(bool light) {
     Item probe;
     probe.text = L"wide label repeated twice";
     probe.wrap = true;
-    const auto narrowMetrics = renderer.measureText(probe, 50);
-    require(narrowMetrics.height > renderer.measureText(probe, 300).height, "measurement tracks wrap width");
+    const auto narrowMetrics = image.graphics->measureText(probe, 50);
+    require(narrowMetrics.height > image.graphics->measureText(probe, 300).height,
+            "measurement tracks wrap width");
     probe.wrap = false;
-    require(narrowMetrics.height > renderer.measureText(probe, 50).height,
+    require(narrowMetrics.height > image.graphics->measureText(probe, 50).height,
             "wrap flag invalidates same-width text");
     probe.wrap = true;
     for (int i = 1; i <= 512; ++i) {
         probe.size = static_cast<float>(8 + i % 80);
         probe.text = std::to_wstring(i);
-        renderer.measureText(probe, 50);
+        image.graphics->measureText(probe, 50);
     }
     probe.text = L"wide label repeated twice";
     probe.size = 12;
-    require(narrowMetrics.height == renderer.measureText(probe, 50).height,
+    require(narrowMetrics.height == image.graphics->measureText(probe, 50).height,
             "measurement survives font and layout churn");
     auto sample = [&](int x, int y) {
         const WICRect rect{x, y, 1, 1};
@@ -1117,8 +1117,8 @@ void geminiCompactTests() {
 void radialLayoutTests() {
 #ifdef _WIN32
     {
-        Renderer renderer;
-        requireLayoutTextFit([&](const Item& item) { return renderer.measureText(item).width; });
+        const auto graphics = GraphicsContext::acquire();
+        requireLayoutTextFit([&](const Item& item) { return graphics->measureText(item).width; });
     }
 #elif defined(__APPLE__)
     requireLayoutTextFit(macTextWidth);

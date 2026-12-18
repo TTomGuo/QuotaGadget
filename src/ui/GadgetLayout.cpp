@@ -139,6 +139,7 @@ struct PoolLimits {
 struct GadgetBuilder : Builder {
     const AppConfig& config;
     const View& view;
+    TextMeasurer measure;
 
     GadgetBuilder(const AppConfig& accounts, const View& state)
         : Builder(state.light), config(accounts), view(state) {
@@ -254,14 +255,14 @@ struct GadgetBuilder : Builder {
         auto& name = text({kCardPad, y, 0, kAccountHeaderHeight}, utf8ToWide(providerLabel(provider).name),
                           kValueSize, Ink::Primary, true);
         // Round measured bounds outwards. The email yields space to the provider name and capped tier.
-        name.rect.w = std::ceil(measureGadgetText(name).width);
+        name.rect.w = std::ceil(measure(name).width);
         const float emailX = name.rect.x + name.rect.w + kColumnGap;
         float emailRight = right;
         if (!quota.tier.empty()) {
             auto& tier = text({0, y, 0, kAccountHeaderHeight}, utf8ToWide(quota.tier), kAccountSize, Ink::Primary,
                               true, Align::Right);
             tier.rgb = providerControl(provider).tier(view.light);
-            tier.rect.w = std::min(tierLimit, std::ceil(measureGadgetText(tier).width));
+            tier.rect.w = std::min(tierLimit, std::ceil(measure(tier).width));
             tier.rect.x = right - tier.rect.w;
             emailRight = tier.rect.x - kColumnGap;
         }
@@ -280,7 +281,7 @@ struct GadgetBuilder : Builder {
             text({resetLabelX, y, right - resetLabelX, resetRowHeight}, count, kAccountSize, Ink::SecondaryText);
             if (const auto expiry = active.expiryText(view.now); !expiry.empty()) {
                 auto& detail = detailText({0, y, 0, resetRowHeight}, expiry, kAccountSize, active.expiringSoon);
-                detail.rect.w = std::min(expiryLimit, std::ceil(measureGadgetText(detail).width));
+                detail.rect.w = std::min(expiryLimit, std::ceil(measure(detail).width));
                 detail.rect.x = right - detail.rect.w;
                 out.items[countIndex].rect.w -= detail.rect.w + kColumnGap;
             }

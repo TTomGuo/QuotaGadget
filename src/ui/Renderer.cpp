@@ -537,16 +537,16 @@ void Renderer::detach() {
     state.reset();
 }
 
-DWRITE_TEXT_METRICS Renderer::measureText(const Item& item, float width) {
-    auto& shared = *graphics->resources;
-    shared.initializeText();
+DWRITE_TEXT_METRICS GraphicsContext::measureText(const Item& item, float width) {
+    resources->initializeText();
     DWRITE_TEXT_METRICS metrics{};
-    check(shared.textLayout(item, width, 65536.0f)->GetMetrics(&metrics));
+    check(resources->textLayout(item, width, 65536.0f)->GetMetrics(&metrics));
     return metrics;
 }
 
-TextExtent measureGadgetText(const Item& item, float width) {
-    const auto metrics = Renderer{}.measureText(item, width);
+TextExtent TextMeasurer::native(const Item& item, float width) {
+    if (!graphics) graphics = GraphicsContext::acquire();
+    const auto metrics = graphics->measureText(item, width);
     return {metrics.widthIncludingTrailingWhitespace, metrics.height};
 }
 

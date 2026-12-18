@@ -5,6 +5,7 @@
 #include "core/Config.h"
 #include "Reorder.h"
 #include <algorithm>
+#include <memory>
 #include <span>
 
 namespace qg {
@@ -447,15 +448,30 @@ struct TextExtent {
     float width, height;
 };
 
-// Measure using the drawing backend and its font, wrapping and width constraints.
-TextExtent measureGadgetText(const Item&, float width = unboundedTextWidth);
 // A synchronous borrowed callback lets tests substitute deterministic font metrics.
 using TextMeasureFn = TextExtent (*)(const Item&, float width);
+
+// Keep native text resources alive for one layout, even before a surface has been attached.
+class TextMeasurer {
+#ifdef _WIN32
+    std::shared_ptr<struct GraphicsContext> graphics;
+#endif
+    TextMeasureFn substitute;
+    TextExtent native(const Item&, float width);
+
+public:
+    explicit TextMeasurer(TextMeasureFn fn = nullptr) : substitute(fn) {}
+
+    TextExtent operator()(const Item& item, float width = unboundedTextWidth) {
+        return substitute ? substitute(item, width) : native(item, width);
+    }
+};
+
 // scale is positive pixels per DIP. active is a menu index or -1. Preserve one region per source row.
 Layout buildPopupMenuLayout(std::span<const MenuItem> items, bool light, float scale, int active = -1,
-                            TextMeasureFn measure = measureGadgetText);
+                            TextMeasureFn measure = nullptr);
 // Clamp to the host bounds and omit any trailing line that would be only partly visible.
 Layout buildStatusLayout(std::wstring_view text, bool light, float maxWidth, float maxHeight,
-                         TextMeasureFn measure = measureGadgetText);
+                         TextMeasureFn measure = nullptr);
 
 } // namespace qg

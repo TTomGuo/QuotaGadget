@@ -278,7 +278,7 @@ void drawArc(CGContextRef context, const Item& item, bool light) {
 
 } // namespace
 
-TextExtent measureGadgetText(const Item& item, float width) {
+TextExtent TextMeasurer::native(const Item& item, float width) {
     auto text = attributed(item);
     auto setter = owned(CTFramesetterCreateWithAttributedString((__bridge CFAttributedStringRef)text));
     const auto size = frameSize(setter.get(), width);
