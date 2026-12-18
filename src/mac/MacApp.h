@@ -5,16 +5,6 @@
 #import <AppKit/AppKit.h>
 #include "NativeString.h"
 #include "ui/AppModel.h"
-#include "platform/Handles.h"
-#include <memory>
-
-// The delegate and both dispatch blocks share this allocation. The token borrows cancel until work returns.
-struct MacJob {
-    qg::WorkerResult result;
-    qg::CancelSource cancel;
-
-    explicit MacJob(qg::WorkerResult work) : result(std::move(work)) {}
-};
 
 @class MacApp;
 
@@ -61,7 +51,7 @@ Layout cardLayout(const AppConfig& config, const View& state);
     // Preferred and clamped top-left positions in unflipped AppKit screen points.
     std::optional<NSPoint> anchorTopLeft, placedTopLeft;
     qg::Layout layout, menuLayout, statusLayout;
-    std::vector<std::shared_ptr<MacJob>> jobs;
+    qg::WorkerQueue jobs;
     bool closing;
     NSStatusItem* statusItem;
     GadgetView* card;

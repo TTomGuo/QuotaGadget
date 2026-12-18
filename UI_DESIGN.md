@@ -123,6 +123,8 @@ The header darkens the Light failed and stale tokens to `#af1b38` and `#984307`,
 
 [Direct2D](src/ui/Renderer.cpp) and [Core Graphics](src/mac/RendererMac.mm) use the Claude silhouette as a mask for `#893116` / `#ffc7a3` (8.01 / 11.69 on the Windows Normal reference glass). Both draw the Antigravity gradient and apply a 40% black / white tint through its alpha mask. The [native tests](tests/RadialLayoutTests.cpp) check these marks on the status strip and on raised Settings rows. The pixel minima above are Windows measurements.
 
+At 2× scale the star needs at least two warm pixels on the left and two cool pixels on the right, each with at least 246/255 coverage and 4.5:1 contrast against its local background. A flat fill and a flat core with a colored fringe must both fail.
+
 ### Quota scale
 
 Clamp the remaining fraction to [0, 1]. Interpolate **each sRGB byte** between adjacent stops and round with `std::lround`.

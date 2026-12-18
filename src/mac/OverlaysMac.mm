@@ -89,8 +89,7 @@ NSPoint menuOrigin(NSPoint anchor, NSRect work, const Layout& menu, NSWindow* co
 }
 
 - (BOOL)fetchingRow:(const AccountRow*)row {
-    return row &&
-           std::ranges::any_of(jobs, [&](const auto& job) { return isFetchFor(job->result, row->account); });
+    return row && jobs.fetching(row->account);
 }
 
 - (void)showStatus:(std::wstring_view)message {

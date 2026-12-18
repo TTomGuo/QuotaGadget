@@ -5,12 +5,9 @@
 #include "core/Types.h"
 #include "platform/Handles.h"
 #include "providers/AppUpdater.h"
-#include <variant>
-
-#ifdef _WIN32
 #include <list>
 #include <optional>
-#endif
+#include <variant>
 
 namespace qg {
 
@@ -63,19 +60,26 @@ bool isFetchFor(const WorkerResult& pending, const AccountSpec& account) noexcep
 // Coalesce by account. A manual request during an automatic fetch schedules one manual follow-up.
 bool mergeRefresh(WorkerResult&, const AccountSpec&, bool manual);
 
-#ifdef _WIN32
-// Win32 message-thread owner. List nodes stay at fixed addresses until the corresponding thread exits.
+// UI-thread owner. A node stays at a fixed address until its native completion reaches finish.
 class WorkerQueue {
 public:
-    // LPARAM is an opaque node address. Deliver it to finish on the owning message thread.
-    static constexpr UINT finishedMessage = WM_APP + 1;
+    struct Job;
     WorkerQueue();
     ~WorkerQueue();
     WorkerQueue(const WorkerQueue&) = delete;
     WorkerQueue& operator=(const WorkerQueue&) = delete;
 
-    // Move the task into the queue before launch. Keep the target HWND available for completion delivery.
+#ifdef _WIN32
+    // Keep the target HWND available until the queue drains. LPARAM is the opaque Job pointer.
+    static constexpr UINT finishedMessage = WM_APP + 1;
     void start(HWND window, WorkerResult task);
+#else
+    // Both dispatch blocks retain the owner. Schedule finish on the main queue after execute returns.
+    Job* start(WorkerResult task);
+#endif
+    static void execute(Job*) noexcept;
+    std::optional<WorkerResult> finish(Job* completed);
+
     bool mergeRefresh(const AccountSpec& account, bool manual);
     bool fetching() const;
     bool fetching(const AccountSpec& account) const;
@@ -85,14 +89,9 @@ public:
     // Cancellation is cooperative. Both methods leave the nodes and their handles alive until join.
     void cancelSignIn() noexcept;
     void cancelAll() noexcept;
-    // Unknown addresses are ignored. Join and remove a matched node before returning its owned result.
-    std::optional<WorkerResult> finish(LPARAM message);
 
 private:
-    struct Job;
-    static DWORD WINAPI execute(LPVOID data) noexcept;
     std::list<Job> jobs;
 };
-#endif
 
 } // namespace qg

@@ -96,12 +96,12 @@ void pathContracts() {
 }
 
 #ifdef _WIN32
-LPARAM receiveWorkerMessage(HWND window) {
+WorkerQueue::Job* receiveWorkerMessage(HWND window) {
     const auto deadline = steadyMillis() + 5000;
     for (;;) {
         MSG message{};
         if (PeekMessageW(&message, window, WorkerQueue::finishedMessage, WorkerQueue::finishedMessage, PM_REMOVE))
-            return message.lParam;
+            return reinterpret_cast<WorkerQueue::Job*>(message.lParam);
         const auto now = steadyMillis();
         if (now >= deadline) throw std::runtime_error("Timed out waiting for typed worker");
         MsgWaitForMultipleObjects(0, nullptr, FALSE, static_cast<DWORD>(deadline - now), QS_POSTMESSAGE);
@@ -776,7 +776,7 @@ void typedWorker() {
     require(result && result->repeatManual && result->quota.error == "Invalid profile" && queue.empty() &&
                 !queue.fetching(invalid),
             "Finished fetch result lands in typed variant");
-    require(!queue.finish(0), "Unknown completion is ignored");
+    require(!queue.finish(nullptr), "Unknown completion is ignored");
 
     // Hold the sign-in gate so cancellation is tested while the task is pending.
     auto hold = providerGate(ProviderKind::Codex, {});

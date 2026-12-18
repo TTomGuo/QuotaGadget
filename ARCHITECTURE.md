@@ -88,24 +88,24 @@ stateDiagram-v2
 
 ## Ownership and cancellation
 
-Only the UI thread edits the model, the job collection, native window state and retained layouts. [Workers](src/ui/Workers.cpp) dispatch a fixed `WorkerResult` variant for fetch, add, discovery, update or reset.
+Only the UI thread edits the model, the job collection, native window state and retained layouts. Both hosts use [WorkerQueue](src/ui/Workers.cpp) to own stable list nodes, merge refreshes and mark cancelled sign-ins at handoff. Each node holds a fixed `WorkerResult` variant for fetch, add, discovery, update or reset.
 The UI can inspect the stable tag and immutable fetch identity while the worker writes its result fields. Only the UI writes `repeatManual`. A worker never holds a pointer into the row vector.
 
 | Boundary | Lifetime and synchronization |
 | --- | --- |
 | Windows | `WorkerQueue` inserts a stable list node before `CreateThread`. A `KernelHandle` owns the thread. `PostMessageW` sends `finishedMessage` with the node address in `LPARAM`. `finish` validates membership, waits for exit, moves the payload and erases the node. Posting alone does not establish that the thread has exited. |
-| macOS | The delegate and both dispatch blocks retain a `std::shared_ptr<MacJob>`. The utility queue calls `executeWorkerTask` and schedules `finish:` on the main queue after writing the result. |
+| macOS | Both dispatch blocks retain the AppKit delegate, which owns the queue. The utility block calls `WorkerQueue::execute` before scheduling `finish:` on the main queue. Only that completion moves the result and erases the node. |
 | Cancellation | [CancelSource](src/platform/Handles.h) owns a sticky atomic flag and a manual-reset event on Windows or a wakeup pipe on macOS. `CancelToken` borrows them. A release store or exchange publishes cancellation, an acquire load observes it, and the signal wakes blocked waits. A default token cannot stop. |
 | Shutdown | Windows cancels first and keeps the completion HWND alive until the queue drains. Destruction also waits for remaining handles. AppKit returns `NSTerminateLater` while jobs remain and replies after the last completion. Closing hosts discard results. |
 | Test-only threads | [ProviderTestsWin.cpp](tests/ProviderTestsWin.cpp) uses `std::jthread` for login cancellation. The opt-in [Windows input test](tests/Tests.cpp) gives its tray and foreground peer separate threads. Production jobs use the native mechanisms above. |
 
-One non-recursive `providerGate` per `ProviderKind` serializes import probes, login and quota requests across accounts. Codex reset redemption takes the same gate. Distinct providers can progress concurrently.
+One non-recursive mutex per `ProviderKind` serializes import probes, login and quota requests across accounts. `providerGate` retries a busy mutex after a cancellable 25 ms wait. Codex reset redemption takes the same gate. Distinct providers can progress concurrently.
 `localEmail` acquires no gate. Codex duplicate checks and the email fallback after a failed fetch read identity outside the gate. These reads supply display and matching hints only.
 
 Cancellation is cooperative, so a result may arrive after a stop request. At handoff the host treats a stopped sign-in as cancelled even if the worker reported success.
 If a worker throws, both hosts keep its current payload for completion. Discovery can return accounts found before the exception.
 
-The [process contract](src/platform/Process.h) defaults to 90 seconds for usage and 600 seconds for login. A supplied monotonic deadline overrides those defaults. Codex app-server RPC uses 20 seconds. Partial lines survive reads, and one matching initialization reply permits exactly one follow-up request.
+The [process contract](src/platform/Process.h) defaults to 90 seconds for usage and 600 seconds for login. A supplied monotonic deadline overrides those defaults. Codex app-server RPC uses 20 seconds. Both hosts cap pending stdout at 4 MiB and discard ordinary login output. RPC keeps the incomplete line between reads and scans only the new bytes for delimiters. One matching initialization reply permits exactly one follow-up request.
 
 ## Native presentation
 
@@ -124,7 +124,7 @@ The per-user installation target is `%LOCALAPPDATA%\Programs\QuotaGadget\QuotaGa
 - [PopupHost](src/ui/Overlays.cpp) stores the borrowed derived object in `GWLP_USERDATA` at `WM_NCCREATE`. External `WM_NCDESTROY` detaches the surface and clears the C++ window state. During C++ destruction the derived handler is already gone, so the base clears `GWLP_USERDATA` **before** `DestroyWindow` can reenter the procedure. Status banners pass through hits.
 - A Quick Menu requests foreground and capture. [Background capture](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setcapture) can miss outside clicks. The menu also forwards captured outside presses or the next activation HWND to the owner. If foreground lags, it requests a temporary [Escape hotkey](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-registerhotkey) until activation or close. Another registration can prevent this shortcut. Escape restores focus to the visible card if the hidden menu remains thread-active.
 - Left press starts a gesture only after `GetCapture` confirms ownership. A change of owner, a move without `MK_LBUTTON` or a lost capture cancels it. A strip drag ignores only the synchronous `WM_CANCELMODE` sent while hiding its own foreground flyout. A later cancellation still ends the drag. On `WM_CAPTURECHANGED`, the menu hides and the card or strip cancels its gesture.
-- [Renderer](src/ui/Renderer.cpp) shares DirectWrite formats, text layouts, geometry and icon sources. Target-specific brushes and bitmaps must be detached before resizing. A weak lookup lets the final renderer release shared resources before COM teardown.
+- [Renderer](src/ui/Renderer.cpp) shares DirectWrite formats, text layouts, geometry and icon sources. Each layout pass holds a lazy graphics reference across all its measurements. Target-specific brushes and bitmaps must be detached before resizing. The weak lookup lets the last owner release shared resources before COM teardown.
 - [Surface](src/ui/Surface.cpp) normally presents premultiplied BGRA via Direct2D, a D3D11 WARP device, a DXGI swap chain and DirectComposition. A layered window uses a top-down DIB, a Direct2D DC target and `UpdateLayeredWindow`. The strip forces that path. An unchanged frame can be reused at the same size and DPI unless a commit is requested or the swap chain is stale.
 - `Surface::paint` makes at most two attempts. On the composition path, `D2DERR_RECREATE_TARGET`, `DXGI_ERROR_DEVICE_RESET` and `DXGI_ERROR_DEVICE_REMOVED` reset the shared device and advance its generation. Other failures in the composition loop switch that window to layered presentation. A failed `GraphicsContext::initDevice` also resets the shared device. A layered paint failure releases only local resources.
 
@@ -153,7 +153,9 @@ Treat the data root as private. Cached account details are readable JSON, and an
 Both JSON files use `writeFileAtomic`. Each save writes a fresh sibling, flushes its contents, then publishes by rename.
 Windows uses `CREATE_NEW`, checks the byte count, calls `FlushFileBuffers`, closes the handle and calls `MoveFileExW` with replacement and write-through flags.
 [PlatformMac.mm](src/mac/PlatformMac.mm) holds the parent directory descriptor through `openat`, `fsync` and `renameat`. A failed publication cleans up the private temporary file.
-Each file has its own commit point. A settings write can succeed even if a subsequent cache write fails. The retained settings JSON advances after publication. A concurrent settings save during a slider drag writes the last committed opacity.
+Each file has its own commit point. A settings write can succeed even if a subsequent cache write fails. The retained settings JSON advances after publication. Each loaded row shares its immutable account record with the input document, keeping unknown fields through reorder, removal and Undo. A later save can therefore retain both the original input and latest published document. A concurrent settings save during a slider drag writes the last committed opacity.
+
+`DisplayStyle` selects Normal, Compact or Taskbar. The JSON keys keep their existing spellings. On load, `taskbar` wins over `collapsed`, which falls back to the legacy `compact` flag.
 
 ### Provider inputs
 

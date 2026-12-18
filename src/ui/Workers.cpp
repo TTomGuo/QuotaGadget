@@ -1,5 +1,5 @@
-// ui — Execute provider tasks and transfer finished Win32 jobs back to their owner.
-// Workers never mutate the model. The message thread joins before it moves results or frees a job.
+// ui — Execute provider tasks and transfer finished jobs back to their owner.
+// Workers never mutate the model. Only the UI thread can move results or free a job.
 
 #include "Workers.h"
 #include "providers/ProviderCommon.h"
@@ -83,44 +83,57 @@ bool mergeRefresh(WorkerResult& pending, const AccountSpec& account, bool manual
     return true;
 }
 
-#ifdef _WIN32
 struct WorkerQueue::Job {
-    HWND window;
     WorkerResult payload;
     CancelSource cancellation;
+
+    explicit Job(WorkerResult&& work) : payload(std::move(work)) {}
+#ifdef _WIN32
+    HWND window{};
     KernelHandle thread;
 
-    Job(HWND target, WorkerResult&& work) : window(target), payload(std::move(work)) {}
+    static DWORD WINAPI run(LPVOID data) noexcept {
+        auto* job = static_cast<Job*>(data);
+        execute(job);
+        PostMessageW(job->window, finishedMessage, 0, reinterpret_cast<LPARAM>(job));
+        return 0;
+    }
+#endif
 };
 
 WorkerQueue::WorkerQueue() = default;
 
 WorkerQueue::~WorkerQueue() {
     cancelAll();
+#ifdef _WIN32
     // Each token borrows its node. The list and cancellation handles must outlive every worker.
     for (const auto& job : jobs)
         WaitForSingleObject(job.thread.value, INFINITE);
+#endif
 }
 
+#ifdef _WIN32
 void WorkerQueue::start(HWND window, WorkerResult task) {
-    auto& job = jobs.emplace_back(window, std::move(task));
-    job.thread.value = CreateThread(nullptr, 0, execute, &job, 0, nullptr);
+    auto& job = jobs.emplace_back(std::move(task));
+    job.window = window;
+    job.thread.value = CreateThread(nullptr, 0, Job::run, &job, 0, nullptr);
     if (!job.thread) {
         jobs.pop_back();
         fail("Could not start the worker thread");
     }
 }
+#else
+WorkerQueue::Job* WorkerQueue::start(WorkerResult task) {
+    return &jobs.emplace_back(std::move(task));
+}
+#endif
 
-DWORD WINAPI WorkerQueue::execute(LPVOID data) noexcept {
-    auto& job = *static_cast<Job*>(data);
-    const auto stop = job.cancellation.token();
+void WorkerQueue::execute(Job* job) noexcept {
     try {
-        executeWorkerTask(job.payload, stop);
+        executeWorkerTask(job->payload, job->cancellation.token());
     } catch (...) {
         // Complete with the current payload. Discovery can retain accounts found before the exception.
     }
-    PostMessageW(job.window, finishedMessage, 0, reinterpret_cast<LPARAM>(&job));
-    return 0;
 }
 
 bool WorkerQueue::mergeRefresh(const AccountSpec& account, bool manual) {
@@ -149,18 +162,18 @@ void WorkerQueue::cancelAll() noexcept {
         job.cancellation.requestStop();
 }
 
-std::optional<WorkerResult> WorkerQueue::finish(LPARAM message) {
-    const auto job = std::ranges::find_if(
-        jobs, [&](const auto& candidate) { return &candidate == reinterpret_cast<Job*>(message); });
+std::optional<WorkerResult> WorkerQueue::finish(Job* completed) {
+    const auto job = std::ranges::find_if(jobs, [&](const auto& candidate) { return &candidate == completed; });
     if (job == jobs.end()) return std::nullopt;
+#ifdef _WIN32
     // Posting may precede thread exit. The wait publishes all result writes before move and destruction.
     WaitForSingleObject(job->thread.value, INFINITE);
+#endif
     if (auto* add = std::get_if<AddAccountResult>(&job->payload))
         add->cancelled = job->cancellation.token().stop_requested();
     std::optional<WorkerResult> result(std::in_place, std::move(job->payload));
     jobs.erase(job);
     return result;
 }
-#endif
 
 } // namespace qg

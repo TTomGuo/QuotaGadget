@@ -771,13 +771,11 @@ void checkResetMenu() {
         checkClosed(L"Saved resets are unavailable in isolated mode.");
         for (const auto action : {Action::UseReset, Action::ConfirmReset}) {
             auto menu = action == Action::UseReset ? open() : confirmMenu();
-            auto fetch = std::make_shared<MacJob>(FetchResult{target.account, app->model->home, false, false, {}});
-            app->jobs.push_back(fetch);
+            auto* fetch = app->jobs.start(FetchResult{target.account, app->model->home, false, false, {}});
             click(menu, actionPoint(app->menuLayout, action));
-            require(app->jobs.size() == 1 && app->jobs.back() == fetch &&
-                        !std::get<FetchResult>(fetch->result).repeatManual,
+            const auto result = app->jobs.finish(fetch);
+            require(result && app->jobs.empty() && !std::get<FetchResult>(*result).repeatManual,
                     "racing reset does not change the queued fetch or start work");
-            app->jobs.pop_back();
             checkClosed(L"Still refreshing — try again in a moment.");
         }
     }
@@ -846,6 +844,19 @@ void checkCardPixels() {
 } // namespace
 
 void macPresentationTests() {
+    // Simulate utility completions reaching the main queue out of submission order.
+    WorkerQueue queue;
+    const AccountSpec account{ProviderKind::Codex, {}};
+    auto* fetch = queue.start(FetchResult{account, {}, false, false, {}});
+    auto* signIn = queue.start(AddAccountResult{account, {}, false, {}, true, false, {}});
+    queue.cancelSignIn();
+    const auto added = queue.finish(signIn);
+    require(added && std::get<AddAccountResult>(*added).cancelled && queue.fetching(account) &&
+                queue.mergeRefresh(account, true),
+            "cancellation at handoff wins over a completed sign-in without losing an unrelated fetch");
+    const auto fetched = queue.finish(fetch);
+    require(fetched && std::get<FetchResult>(*fetched).repeatManual && queue.empty(),
+            "pending automatic fetch keeps its manual follow-up across other completions");
     testMacRenderer();
     checkCardPixels();
     const AppConfig config;

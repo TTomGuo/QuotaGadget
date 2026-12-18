@@ -109,9 +109,7 @@ using namespace qg;
     auto advanceFrame = ^(NSTimer* sourceTimer) {
         bool moving = self->model->view.reorder.advance(steadyMillis());
         bool spinning = self->model->view.resetting || self->model->view.signingIn ||
-                        self->model->view.updatingApp || std::ranges::any_of(self->jobs, [](const auto& job) {
-                            return std::holds_alternative<FetchResult>(job->result);
-                        });
+                        self->model->view.updatingApp || self->jobs.fetching();
         self->model->view.spin = spinning ? std::fmod(self->model->view.spin + 12.f, 360.f) : 0;
         if (!moving && !spinning) {
             [sourceTimer invalidate];
@@ -189,8 +187,7 @@ using namespace qg;
     state.maxWidth = std::max(95., work.size.width - 32);
     state.maxHeight = std::max(94., work.size.height - 62);
     state.now = nowEpochSeconds();
-    state.refreshing = std::ranges::any_of(
-        jobs, [](const auto& job) { return std::holds_alternative<FetchResult>(job->result); });
+    state.refreshing = jobs.fetching();
     auto appearance = [NSApp.effectiveAppearance
         bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]];
     state.light = config.lightTheme([appearance isEqualToString:NSAppearanceNameAqua]);
@@ -329,8 +326,7 @@ using namespace qg;
         [self refresh:YES];
         break;
     case Action::Cancel:
-        for (const auto& j : jobs)
-            if (std::holds_alternative<AddAccountResult>(j->result)) j->cancel.requestStop();
+        jobs.cancelSignIn();
         model->view.status = L"Cancelling sign-in…";
         break;
     case Action::ToggleStartup:
@@ -373,8 +369,7 @@ using namespace qg;
     [timer invalidate];
     [appUpdateTimer invalidate];
     [animation invalidate];
-    for (const auto& job : jobs)
-        job->cancel.requestStop();
+    jobs.cancelAll();
     // Defer AppKit teardown until the last main-queue completion replies to the termination request.
     return jobs.empty() ? NSTerminateNow : NSTerminateLater;
 }
@@ -393,8 +388,7 @@ using namespace qg;
 
 - (void)fetch:(const AccountSpec&)account manual:(BOOL)manual {
     if (model->options.isolated || closing || model->view.resetting == account) return;
-    for (const auto& job : jobs)
-        if (mergeRefresh(job->result, account, manual)) return;
+    if (jobs.mergeRefresh(account, manual)) return;
     [self startJob:FetchResult{account, model->home, static_cast<bool>(manual), false, {}}];
 }
 
@@ -419,15 +413,14 @@ using namespace qg;
     [self scheduleAppUpdate];
 }
 
-- (void)finish:(const std::shared_ptr<MacJob>&)job {
-    std::erase(jobs, job);
+- (void)finish:(WorkerQueue::Job*)job {
+    auto result = jobs.finish(job);
+    if (!result) return;
     if (closing) {
         if (jobs.empty()) [NSApp replyToApplicationShouldTerminate:YES];
         return;
     }
-    if (auto* add = std::get_if<AddAccountResult>(&job->result))
-        add->cancelled = job->cancel.token().stop_requested();
-    const auto effects = model->acceptWorkerResult(job->result, nowEpochSeconds());
+    const auto effects = model->acceptWorkerResult(*result, nowEpochSeconds());
     if (effects.relaunch) {
         if (model->view.face == Face::Settings && model->view.manualUpdateFeedback) {
             [self arrange];
@@ -451,24 +444,19 @@ using namespace qg;
         }
         model->view.appUpdateStatus = L"Updated · Reopen app";
     }
-    if (std::holds_alternative<AppUpdateTaskResult>(job->result)) [self scheduleAppUpdate];
+    if (std::holds_alternative<AppUpdateTaskResult>(*result)) [self scheduleAppUpdate];
     for (const auto& account : effects.fetch)
         [self fetch:account manual:effects.manual];
     [self arrange];
-    if (std::holds_alternative<ConsumeResetTask>(job->result)) [self showStatus:model->view.status];
+    if (std::holds_alternative<ConsumeResetTask>(*result)) [self showStatus:model->view.status];
 }
 
 - (void)startJob:(WorkerResult)work {
-    // Both blocks retain the job. Only dispatch to the main queue after completing all result writes.
-    auto job = std::make_shared<MacJob>(std::move(work));
-    jobs.push_back(job);
+    // Both blocks retain self and its queue. Only the main-queue completion removes this node.
+    auto* job = jobs.start(std::move(work));
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
         @autoreleasepool {
-            try {
-                executeWorkerTask(job->result, job->cancel.token());
-            } catch (...) {
-                // Complete with the current payload. Discovery can retain accounts found before the exception.
-            }
+            WorkerQueue::execute(job);
         }
         dispatch_async(dispatch_get_main_queue(), ^{
             [self finish:job];

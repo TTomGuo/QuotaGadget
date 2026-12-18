@@ -511,7 +511,7 @@ void GadgetWindow::checkAppUpdate(bool manual) {
 }
 
 void GadgetWindow::done(LPARAM message) {
-    auto result = jobs.finish(message);
+    auto result = jobs.finish(reinterpret_cast<WorkerQueue::Job*>(message));
     if (!result) return;
     if (closing) {
         if (jobs.empty()) DestroyWindow(hwnd);
