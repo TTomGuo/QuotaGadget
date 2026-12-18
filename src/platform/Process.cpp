@@ -74,8 +74,8 @@ bool sendLine(HANDLE pipe, std::string line) {
     line.push_back('\n');
     DWORD sent{};
     // Each request fits the requested pipe capacity and follows the previous reply.
-    return line.size() <= 65536 && WriteFile(pipe, line.data(), static_cast<DWORD>(line.size()), &sent, nullptr) &&
-           sent == line.size();
+    return line.size() <= RpcHandshake::lineCapacity &&
+           WriteFile(pipe, line.data(), static_cast<DWORD>(line.size()), &sent, nullptr) && sent == line.size();
 }
 } // namespace
 
@@ -98,8 +98,9 @@ std::optional<std::string> runHiddenProcess(const std::wstring& cli, ProcessMode
     KernelHandle in, writer, reader, out,
         errors(CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &attrs, OPEN_EXISTING, 0,
                            nullptr));
-    if (errors.value == INVALID_HANDLE_VALUE || !CreatePipe(&in.value, &writer.value, &attrs, 65536) ||
-        !CreatePipe(&reader.value, &out.value, &attrs, 65536) ||
+    if (errors.value == INVALID_HANDLE_VALUE ||
+        !CreatePipe(&in.value, &writer.value, &attrs, RpcHandshake::lineCapacity) ||
+        !CreatePipe(&reader.value, &out.value, &attrs, RpcHandshake::lineCapacity) ||
         !SetHandleInformation(writer.value, HANDLE_FLAG_INHERIT, 0) ||
         !SetHandleInformation(reader.value, HANDLE_FLAG_INHERIT, 0))
         return std::nullopt;
@@ -142,8 +143,8 @@ std::optional<std::string> runHiddenProcess(const std::wstring& cli, ProcessMode
     } else
         writer.close();
 
-    std::string buffer;
-    int expected = 1;
+    ProcessOutput output{mode, rpc};
+    const auto send = [&](std::string line) { return sendLine(writer.value, std::move(line)); };
     if (!deadline) {
         const auto seconds = mode == ProcessMode::Usage ? 90 : 600;
         deadline = steadyMillis() + static_cast<uint64_t>(seconds) * 1000;
@@ -160,16 +161,8 @@ std::optional<std::string> runHiddenProcess(const std::wstring& cli, ProcessMode
             if (!ReadFile(reader.value, bytes, (std::min)(available, static_cast<DWORD>(sizeof(bytes))), &n,
                           nullptr))
                 return std::nullopt;
-            if (rpc || mode == ProcessMode::Usage) {
-                if (buffer.size() + n > 4u * 1024 * 1024) return std::nullopt;
-                buffer.append(bytes, n);
-            }
-            if (rpc) {
-                const auto send = [&](std::string line) { return sendLine(writer.value, std::move(line)); };
-                std::optional<std::string> result;
-                if (!rpc->consume(buffer, expected, cwd, send, result)) return {};
-                if (result) return result;
-            }
+            if (!output.consume({bytes, n}, cwd, send)) return {};
+            if (output.result) return std::move(output.result);
             continue;
         }
         const HANDLE events[]{process.value, stop.event()};
@@ -180,7 +173,7 @@ std::optional<std::string> runHiddenProcess(const std::wstring& cli, ProcessMode
             if (PeekNamedPipe(reader.value, nullptr, 0, nullptr, &available, nullptr) && available) continue;
             DWORD code{};
             if (rpc || !GetExitCodeProcess(process.value, &code) || code != 0) return std::nullopt;
-            return buffer;
+            return std::move(output.bytes);
         }
     }
     return std::nullopt;

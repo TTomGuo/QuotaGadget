@@ -20,16 +20,29 @@ enum class ProcessMode { Usage, Login };
 // One initialization reply (ID 1) authorizes one follow-up (ID 2). initial and the callable captures
 // must survive the synchronous run. A missing next request aborts the protocol.
 struct RpcHandshake {
+    static constexpr unsigned lineCapacity = 65536; // Includes the terminating newline.
     std::string_view initial;
     std::function<std::optional<std::string>(const Json& result, const std::wstring& cwd)> next;
+};
 
-    // Start expected at 1. Keep partial lines in bytes across calls and ignore unrelated notifications.
+// Both hosts drain stdout in chunks. For RPC, keep only the incomplete line across reads.
+struct ProcessOutput {
+    ProcessMode mode;
+    const RpcHandshake* rpc;
+    std::string bytes{};
+    int expected = 1;
+    std::optional<std::string> result{};
+
     // False aborts the exchange. True with no result means more input is needed.
-    template <class Send>
-    bool consume(std::string& bytes, int& expected, const std::wstring& cwd, Send send,
-                 std::optional<std::string>& result) const {
+    template <class Send> bool consume(std::string_view chunk, const std::wstring& cwd, Send send) {
+        if (!rpc && mode == ProcessMode::Login) return true;
+        const auto previous = bytes.size();
+        if (chunk.size() > 4u * 1024 * 1024 - previous) return false;
+        bytes += chunk;
+        if (!rpc) return true;
+        // The previous fragment contained no newline. Search only the newly arrived suffix.
         size_t begin = 0;
-        for (auto end = bytes.find('\n'); end != bytes.npos; end = bytes.find('\n', begin)) {
+        for (auto end = bytes.find('\n', previous); end != bytes.npos; end = bytes.find('\n', begin)) {
             const auto line = std::string_view(bytes).substr(begin, end - begin);
             begin = end + 1;
             Json reply;
@@ -45,11 +58,12 @@ struct RpcHandshake {
                 result = answer.dump();
                 return true;
             }
-            auto request = next(answer, cwd);
-            if (!request || request->size() >= 65536 || !send(std::move(*request))) return false;
+            auto request = rpc->next(answer, cwd);
+            if (!request || request->size() >= RpcHandshake::lineCapacity || !send(std::move(*request)))
+                return false;
             expected = 2;
         }
-        bytes.erase(0, begin);
+        if (begin) bytes.erase(0, begin);
         return true;
     }
 };

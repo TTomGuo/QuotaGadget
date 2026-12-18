@@ -113,25 +113,36 @@ LPARAM receiveWorkerMessage(HWND window) {
 
 void rpcFraming() {
     RpcHandshake rpc{"hello", [](const Json&, const std::wstring&) { return "request"; }};
-    int expected = 1, sent = 0;
-    std::optional<std::string> result;
-    std::string bytes = "not JSON\n{\"id\":2,\"result\":{}}\n{\"id\":1,";
-    const auto consume = [&] {
-        return rpc.consume(
-            bytes, expected, {},
-            [&](std::string line) {
-                ++sent;
-                return line == "request";
-            },
-            result);
+    int sent = 0;
+    const auto send = [&](std::string line) {
+        ++sent;
+        return line == "request";
     };
-    require(consume() && expected == 1 && !result && !sent && bytes == "{\"id\":1,",
+    ProcessOutput output{ProcessMode::Usage, &rpc};
+    const auto consume = [&](std::string_view chunk) { return output.consume(chunk, {}, send); };
+    require(consume("not JSON\n{\"id\":2,\"result\":{}}\n{\"id\":1,") && output.expected == 1 && !output.result &&
+                !sent && output.bytes == "{\"id\":1,",
             "retain only incomplete RPC line");
-    bytes += "\"result\":{}}\n{\"id\":1,\"result\":{}}\n{\"id\":2,\"method\":\"notice\"}\n";
-    require(consume() && expected == 2 && !result && sent == 1, "duplicate initialize cannot dispatch twice");
-    bytes = "{\"id\":2,\"result\":{\"ok\":true}}\n";
-    require(consume() && result == R"({"ok":true})" && sent == 1,
+    require(consume("\"result\":{}}\n{\"id\":1,\"result\":{}}\n{\"id\":2,\"method\":\"notice\"}\n") &&
+                output.expected == 2 && !output.result && sent == 1,
+            "duplicate initialize cannot dispatch twice");
+    require(consume("{\"id\":2,\"result\":{\"ok\":true}}\n") && output.result == R"({"ok":true})" && sent == 1,
             "only matching RPC result completes the request");
+    constexpr std::string_view wire = "{\"id\":1,\"result\":{}}\r\n{\"id\":2,\"result\":{\"name\":\"音🎵\"}}\n";
+    for (size_t split = 0; split < wire.size(); ++split) {
+        output = {ProcessMode::Usage, &rpc};
+        sent = 0;
+        require(consume(wire.substr(0, split)) && !output.result && consume(wire.substr(split)) &&
+                    output.result == R"({"name":"音🎵"})" && sent == 1,
+                "every split of a two-reply UTF-8 stream delivers the same result");
+    }
+    const std::string limit(4u * 1024 * 1024, 'x');
+    output = {ProcessMode::Usage, nullptr};
+    require(consume(limit) && !consume("x") && output.bytes == limit, "pending stdout is capped before appending");
+    output = {ProcessMode::Login, nullptr};
+    require(consume(limit) && consume("x") && output.bytes.empty(), "login stdout is drained without retention");
+    output = {ProcessMode::Usage, &rpc};
+    require(consume(limit) && !consume("\n"), "an unfinished RPC line must obey the same pending byte cap");
 }
 
 void jsonRoundTrip() {

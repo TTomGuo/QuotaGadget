@@ -165,14 +165,19 @@ std::optional<std::string> runHiddenProcess(const std::wstring& cli, ProcessMode
     child.pid = pid;
     input.closeEnd(0);
     output.closeEnd(1);
-    std::string outgoing, bytes;
-    if (rpc) {
-        if (rpc->initial.size() >= 65536) return {};
-        outgoing = rpc->initial;
+    std::string outgoing;
+    const auto queue = [&](std::string line) {
+        outgoing = std::move(line);
         outgoing += '\n';
+        return true;
+    };
+    if (rpc) {
+        if (rpc->initial.size() >= RpcHandshake::lineCapacity) return {};
+        queue(std::string(rpc->initial));
     } else
         input.closeEnd(1);
-    int expected = 1, status{};
+    ProcessOutput response{mode, rpc};
+    int status{};
     while (!stop.stop_requested()) {
         const auto now = steadyMillis();
         if (now >= deadline) return {};
@@ -198,20 +203,8 @@ std::optional<std::string> runHiddenProcess(const std::wstring& cli, ProcessMode
             if (n < 0 && errno != EAGAIN && errno != EINTR) return {};
             if (n == 0) output.closeEnd(0);
             if (n > 0) {
-                if (rpc || mode == ProcessMode::Usage) {
-                    bytes.append(chunk, static_cast<size_t>(n));
-                    if (bytes.size() > 4u * 1024 * 1024) return {};
-                }
-                if (rpc) {
-                    std::optional<std::string> result;
-                    const auto queue = [&](std::string line) {
-                        outgoing = std::move(line);
-                        outgoing += '\n';
-                        return true;
-                    };
-                    if (!rpc->consume(bytes, expected, cwd, queue, result)) return {};
-                    if (result) return result;
-                }
+                if (!response.consume({chunk, static_cast<size_t>(n)}, cwd, queue)) return {};
+                if (response.result) return std::move(response.result);
                 continue; // Drain pending output, even if the child already exited.
             }
         }
@@ -227,7 +220,7 @@ std::optional<std::string> runHiddenProcess(const std::wstring& cli, ProcessMode
             pollfd ready{output.end[0], POLLIN, 0};
             if (poll(&ready, 1, 0) > 0 && (ready.revents & POLLIN)) continue;
         }
-        return bytes;
+        return std::move(response.bytes);
     }
     return {};
 }
