@@ -115,6 +115,17 @@ void mixedWindowTests() {
                     label.rect.y == textItem(standard, L"1h00m").rect.y,
                 "a limiting standard window shows its own value and countdown");
     }
+    quota.windows = {{"Day", 20.1, view.now + 3600}, {"5h", 20.1, view.now + 7200}};
+    for (int order = 0; order < 2; ++order) {
+        const auto tied = makeLayout(config, view);
+        require(textItem(tied, L"5h").rect.y == textItem(tied, L"2h00m").rect.y,
+                "a five-hour window wins an exact tie in either order");
+        std::ranges::reverse(quota.windows);
+    }
+    quota.windows.front().usedPercent = 20.2;
+    const auto rounded = makeLayout(config, view);
+    require(textItem(rounded, L"Day").rect.y < textItem(rounded, L"1h00m").rect.y,
+            "the smaller unrounded balance wins even when both percentages round to 80");
 }
 
 void savedResetExpiryTests() {

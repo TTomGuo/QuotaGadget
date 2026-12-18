@@ -36,8 +36,8 @@ std::tm localTime(int64_t epoch) {
     return local;
 }
 
-std::wstring percent(const QuotaWindow& window) {
-    auto label = std::to_wstring(remainingPercent(window));
+std::wstring percent(int left) {
+    auto label = std::to_wstring(left);
     label += L'%';
     return label;
 }
@@ -100,29 +100,40 @@ struct Freshness {
     }
 };
 
-// Compare before rounding. Prefer 5h at equal remaining quota, then keep provider order.
-const QuotaWindow* limiting(const AccountQuota& quota, std::string_view pool) {
-    const QuotaWindow* best = nullptr;
-    for (const auto& window : quota.windows) {
-        if (!pool.empty() && quotaPool(window.name) != pool) continue;
-        if (!best || remaining(window) < remaining(*best) ||
-            (remaining(window) == remaining(*best) && quotaPeriod(window.name) == QuotaPeriod::FiveHour &&
-             quotaPeriod(best->name) != QuotaPeriod::FiveHour))
-            best = &window;
+struct Pool {
+    const QuotaWindow *limit{}, *five{}, *week{};
+    double least{};
+
+    void include(const QuotaWindow& window, bool details) {
+        // Strips use only the minimum. They never display a period label or countdown.
+        const auto period = details ? quotaPeriod(window.name) : QuotaPeriod::Other;
+        if (period == QuotaPeriod::FiveHour) five = &window;
+        if (period == QuotaPeriod::Weekly) week = &window;
+        // Compare before rounding. Prefer 5h on ties, then preserve provider order.
+        const double left = remaining(window);
+        if (!limit || left < least ||
+            (left == least && period == QuotaPeriod::FiveHour &&
+             quotaPeriod(limit->name) != QuotaPeriod::FiveHour)) {
+            least = left;
+            limit = &window;
+        }
     }
-    return best;
-}
+};
 
 // The Antigravity star always represents Gemini, even when only Claude has data.
 struct PoolLimits {
-    std::string_view primaryPool;
-    const QuotaWindow* primary;
-    const QuotaWindow* claude;
+    Pool primary, claude;
 
-    explicit PoolLimits(const AccountRow& row)
-        : primaryPool(row.account.provider == ProviderKind::Antigravity ? "Gemini" : ""),
-          primary(limiting(row.quota, primaryPool)),
-          claude(primaryPool.empty() ? nullptr : limiting(row.quota, "Claude")) {}
+    explicit PoolLimits(const AccountRow& row, bool details = false) {
+        for (const auto& window : row.quota.windows) {
+            if (row.account.provider != ProviderKind::Antigravity)
+                primary.include(window, details);
+            else if (const auto pool = quotaPool(window.name); pool == "Gemini")
+                primary.include(window, details);
+            else if (pool == "Claude")
+                claude.include(window, details);
+        }
+    }
 };
 
 struct GadgetBuilder : Builder {
@@ -135,12 +146,13 @@ struct GadgetBuilder : Builder {
     }
 
     Item& quotaPercent(Rect rect, const QuotaWindow& window, float size, Align align, bool dim = false) {
-        auto& value = text(rect, percent(window), size, Ink::Primary, true, align);
+        const auto left = remainingPercent(window);
+        auto& value = text(rect, percent(left), size, Ink::Primary, true, align);
         value.mono = true;
         if (dim)
             value.opacity = colors::dimmedQuotaAlpha;
         else {
-            const auto rgb = quotaGradient(view.light, static_cast<float>(remainingPercent(window)) / 100);
+            const auto rgb = quotaGradient(view.light, static_cast<float>(left) / 100);
             value.rgb = view.light ? colors::scaleRgbSevenEighths(rgb) : rgb;
         }
         return value;
@@ -188,13 +200,13 @@ struct GadgetBuilder : Builder {
         badge.mono = true;
     }
 
-    void poolBody(const AccountRow& row, float y, std::string_view pool, const QuotaWindow* limit,
-                  int resets = 0) {
+    void poolBody(const AccountRow& row, float y, const Pool& pool, int resets = 0, bool secondary = false) {
+        const auto* limit = pool.limit;
         constexpr float nestedInset = (kRingSize - kNestedRing) / 2;
         constexpr float labelWidth = 18, labelGap = 1, valueX = kMetricX + labelWidth + labelGap,
                         percentWidth = 34;
         constexpr float timerWidth = 64, emptySize = 11;
-        if (pool == "Claude") {
+        if (secondary) {
             const Rect nested{kCardPad + nestedInset, y + nestedInset, kNestedRing, kNestedRing};
             ring(row, limit, nested, kNestedStroke, kNestedIcon, false, 0, true);
         } else {
@@ -207,14 +219,6 @@ struct GadgetBuilder : Builder {
                                                                             : L"Loading…";
             text({kMetricX, y, kMetricWidth, kRingSize}, label, emptySize, Ink::SecondaryText);
             return;
-        }
-        const QuotaWindow* five = nullptr;
-        const QuotaWindow* week = nullptr;
-        for (const auto& window : row.quota.windows) {
-            if (!pool.empty() && quotaPool(window.name) != pool) continue;
-            const auto period = quotaPeriod(window.name);
-            if (period == QuotaPeriod::FiveHour) five = &window;
-            if (period == QuotaPeriod::Weekly) week = &window;
         }
         const auto metric = [&](const QuotaWindow& window, std::wstring_view label, float top) {
             text({kMetricX, top, labelWidth, kRowHeight}, label, kLabelSize, Ink::SecondaryText).mono = true;
@@ -230,15 +234,16 @@ struct GadgetBuilder : Builder {
             metric(*limit, {}, y + kRowHeight);
             return;
         }
-        if (five) metric(*five, L"5h", week ? y : y + kRowHeight / 2);
-        if (week) metric(*week, L"Wk", five ? y + kRowHeight : y + kRowHeight / 2);
+        if (pool.five) metric(*pool.five, L"5h", pool.week ? y : y + kRowHeight / 2);
+        if (pool.week) metric(*pool.week, L"Wk", pool.five ? y + kRowHeight : y + kRowHeight / 2);
     }
 
     void divider(float y, float inset = kCardPad) {
         add(Mark::Hairline, {inset, y, out.width - 2 * inset, kDividerHeight}, Ink::Divider);
     }
 
-    float accountBlock(const AccountRow& row, const PoolLimits& limits, float top) {
+    float accountBlock(const AccountRow& row, float top) {
+        const PoolLimits limits(row, true);
         const auto provider = row.account.provider;
         const auto& quota = row.quota;
         constexpr float tierLimit = 72, resetRowGap = 6, resetRowHeight = 14;
@@ -264,7 +269,7 @@ struct GadgetBuilder : Builder {
              Ink::SecondaryText);
         y += kAccountHeaderHeight + kBlockGap;
         const auto active = activeSavedResets(row, view.now);
-        poolBody(row, y, limits.primaryPool, limits.primary, active.count);
+        poolBody(row, y, limits.primary, active.count);
         y += kRingSize;
         if (active.count) {
             y += resetRowGap;
@@ -281,10 +286,10 @@ struct GadgetBuilder : Builder {
             }
             y += resetRowHeight;
         }
-        if (limits.claude) {
+        if (limits.claude.limit) {
             divider(y + kPoolGap);
             y += 2 * kPoolGap + kDividerHeight;
-            poolBody(row, y, "Claude", limits.claude);
+            poolBody(row, y, limits.claude, 0, true);
             y += kRingSize;
         }
         return y + kAccountPad - top;
@@ -341,7 +346,7 @@ struct GadgetBuilder : Builder {
                 divider(y, 0);
                 y += kDividerHeight;
             }
-            const float height = accountBlock(config.rows[i], PoolLimits(config.rows[i]), y);
+            const float height = accountBlock(config.rows[i], y);
             // Keep the keyboard outline inside the scroll clip and clear of both dividers.
             region({detailInset, y + detailInset, out.width - 2 * detailInset, height - 2 * detailInset},
                    Action::Detail, {}, static_cast<int>(i));
@@ -371,13 +376,13 @@ struct GadgetBuilder : Builder {
     void stripAccount(const AccountRow& row, const PoolLimits& limits, Rect gauge, bool menu) {
         constexpr float menuStroke = 2, stripStroke = 2.2f, menuIcon = 8, stripIcon = 10;
         const auto& quota = row.quota;
-        const auto* limit = limits.primary;
+        const auto* limit = limits.primary.limit;
         const Rect value{gauge.x + gauge.w + kValueGap, 0, valueWidth(limit), out.height};
         ring(row, limit, gauge, menu ? menuStroke : stripStroke, menu ? menuIcon : stripIcon, true,
              menu ? 0 : activeSavedResets(row, view.now).count);
-        if (limits.claude) {
+        if (limits.claude.limit) {
             // The corner dot follows the displayed Claude percentage, inclusive at a rounded 20%.
-            const int left = remainingPercent(*limits.claude);
+            const int left = remainingPercent(*limits.claude.limit);
             if (left <= kLowClaudePercent)
                 stripDot(gauge.x + gauge.w - kDotSize, gauge.y, quotaGradient(view.light, left / 100.f));
         }
@@ -416,7 +421,7 @@ struct GadgetBuilder : Builder {
         for (const auto& row : config.rows) {
             const PoolLimits limits(row);
             stripAccount(row, limits, {x, (menuHeight - kMenuRing) / 2, kMenuRing, kMenuRing}, true);
-            x += kMenuRing + kValueGap + valueWidth(limits.primary) + 2 * stripInset;
+            x += kMenuRing + kValueGap + valueWidth(limits.primary.limit) + 2 * stripInset;
         }
         out.width = config.rows.empty() ? 0 : x - 2 * stripInset + stripPadding;
         statusDot(false);
@@ -441,7 +446,7 @@ struct GadgetBuilder : Builder {
         float content = 0;
         for (size_t i = 0; i < config.rows.size(); ++i) {
             const float w =
-                2 * stripInset + kStripRing + kValueGap + valueWidth(PoolLimits(config.rows[i]).primary);
+                2 * stripInset + kStripRing + kValueGap + valueWidth(PoolLimits(config.rows[i]).primary.limit);
             region({left + content, 0, w, out.height}, Action::Detail, {}, static_cast<int>(i));
             content += w;
             if (content - w / 2 <= view.scroll) out.scroll = content;
@@ -579,7 +584,7 @@ std::wstring formatTraySummary(const std::vector<AccountRow>& rows, size_t maxCh
             if (truncated) return;
             token += quotaWindowLabel(window.name);
             token += L' ';
-            token += percent(window);
+            token += percent(remainingPercent(window));
             --windowsLeft;
             append(token, lastRow && !windowsLeft);
             token = L" ";

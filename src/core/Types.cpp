@@ -163,15 +163,19 @@ std::string_view quotaPool(std::string_view name) {
     return {};
 }
 
-unsigned quotaWindowOrder(std::string_view name) {
+unsigned quotaWindowOrder(const QuotaWindow& window) {
+    const std::string_view name = window.name;
     const auto pool = quotaPool(name);
     const unsigned base = pool == "Claude" ? 3 : (pool.empty() && name.find(' ') != name.npos ? 6 : 0);
     return base + static_cast<unsigned>(quotaPeriod(name));
 }
 
+bool quotaWindowsInOrder(const AccountQuota& quota) {
+    return std::ranges::is_sorted(quota.windows, {}, quotaWindowOrder);
+}
+
 void orderQuotaWindows(AccountQuota& quota) {
-    std::ranges::stable_sort(quota.windows, {},
-                             [](const QuotaWindow& window) { return quotaWindowOrder(window.name); });
+    if (!quotaWindowsInOrder(quota)) std::ranges::stable_sort(quota.windows, {}, quotaWindowOrder);
 }
 
 std::wstring formatCountdown(int64_t end, int64_t now) {

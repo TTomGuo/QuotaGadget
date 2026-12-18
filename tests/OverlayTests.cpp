@@ -141,6 +141,16 @@ void overlayTests() {
     require(formatTraySummary({}) == L"QuotaGadget" &&
                 formatTraySummary({ag}) == L"Antigravity · Claude 5h 75% Claude Wk 91%",
             "tray names the provider and keeps complete windows in canonical order");
+    auto mixed = ag;
+    mixed.quota.windows = {{"Other 7d", 10, 0},      {"Claude/GPT Week", 20, 0}, {"Claude Wk", 21, 0},
+                           {"Gemini Weekly", 30, 0}, {"Claude 5h", 40, 0},       {"Gemini 5h", 50, 0}};
+    const auto expected = L"Antigravity · Gemini 5h 50% Gemini Wk 70% Claude 5h 60% Claude Wk 80% "
+                          L"Claude Wk 79% Other Wk 90%";
+    require(!quotaWindowsInOrder(mixed.quota) && formatTraySummary({mixed}) == expected,
+            "legacy tray order normalizes aliases and keeps the order of equal ranks");
+    orderQuotaWindows(mixed.quota);
+    require(quotaWindowsInOrder(mixed.quota) && formatTraySummary({mixed}) == expected,
+            "ordered provider windows yield the same tray summary as a legacy cache");
     AccountRow offline{{ProviderKind::Codex, L"synthetic-profile-directory"}, {}};
     offline.quota.error = "Quota unavailable";
     const auto missing = freshnessDetail({&offline, 1}, view);

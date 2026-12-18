@@ -79,14 +79,21 @@ QuotaPeriod quotaPeriod(std::string_view name);
 // Canonical pool literals include the legacy Claude/GPT alias. Unqualified names return an empty view.
 std::string_view quotaPool(std::string_view name);
 // Nine stable ranks group primary, Claude and unrecognized qualified names, each in period order.
-unsigned quotaWindowOrder(std::string_view name);
+unsigned quotaWindowOrder(const QuotaWindow&);
+bool quotaWindowsInOrder(const AccountQuota&);
 void orderQuotaWindows(AccountQuota&);
 
 // Visit in display order without reordering the source. The visitor must leave the window vector intact.
 template <class Visit> void forEachQuotaWindow(const AccountQuota& quota, Visit visit) {
+    // Providers already emit canonical order. Older caches may interleave pools and aliases.
+    if (quotaWindowsInOrder(quota)) {
+        for (const auto& window : quota.windows)
+            visit(window);
+        return;
+    }
     for (unsigned order = 0; order < 9; ++order)
         for (const auto& window : quota.windows)
-            if (quotaWindowOrder(window.name) == order) visit(window);
+            if (quotaWindowOrder(window) == order) visit(window);
 }
 
 std::wstring joinText(std::initializer_list<std::wstring_view> parts);
