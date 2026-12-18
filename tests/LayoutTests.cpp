@@ -34,6 +34,29 @@ void checkBounds(const Layout& layout) {
     }
 }
 
+void quotaOrderSweep() {
+    constexpr std::pair<std::string_view, unsigned> ranks[]{
+        {"5h", 0},     {"Gemini 5h", 0}, {"Week", 1},          {"Gemini 7d", 1}, {"Day", 2},
+        {"Gemini", 2}, {"Claude 5h", 3}, {"Claude/GPT 5h", 3}, {"Claude Wk", 4}, {"Claude/GPT Weekly", 4},
+        {"Claude", 5}, {"Other 5h", 6},  {"Other Weekly", 7},  {"Other Day", 8}};
+    std::mt19937 random(0x160);
+    for (size_t count = 0; count < 128; ++count) {
+        AccountQuota quota;
+        std::vector<std::pair<unsigned, int64_t>> reference;
+        for (size_t i = 0; i < count; ++i) {
+            const auto [name, rank] = ranks[random() % std::size(ranks)];
+            quota.windows.emplace_back(name, 0, static_cast<int64_t>(i));
+            reference.emplace_back(rank, static_cast<int64_t>(i));
+        }
+        std::ranges::stable_sort(reference, {}, &std::pair<unsigned, int64_t>::first);
+        orderQuotaWindows(quota);
+        require(quotaWindowsInOrder(quota) &&
+                    std::ranges::equal(quota.windows, reference, {}, &QuotaWindow::resetEpoch,
+                                       &std::pair<unsigned, int64_t>::second),
+                "provider order matches an independent stable sort for aliases and all nine display ranks");
+    }
+}
+
 void layoutSweep() {
     std::mt19937 random(0x160);
     constexpr double used[]{-1, 0, 0.5, 79.499, 79.5, 80, 99.9, 100, 101, INFINITY, NAN};
@@ -128,6 +151,7 @@ void layoutSweep() {
 }
 
 void contextMenuTests() {
+    quotaOrderSweep();
     layoutSweep();
     AccountRow row{{ProviderKind::Codex, {}}, {}};
     row.quota.windows = {{"Week", 25, 0}};

@@ -175,7 +175,11 @@ bool quotaWindowsInOrder(const AccountQuota& quota) {
 }
 
 void orderQuotaWindows(AccountQuota& quota) {
-    if (!quotaWindowsInOrder(quota)) std::ranges::stable_sort(quota.windows, {}, quotaWindowOrder);
+    if (quotaWindowsInOrder(quota)) return;
+    std::vector<QuotaWindow> ordered;
+    ordered.reserve(quota.windows.size());
+    visitWindowsByRank(quota, [&](const auto& window) { ordered.push_back(window); });
+    quota.windows = std::move(ordered);
 }
 
 std::wstring formatCountdown(int64_t end, int64_t now) {

@@ -581,7 +581,7 @@ std::wstring formatTraySummary(const std::vector<AccountRow>& rows, size_t maxCh
             continue;
         }
         size_t windowsLeft = row.quota.windows.size();
-        forEachQuotaWindow(row.quota, [&](const QuotaWindow& window) {
+        const auto appendWindow = [&](const QuotaWindow& window) {
             if (truncated) return;
             token += quotaWindowLabel(window.name);
             token += L' ';
@@ -589,7 +589,11 @@ std::wstring formatTraySummary(const std::vector<AccountRow>& rows, size_t maxCh
             --windowsLeft;
             append(token, lastRow && !windowsLeft);
             token = L" ";
-        });
+        };
+        if (quotaWindowsInOrder(row.quota))
+            std::ranges::for_each(row.quota.windows, appendWindow);
+        else
+            visitWindowsByRank(row.quota, appendWindow);
     }
     return result;
 }

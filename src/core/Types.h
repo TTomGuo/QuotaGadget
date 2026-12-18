@@ -83,14 +83,8 @@ unsigned quotaWindowOrder(const QuotaWindow&);
 bool quotaWindowsInOrder(const AccountQuota&);
 void orderQuotaWindows(AccountQuota&);
 
-// Visit in display order without reordering the source. The visitor must leave the window vector intact.
-template <class Visit> void forEachQuotaWindow(const AccountQuota& quota, Visit visit) {
-    // Providers already emit canonical order. Older caches may interleave pools and aliases.
-    if (quotaWindowsInOrder(quota)) {
-        for (const auto& window : quota.windows)
-            visit(window);
-        return;
-    }
+// Stable fallback for unsorted replies and old caches. The visitor must leave the source intact.
+template <class Visit> void visitWindowsByRank(const AccountQuota& quota, Visit visit) {
     for (unsigned order = 0; order < 9; ++order)
         for (const auto& window : quota.windows)
             if (quotaWindowOrder(window) == order) visit(window);
