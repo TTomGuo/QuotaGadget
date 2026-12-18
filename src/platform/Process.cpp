@@ -79,17 +79,20 @@ bool sendLine(HANDLE pipe, std::string line) {
 }
 } // namespace
 
-std::optional<std::string> runHiddenProcess(const std::wstring& cli, ProcessMode mode, const std::wstring& cwd,
-                                            Environment env, const wchar_t* arguments, CancelToken stop,
-                                            uint64_t deadline, const RpcHandshake* rpc) {
-    if (cli.empty() || stop.stop_requested() || (deadline != 0 && steadyMillis() >= deadline)) return std::nullopt;
+ProcessResult runHiddenProcess(const std::wstring& cli, ProcessMode mode, const std::wstring& cwd, Environment env,
+                               const wchar_t* arguments, CancelToken stop, uint64_t deadline,
+                               const RpcHandshake* rpc) {
+    if (stop.stop_requested()) return {ProcessStatus::Cancelled};
+    if (cli.empty()) return {ProcessStatus::NotFound};
+    if (deadline && steadyMillis() >= deadline) return {ProcessStatus::Timeout};
     auto exe = cli;
     auto cmd = joinText({L"\"", exe, L"\" ", arguments});
     const bool batch = equalPath(fileExtension(cli), L".cmd");
     if (batch) {
+        if (!fileExists(cli)) return {ProcessStatus::NotFound};
         wchar_t sys[MAX_PATH]{};
         const auto length = GetSystemDirectoryW(sys, MAX_PATH);
-        if (!length || length >= MAX_PATH) return std::nullopt;
+        if (!length || length >= MAX_PATH) return {};
         exe = joinPath(sys, L"cmd.exe");
         cmd = joinText({L"\"", exe, L"\" /d /v:off /s /c \"\"%QuotaGadgetCli%\" ", arguments, L"\""});
     }
@@ -103,11 +106,11 @@ std::optional<std::string> runHiddenProcess(const std::wstring& cli, ProcessMode
         !CreatePipe(&reader.value, &out.value, &attrs, RpcHandshake::lineCapacity) ||
         !SetHandleInformation(writer.value, HANDLE_FLAG_INHERIT, 0) ||
         !SetHandleInformation(reader.value, HANDLE_FLAG_INHERIT, 0))
-        return std::nullopt;
+        return {};
     // Limit inheritance to these three handles. Another worker holding a pipe end can suppress EOF.
     HANDLE inherited[]{in.value, out.value, errors.value};
     AttributeList allowed;
-    if (!allowed.setHandles(inherited)) return std::nullopt;
+    if (!allowed.setHandles(inherited)) return {};
     STARTUPINFOEXW si{};
     si.StartupInfo.cb = sizeof(si);
     si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
@@ -120,26 +123,30 @@ std::optional<std::string> runHiddenProcess(const std::wstring& cli, ProcessMode
     limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
     if (!job.value ||
         !SetInformationJobObject(job.value, JobObjectExtendedLimitInformation, &limits, sizeof(limits)))
-        return std::nullopt;
+        return {};
     PROCESS_INFORMATION pi{};
     // Contain the suspended child before it can spawn descendants outside the kill-on-close job.
     const DWORD flags =
         CREATE_SUSPENDED | CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT;
     if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, TRUE, flags,
                         block.empty() ? nullptr : block.data(), cwd.empty() ? nullptr : cwd.c_str(),
-                        &si.StartupInfo, &pi))
-        return std::nullopt;
+                        &si.StartupInfo, &pi)) {
+        const auto error = GetLastError();
+        return {error == ERROR_FILE_NOT_FOUND || (error == ERROR_PATH_NOT_FOUND && !fileExists(cli))
+                    ? ProcessStatus::NotFound
+                    : ProcessStatus::Failed};
+    }
     KernelHandle process(pi.hProcess), thread(pi.hThread);
     if (!AssignProcessToJobObject(job.value, process.value)) {
         TerminateProcess(process.value, 1);
-        return std::nullopt;
+        return {};
     }
-    if (ResumeThread(thread.value) == static_cast<DWORD>(-1)) return std::nullopt;
+    if (ResumeThread(thread.value) == static_cast<DWORD>(-1)) return {};
     in.close();
     out.close();
     errors.close();
     if (rpc) {
-        if (!sendLine(writer.value, std::string(rpc->initial))) return std::nullopt;
+        if (!sendLine(writer.value, std::string(rpc->initial))) return {};
     } else
         writer.close();
 
@@ -152,7 +159,7 @@ std::optional<std::string> runHiddenProcess(const std::wstring& cli, ProcessMode
     while (!stop.stop_requested() && steadyMillis() < deadline) {
         DWORD available{};
         if (!PeekNamedPipe(reader.value, nullptr, 0, nullptr, &available, nullptr)) {
-            if (GetLastError() != ERROR_BROKEN_PIPE) return std::nullopt;
+            if (GetLastError() != ERROR_BROKEN_PIPE) return {};
             available = 0;
         }
         if (available) {
@@ -160,23 +167,22 @@ std::optional<std::string> runHiddenProcess(const std::wstring& cli, ProcessMode
             DWORD n{};
             if (!ReadFile(reader.value, bytes, (std::min)(available, static_cast<DWORD>(sizeof(bytes))), &n,
                           nullptr))
-                return std::nullopt;
-            if (!output.consume({bytes, n}, cwd, send)) return {};
-            if (output.result) return std::move(output.result);
+                return {};
+            if (!output.consume({bytes, n}, cwd, send)) return {output.failure};
+            if (output.result) return {ProcessStatus::Success, std::move(*output.result)};
             continue;
         }
         const HANDLE events[]{process.value, stop.event()};
         const auto wait = WaitForMultipleObjects(stop.event() ? 2 : 1, events, FALSE, 25);
-        if (wait == WAIT_OBJECT_0 + 1) return std::nullopt;
-        if (wait == WAIT_FAILED) return std::nullopt;
+        if (wait == WAIT_OBJECT_0 + 1) return {ProcessStatus::Cancelled};
+        if (wait == WAIT_FAILED) return {};
         if (wait == WAIT_OBJECT_0) {
             if (PeekNamedPipe(reader.value, nullptr, 0, nullptr, &available, nullptr) && available) continue;
             DWORD code{};
-            if (rpc || !GetExitCodeProcess(process.value, &code) || code != 0) return std::nullopt;
-            return std::move(output.bytes);
+            return output.finish(GetExitCodeProcess(process.value, &code) && code == 0);
         }
     }
-    return std::nullopt;
+    return {stop.stop_requested() ? ProcessStatus::Cancelled : ProcessStatus::Timeout};
 }
 
 bool liveProcess(int64_t pid) {

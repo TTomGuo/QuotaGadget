@@ -20,6 +20,11 @@ int channel(Pixel p, unsigned shift) {
     return (p >> shift) & 255;
 }
 
+int distance(Pixel a, Pixel b) {
+    return std::max({std::abs(channel(a, 0) - channel(b, 0)), std::abs(channel(a, 8) - channel(b, 8)),
+                     std::abs(channel(a, 16) - channel(b, 16))});
+}
+
 Pixel composite(Pixel p, Pixel backdrop) {
     Pixel color = 0;
     for (unsigned shift : {0u, 8u, 16u}) {
@@ -376,7 +381,7 @@ struct Matrix {
     bool app{}, stripLight{};
     std::array<bool, static_cast<size_t>(Action::Count)> tested{};
     std::array<unsigned, names.size()> frames{};
-    unsigned ink{}, disabled{}, pairs{}, mutations{}, quotaChecks{};
+    unsigned ink{}, disabled{}, pairs{}, mutations{}, quotaChecks{}, syncStates{}, trims{};
     std::array<double, 2> minimum{21, 21};
     std::array<double, 2> syncMinimum{21, 21};
 
@@ -426,7 +431,7 @@ struct Matrix {
         }
     }
 
-    void verify(Panel panel, const Layout& frame, std::span<const QuotaCell> cells = {}) try {
+    Pixels verify(Panel panel, const Layout& frame, std::span<const QuotaCell> cells = {}) try {
         const bool strip = panel == Panel::Strip;
         require(frame.light == (strip ? stripLight : app), "palette owner changed");
         require(!cells.empty() ||
@@ -436,7 +441,7 @@ struct Matrix {
         requireQuota(frame, cells);
         quotaChecks += static_cast<unsigned>(cells.size());
         controls(panel, frame);
-        const auto actual = probe.render(frame);
+        auto actual = probe.render(frame);
         const auto empty = withoutInk(frame, probe.dpi);
         unsigned checked = 0;
         for (size_t i = 0; i < frame.items.size(); ++i) {
@@ -462,6 +467,7 @@ struct Matrix {
         require(checked != 0, "blank panel");
         ink += checked;
         ++frames.at(static_cast<size_t>(panel));
+        return actual;
     } catch (const std::exception& e) {
 
         throw std::runtime_error(std::to_string(probe.dpi) + " DPI " + names.at(static_cast<size_t>(panel)) +
@@ -532,31 +538,98 @@ struct Matrix {
         ++pairs;
     }
 
+    // Only sample flat fill clear of the dot and caption. A change in text color cannot pass for a pill.
+    void syncDecoration(const Layout& frame, Rect r, const Pixels& actual, const Pixels& rest, const Pixels& hover,
+                        bool pressed, bool focused) {
+        const auto width = static_cast<UINT>(std::ceil(frame.width * probe.scale));
+        const auto height = static_cast<UINT>(std::ceil(frame.height * probe.scale));
+        for (bool host : {false, true}) {
+            const auto changed = [&](Rect area, const Pixels& control, int threshold) {
+                require(actual.size() == control.size(), "missing sync control render");
+                unsigned visible = 0, total = 0;
+                eachPixel(area, width, height, probe.dpi, [&](size_t i) {
+                    ++total;
+                    if (distance(composite(actual[i], desktop(host)), composite(control[i], desktop(host))) >=
+                        threshold)
+                        ++visible;
+                });
+                return total && visible * 4 >= total * 3;
+            };
+            const Rect fill{r.x + r.w - 16, r.y + 6, 10, r.h - 12};
+            require(changed(fill, rest, 3), "sync pill fill missing from rendered header");
+            if (pressed) require(changed(fill, hover, 1), "sync press fill identical to hover");
+            if (focused) {
+                // The hovered control has the same fill. Isolate the four straight portions of the outline.
+                for (const auto x : {r.x, r.x + r.w})
+                    require(changed({x - 1, r.y + 7, 2, r.h - 14}, hover, 32), "sync focus side missing");
+                for (const auto y : {r.y, r.y + r.h})
+                    require(changed({r.x + 8, y - 1, r.w - 16, 2}, hover, 32), "sync focus edge missing");
+            }
+        }
+        ++syncStates;
+    }
+
+    void endEllipsis(const Layout& frame, const Item& caption) {
+        // Build two untrimmed controls with the longest prefix that fits before a literal ellipsis.
+        auto control = frame;
+        auto& label = control.items.at(&caption - frame.items.data());
+        TextMeasurer measure;
+        label.text = L"…";
+        for (auto ch : caption.text) {
+            label.text.insert(label.text.end() - 1, ch);
+            if (measure(label).width > label.rect.w) {
+                label.text.erase(label.text.end() - 2);
+                break;
+            }
+        }
+        const auto expected = PixelProbe::direct(control, probe.dpi);
+        label.text.pop_back();
+        const auto bare = PixelProbe::direct(control, probe.dpi);
+        const auto actual = probe.render(frame);
+        const auto r = caption.rect;
+        for (bool host : {false, true}) {
+            unsigned dots = 0;
+            eachPixel({r.x + r.w - 22, r.y, 22, r.h}, static_cast<UINT>(std::ceil(frame.width * probe.scale)),
+                      static_cast<UINT>(std::ceil(frame.height * probe.scale)), probe.dpi, [&](size_t i) {
+                          if (distance(composite(expected[i], desktop(host)), composite(bare[i], desktop(host))) >=
+                              32)
+                              ++dots;
+                          require(actual[i] == expected[i], "trimmed error missing rendered end ellipsis");
+                      });
+            require(dots >= 3, "literal ellipsis has no visible pixels");
+        }
+        ++trims;
+    }
+
     Layout sweep(Panel panel, const AppConfig& config, const View& base, std::initializer_list<Action> only = {}) {
         const auto cells = expectedQuota(panel, config, base);
         auto idle = makeLayout(config, base);
-        verify(panel, idle, cells);
+        const auto rest = verify(panel, idle, cells);
+        Pixels hover;
         const auto stateFrame = [&](const View& state) {
             const auto frame = makeLayout(config, state);
             require(frame.regions == idle.regions, "interaction changed target geometry");
             require(std::ranges::count_if(frame.items, foreground) ==
                         std::ranges::count_if(idle.items, foreground),
                     "interaction lost a label or glyph");
-            verify(panel, frame, cells);
+            auto actual = verify(panel, frame, cells);
             if (state.hover.action == Action::Freshness || state.focus.action == Action::Freshness) {
                 const auto& sync = target(frame, Action::Freshness);
                 if (std::ranges::any_of(idle.items, [&](const Item& item) {
                         return dot(item) && owner(idle, item).action == Action::Freshness;
-                    }))
+                    })) {
+                    const bool pressed = state.press.action == Action::Freshness;
+                    const bool focused = state.focus.action == Action::Freshness;
                     require(std::ranges::any_of(frame.items,
                                                 [&](const Item& item) {
                                                     return item.mark == Mark::Box && item.rect == sync.rect &&
                                                            item.radius == 5 &&
-                                                           item.opacity ==
-                                                               colors::controlAlpha(state.press.action ==
-                                                                                    Action::Freshness);
+                                                           item.opacity == colors::controlAlpha(pressed);
                                                 }),
                             "warning hover, press or focus lost its header tint");
+                    syncDecoration(frame, sync.rect, actual, rest, hover, pressed, focused);
+                    if (!pressed && !focused) hover = std::move(actual);
+                }
             }
             return frame;
         };
@@ -703,7 +776,7 @@ struct Matrix {
         if (!strip && !compact) {
             auto& nested = config.rows.back().quota;
             nested.error = "Open Antigravity Desktop to refresh";
-            const auto longReason = "Service error (HTTP 503) " + std::string(160, 'W');
+            const auto longReason = "Request timed out " + std::string(160, 'W');
             for (bool cached : {true, false}) {
                 if (!cached) row.quota = {};
                 row.quota.error = longReason;
@@ -715,6 +788,7 @@ struct Matrix {
                             measure(wrapped, wrapped.rect.w).height <= wrapped.rect.h &&
                             wrapped.rect.y + wrapped.rect.h <= frame.viewport.y + frame.viewport.h,
                         "long failure uses native end trimming, two lines fit under the nested pool");
+                endEllipsis(frame, caption);
                 const auto& sync = target(frame, Action::Freshness);
                 require(sync.hit.tip == L"Show sync details", "sync hint");
                 verify(Panel::Banner, buildStatusLayout(sync.hit.tip, app, 320, 100));
@@ -900,6 +974,14 @@ struct Matrix {
                     "missing status line");
             verify(Panel::Banner, banner);
         }
+        row.quota.error = "Request timed out";
+        std::vector<AccountRow> failures(12, row);
+        for (size_t i = 0; i < failures.size(); ++i)
+            failures[i].quota.email = "person" + std::to_string(i) + "@example.test";
+        const auto bounded = buildStatusLayout(freshnessDetail(failures, view), app, 1280, 540);
+        label(bounded, L"+4 more failed");
+        label(bounded, L"Select Refresh to retry");
+        verify(Panel::Banner, bounded);
     }
 
     // Fractional scaling changes coverage of the nested 9-DIP mark, grip dots and slider rim.
@@ -941,14 +1023,15 @@ struct Matrix {
         gadget(Panel::Compact);
         settings();
         overlays();
+        require(syncStates >= 30 && trims >= 4, "missing sync states or caption trimming pixel checks");
         for (size_t i = 0; i < tested.size(); ++i)
             if (!tested[i]) throw std::runtime_error("untested Action " + std::to_string(i));
         for (bool host : {false, true}) {
             std::printf("Pixel matrix %u DPI %s on %s: %zu actions, %u ink (%u disabled), %u quota cells, %u peer "
                         "comparisons, %u "
-                        "erasures + fades, minimum %.3f, sync text %.3f",
+                        "erasures + fades, %u sync states, %u ellipses, minimum %.3f, sync text %.3f",
                         probe.dpi, app ? "Light" : "Dark", host ? "Light" : "Dark", tested.size(), ink, disabled,
-                        quotaChecks, pairs, mutations, minimum[host], syncMinimum[host]);
+                        quotaChecks, pairs, mutations, syncStates, trims, minimum[host], syncMinimum[host]);
             for (size_t i = 0; i < frames.size(); ++i)
                 std::printf(" %s=%u", names[i], frames[i]);
             std::puts("");
@@ -986,10 +1069,6 @@ struct Capture {
     }
 };
 
-int distance(Pixel a, Pixel b) {
-    return std::max({std::abs(channel(a, 0) - channel(b, 0)), std::abs(channel(a, 8) - channel(b, 8)),
-                     std::abs(channel(a, 16) - channel(b, 16))});
-}
 } // namespace
 
 // Only called by the private-desktop input child. Never repaint into the capture DC on WM_PRINT.

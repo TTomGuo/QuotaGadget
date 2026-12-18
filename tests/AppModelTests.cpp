@@ -1,5 +1,6 @@
 #include "FileFixture.h"
 #include "core/Types.h"
+#include "providers/ProviderCommon.h"
 #include "ui/AppModel.h"
 #include <algorithm>
 
@@ -33,6 +34,59 @@ void fetchQuery() {
         require(!isFetchFor(pending, fixture.owned), "other jobs do not count as quota fetches");
 }
 
+void firstSyncIdentities() {
+    Fixture fixture;
+    AppModel model(fixture.options);
+#ifdef _WIN32
+    Variable path(L"PATH", fixture.root), local(L"LOCALAPPDATA", fixture.root), roaming(L"APPDATA", fixture.root);
+    require(provider::findProviderCli(ProviderKind::Codex).empty(), "no Codex CLI in the isolated profile");
+    constexpr auto profile = R"({"tokens":{"account_id":"acct_fixture","id_token":"x.)";
+    constexpr auto reason = L"codex CLI not found";
+#else
+    // macOS also searches system applications. Omit the account ID so a real CLI is never eligible.
+    constexpr auto profile = R"({"tokens":{"id_token":"x.)";
+    constexpr auto reason = L"Sign in to load quota";
+#endif
+    const auto add = [&](const char* claims) {
+        const AccountSpec account{ProviderKind::Codex,
+                                  joinPath(joinPath(fixture.home, L"profiles"), randomPathId())};
+        writeFileAtomic(joinPath(account.profileDir, L"auth.json"), std::string(profile) + claims + R"(.y"}})");
+        require(model.insertAccountRow(account), "insert fresh profile");
+        WorkerResult work = FetchResult{account, fixture.home, false, false, {}};
+        executeWorkerTask(work, {});
+        model.acceptWorkerResult(work, 20000);
+    };
+    add("eyJlbWFpbCI6Im5vcnRoQGV4YW1wbGUudGVzdCIsImh0dHBzOi8vYXBpLm9wZW5haS5jb20vYXV0aCI6eyJjaGF0Z3B0X3Bs"
+        "YW5fdHlwZSI6InBybyJ9fQ");
+    add("eyJlbWFpbCI6Im5leHQ9YWxpYXMrd29ya0BleGFtcGxlLnRlc3QiLCJodHRwczovL2FwaS5vcGVuYWkuY29tL2F1dGgiOnsi"
+        "Y2hhdGdwdF9wbGFuX3R5cGUiOiJwbHVzIn19");
+    auto& rows = model.config.rows;
+    const auto detail = freshnessDetail(rows, model.view);
+    const auto tray = formatTraySummary(rows, 127);
+    const auto account = [&](std::wstring name) {
+        return detail.find(L"Codex · " + name + L"@example.test\n" + reason + L"\nNo successful sync yet") !=
+                   detail.npos &&
+               tray.find(L"Codex (" + name + L") · " + reason) != tray.npos;
+    };
+    require(account(L"north") && account(L"next=alias+work") && rows[0].quota.tier == "Pro" &&
+                rows[1].quota.tier == "Plus" &&
+                std::ranges::all_of(rows,
+                                    [](const AccountRow& row) {
+                                        return row.quota.windows.empty() && row.quota.codexAccountId.empty() &&
+                                               !row.quota.fetchedEpoch;
+                                    }),
+            "first failures preserve distinct validated profiles through worker, merge, banner and tray");
+    auto& unknown = rows[0].quota;
+    unknown = {};
+    unknown.windows.emplace_back("Week", 43, 0);
+    unknown.fetchedEpoch = 123;
+    WorkerResult result = FetchResult{rows[0].account, fixture.home, false, false, rows[1].quota};
+    model.acceptWorkerResult(result, 20001);
+    require(unknown.email.empty() && unknown.tier.empty() && unknown.fetchedEpoch == 123 &&
+                unknown.windows.size() == 1 && !unknown.error.empty(),
+            "never apply new identity claims to anonymous cached readings");
+}
+
 void mergeFetches() {
     Fixture fixture;
     AppModel model(fixture.options);
@@ -64,12 +118,14 @@ void mergeFetches() {
                 quota.error == empty.error && quota.fetchedEpoch == 12345 &&
                 readFileBytes(model.cache).find(empty.error) == std::string::npos,
             "failed fetch for the same identity keeps previous quota");
-    empty.email = "after@example.test";
+    empty = provider::parseDaemon({}, Json::parse(R"({"userStatus":{"email":"next=alias@example.test"}})"));
     model.acceptWorkerResult(work, 12401);
-    require(quota.windows.empty() && quota.email == "after@example.test" &&
-                quota.error == "Antigravity error (HTTP 503)" &&
+    require(quota.windows.empty() && quota.email == "next=alias@example.test" &&
+                quota.error == "No quota windows returned" &&
+                freshnessDetail(model.config.rows, model.view).find(L"next=alias@example.test") !=
+                    std::wstring::npos &&
                 AppModel(fixture.options).config.rows.at(0).quota.windows.empty(),
-            "an identity change discards the previous quota from memory and cache");
+            "an alias identity change discards the previous quota from memory and cache");
     work = FetchResult{fixture.local, fixture.home, false, false, {}};
     std::get<FetchResult>(work).quota.windows.emplace_back("Gemini 5h", 18, 0);
     model.acceptWorkerResult(work, 12402);
@@ -528,6 +584,7 @@ void appModelTests() {
     savedResetSelection();
     resetDiagnostics();
     fetchQuery();
+    firstSyncIdentities();
     mergeFetches();
     accountChanges();
     undoRemoval();

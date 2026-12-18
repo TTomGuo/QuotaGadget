@@ -4,6 +4,7 @@
 #pragma once
 #include "platform/FileSystem.h"
 #include "platform/Http.h"
+#include "platform/Process.h"
 #include <mutex>
 #include <optional>
 
@@ -24,9 +25,7 @@ bool login(const AccountSpec&, const std::wstring& home, CancelToken);
 namespace provider {
 // Nonempty, at most 65,536 bytes, visible ASCII only. Reject whitespace and header delimiters CR/LF.
 bool visibleAscii(std::string_view);
-// Display metadata is bounded to 320 bytes. Reject controls, markup and header/object delimiters.
-bool plainText(std::string_view);
-// Return empty unless a displayable address has one internal @ and no spaces or angle brackets.
+// Return the validated email display field of a JSON string.
 std::string address(const Json&);
 // Returns -1 unless the JSON number is integral and in the inclusive range [0, max].
 int64_t integer(const Json&, int64_t max);
@@ -64,7 +63,8 @@ using OAuthRequest = decltype(&httpsRequest);
 // Only owned profiles can use the CLI. No value means ineligible or cancelled. Attempted probes carry
 // their own error if unsuccessful, including a mismatched reported account ID.
 std::optional<AccountQuota> fetchCodexCli(const AccountSpec&, const std::wstring& home, CancelToken);
-std::string localCodexEmail(const AccountSpec&, const std::wstring& home);
+// Only display claims are allowed on a failed fetch. Never authorize a reset from these labels.
+void readLocalCodexLabels(const AccountSpec&, const std::wstring& home, AccountQuota&);
 
 inline char lowerAscii(char ch) noexcept {
     return ch >= 'A' && ch <= 'Z' ? static_cast<char>(ch + ('a' - 'A')) : ch;
@@ -75,6 +75,8 @@ AccountQuota fetchOAuth(const AccountSpec&, const std::wstring& home, CancelToke
                         decltype(&fetchCodexCli) fallback = nullptr);
 // Reasons must be local copy, optionally with a numeric status. Never use exception or response text.
 AccountQuota failed(std::string reason);
+// Process diagnostics never include command output, paths or system messages.
+std::string cliError(ProviderKind, ProcessStatus);
 // Hold the Antigravity gate. Manual refresh bypasses the tier cache. epoch returns Unix seconds.
 AccountQuota fetchAntigravity(bool manual, CancelToken, int64_t (*epoch)() = nowEpochSeconds);
 AccountQuota parseUsage(ProviderKind, const Json&);
@@ -86,7 +88,7 @@ AccountQuota historySample(const Json&, int64_t now);
 // Empty means unavailable. Claude never starts a CLI.
 std::wstring findProviderCli(ProviderKind);
 // The tier probe uses a disposable home. The usage probe reads the user's normal CLI session.
-std::string agyCommand(const std::wstring& cli, bool tier, CancelToken);
+ProcessResult agyCommand(const std::wstring& cli, bool tier, CancelToken);
 } // namespace provider
 
 // Require the live account ID both before launch and before sending the consume RPC. Empty status asks

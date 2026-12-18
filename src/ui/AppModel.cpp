@@ -93,7 +93,7 @@ void AppModel::updateUndoStatus() {
     view.status.clear();
     if (!removedRows.empty()) {
         const auto& row = removedRows.back().row;
-        const auto& email = row.quota.email;
+        const auto email = quotaEmail(row.quota.email);
         view.status = L"Removed " +
                       utf8ToWide(email.empty() ? providerLabel(row.account.provider).name
                                                : email.substr(0, email.find('@'))) +
@@ -236,6 +236,8 @@ WorkerEffects AppModel::accept(FetchResult& task, int64_t now) {
     const auto row = config.findAccount(task.account);
     if (row == config.rows.end()) return {};
     auto& fresh = task.quota;
+    if (quotaEmail(fresh.email).empty()) fresh.email.clear();
+    if (quotaLabel(fresh.tier).empty()) fresh.tier.clear();
     if (fresh.windows.empty() && fresh.error.empty()) fresh.error = "No quota windows returned";
     // An ordinary fetch failure leaves the prior windows visible. A known identity change must discard them.
     if (!fresh.windows.empty() ||
@@ -244,6 +246,12 @@ WorkerEffects AppModel::accept(FetchResult& task, int64_t now) {
         row->quota = std::move(fresh);
         saveCacheChecked();
     } else {
+        // An empty row can acquire a label on its first failure. Never attach that identity
+        // to anonymous cached windows or copy reset authority from an unsuccessful fetch.
+        if (row->quota.windows.empty()) {
+            if (!fresh.email.empty()) row->quota.email = std::move(fresh.email);
+            if (!fresh.tier.empty()) row->quota.tier = std::move(fresh.tier);
+        }
         row->quota.error = fresh.error;
     }
     if (task.repeatManual) return {{&task.account, 1}, true};

@@ -386,6 +386,10 @@ MenuItems buildTrayContextMenu(bool visible, DisplayStyle);
 std::string_view shortAccountLabel(const std::vector<AccountRow>&, size_t index);
 // Bound the shell summary in wchar_t units. Truncate between quota tokens with an ellipsis.
 std::wstring formatTraySummary(const std::vector<AccountRow>&, size_t maxChars = 127, int64_t now = 0);
+// Failure details have one blank line between accounts. Both hosts fit whole entries between
+// this shared heading and footer using their native text metrics.
+inline constexpr auto syncFailureTitle = L"Sync failed";
+inline constexpr auto syncRetryHint = L"Select Refresh to retry";
 // Use the frame clock so aggregate status and per-account ages agree.
 std::wstring freshnessDetail(std::span<const AccountRow>, const View&);
 // A failed or stale Compact slot opens its own detail. Healthy slots retain their drag/double-click behavior.
@@ -472,7 +476,7 @@ public:
 // scale is positive pixels per DIP. active is a menu index or -1. Preserve one region per source row.
 Layout buildPopupMenuLayout(std::span<const MenuItem> items, bool light, float scale, int active = -1,
                             TextMeasureFn measure = nullptr);
-// Clamp to the host bounds and omit any trailing line that would be only partly visible.
+// Omit partial lines. On overflow, keep whole failure entries and summarize the remaining count.
 Layout buildStatusLayout(std::wstring_view text, bool light, float maxWidth, float maxHeight,
                          TextMeasureFn measure = nullptr);
 

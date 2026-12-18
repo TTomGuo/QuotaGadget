@@ -181,6 +181,20 @@ void antigravityTests() {
             "a stale registration permits import and refresh waits for a live daemon");
     fs::remove(hub);
     auto agy = files.root / L"bin/agy.cmd";
+    const auto run = [&](uint64_t deadline = 0) {
+        return runHiddenProcess(agy, ProcessMode::Usage, files.root, {}, L"", {}, deadline);
+    };
+    require(run().status == ProcessStatus::NotFound, "missing agy shim");
+    writeFileAtomic(
+        agy, "@echo off\r\necho secret-cookie\r\n\"%SystemRoot%\\System32\\ping.exe\" -n 4 127.0.0.1 >nul\r\n");
+    const auto timeout = run(steadyMillis() + 200);
+    require(timeout.status == ProcessStatus::Timeout && timeout.output.empty() &&
+                provider::cliError(ProviderKind::Antigravity, timeout.status) == "agy CLI timed out" &&
+                provider::cliError(ProviderKind::Codex, timeout.status) == "codex CLI timed out",
+            "a real timeout discards partial output and names the correct CLI");
+    writeFileAtomic(agy, "@echo off\r\necho secret-cookie\r\nexit /b 7\r\n");
+    require(fetchQuota(desktop, files.root, false, {}).error == "agy CLI failed",
+            "nonzero agy exit is not evidence of a bad login");
     writeFileAtomic(
         agy,
         "@echo off\r\nif \"%1\"==\"acp\" goto tier\r\n"
@@ -192,10 +206,13 @@ void antigravityTests() {
         "}}}}\r\n");
     const auto usagePath = files.root / L"bin/usage.json";
     writeFileAtomic(usagePath, R"({"status":"ERROR"})");
+    require(fetchQuota(desktop, files.root, false, {}).error == "agy CLI failed",
+            "a generic error envelope cannot establish a login failure");
+    writeFileAtomic(usagePath, R"({"status":"ERROR","error":{"code":"unauthenticated"}})");
     require(!canImport(desktop) && fetchQuota(desktop, files.root, false, {}).error == "Check agy login",
             "an unauthenticated agy CLI does not permit import");
     writeFileAtomic(usagePath, "<html>secret-cookie</html>");
-    require(fetchQuota(desktop, files.root, false, {}).error == "Unexpected response format",
+    require(fetchQuota(desktop, files.root, false, {}).error == "agy CLI returned invalid data",
             "malformed CLI output stays private");
     writeFileAtomic(usagePath, R"({"status":"SUCCESS","command":{"name":"usage","data":{"groups":[]}}})");
     require(fetchQuota(desktop, files.root, false, {}).error == "No quota windows returned",
@@ -257,6 +274,12 @@ void providerLoginTests() {
     writeFileAtomic(joinPath(account.profileDir, L"auth.json"), R"({"tokens":{"account_id":"acct_fixture"}})");
     require(fetchQuota(account, files.root, false, {}).error == "codex CLI not found",
             "an owned CLI-only profile explains the missing executable");
+    writeFileAtomic(fake, "@echo off\r\nset /p hello=\r\necho {malformed-secret\r\nexit /b 0\r\n");
+    require(fetchQuota(account, files.root, false, {}).error == "codex CLI returned invalid data",
+            "malformed Codex CLI output does not imply login failure");
+    writeFileAtomic(fake, "@echo off\r\nset /p hello=\r\nexit /b 9\r\n");
+    require(fetchQuota(account, files.root, false, {}).error == "codex CLI failed",
+            "a crashed Codex CLI is distinct from invalid data");
     writeFileAtomic(fake, "@echo off\r\nif /i \"%CD%\" neq \"%CODEX_HOME%\" exit /b 1\r\nif /i \"%1\" neq "
                           "\"login\" exit /b 2\r\necho ok>success.txt\r\n");
     require(login(account, files.root, {}) && fs::exists(joinPath(account.profileDir, L"success.txt")),

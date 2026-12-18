@@ -100,6 +100,48 @@ void overlayTests() {
     codex.quota.windows = {{"5h", 14, now + 17280}, {"Week", 34, now + 597600}};
     View view;
     view.now = now;
+    for (const auto count : {6u, 9u, 12u}) {
+        std::vector<AccountRow> failed(count, codex);
+        for (unsigned i = 0; i < count; ++i) {
+            failed[i].quota.email = "person" + std::to_string(i) + "@example.test";
+            failed[i].quota.error = "Request timed out";
+            failed[i].quota.fetchedEpoch = now - 30;
+        }
+        const auto detail = freshnessDetail(failed, view);
+        const float fullHeight = 60.f * count + 42;
+        for (const auto height : {66.f, 119.f, 120.f, 539.f, 540.f, fullHeight - 1, fullHeight, 1000.f}) {
+            const auto status = buildStatusLayout(detail, false, 1280, height);
+            const auto& lines = status.items;
+            require(status.height <= height && lines.size() >= 3 && lines.front().text == L"Sync failed" &&
+                        lines.back().text == L"Select Refresh to retry",
+                    "bounded sync banner reserves the retry footer");
+            size_t i = 1, shown = 0;
+            while (i < lines.size() - 1 && !lines[i].text.starts_with(L'+')) {
+                if (shown) require(lines.at(i++).text.empty(), "account separator");
+                require(lines.at(i++).text == L"Codex · person" + std::to_wstring(shown) + L"@example.test" &&
+                            lines.at(i++).text == L"Request timed out" &&
+                            lines.at(i++).text.starts_with(L"Last success "),
+                        "show an entire failed account in order");
+                ++shown;
+            }
+            if (shown < count)
+                require(lines.at(i++).text == L"+" + std::to_wstring(count - shown) + L" more failed",
+                        "summarize every omitted account");
+            const auto expected = height >= fullHeight ? count : (static_cast<size_t>(height) - 60) / 60;
+            require(i + 1 == lines.size() && shown == expected,
+                    "fit as many full accounts as possible without leaving an orphan heading");
+        }
+        const auto tiny = makeStatus(detail, 48);
+        require(tiny.items.size() == 2 &&
+                    tiny.items.front().text == L"+" + std::to_wstring(count) + L" more failed" &&
+                    tiny.items.back().text == L"Select Refresh to retry" && makeStatus(detail, 29).items.empty(),
+                "tiny work areas prioritize a complete count and retry hint");
+        failed.front().quota.email = std::string(55, 'W') + "@example.test";
+        const auto wrapped = makeStatus(freshnessDetail(failed, view), 120);
+        require(wrapped.items.size() == 3 && wrapped.items.at(1).text == tiny.items.front().text &&
+                    wrapped.items.back().text == tiny.items.back().text,
+                "a wrapped account that would displace the summary is omitted in full");
+    }
     const auto freshness = [&](int64_t fetched, std::wstring_view expected) {
         codex.quota.fetchedEpoch = fetched;
         const auto detail = freshnessDetail({&codex, 1}, view);

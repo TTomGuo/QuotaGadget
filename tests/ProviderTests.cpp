@@ -3,6 +3,7 @@
 #pragma comment(lib, "ws2_32.lib")
 #else
 #include <arpa/inet.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 #include "ProviderFixtures.h"
@@ -318,6 +319,48 @@ void daemonFetch(const std::wstring& root) {
     writeFileAtomic(joinPath(root, hubPath), hub.dump());
     require(fetchQuota(account, root, false, {}).error == "Antigravity server unreachable",
             "active daemon on an unreachable port");
+
+    // Run both real transports in one fetch. A parsed CLI reply can still be a failed fallback.
+    hub.setNumber("httpPort", port);
+    writeFileAtomic(joinPath(root, hubPath), hub.dump());
+    const auto usage = joinPath(root, L"bin/paired.json");
+#ifdef _WIN32
+    const auto mock = joinPath(root, L"bin/agy.cmd");
+    writeFileAtomic(mock, "@echo off\r\nif \"%1\"==\"acp\" exit /b 3\r\ntype \"%~dp0paired.json\"\r\n");
+#else
+    const auto mock = joinPath(root, L"bin/agy");
+    writeFileAtomic(mock, "#!/bin/sh\n[ \"$1\" != acp ] || exit 3\n/bin/cat \"$HOME/bin/paired.json\"\n");
+    require(chmod(wideToUtf8(mock).c_str(), 0700) == 0, "make paired agy fixture executable");
+#endif
+    require(provider::findProviderCli(ProviderKind::Antigravity) == mock, "isolated paired CLI");
+    for (const auto result : {"SUCCESS", "ERROR"}) {
+        writeFileAtomic(usage, std::string(R"({"status":")") + result +
+                                   R"(","command":{"name":"usage","data":{"email":"linked@example.test",)"
+                                   R"("userTier":{"name":"Google AI Pro"},"groups":[]}}})");
+        const auto paired = [&](unsigned code, const char* summary, const char* expected) {
+            const auto quota = fetch(summary, "{}", code);
+            require(quota.windows.empty() && quota.email == "linked@example.test" && quota.tier == "Pro" &&
+                        quota.error == expected,
+                    "empty or rejected agy data preserves the daemon reason and validated fallback identity");
+        };
+        paired(403, privateBody, "Check agy login");
+        paired(429, privateBody, "Antigravity error (HTTP 429)");
+        paired(503, privateBody, "Antigravity error (HTTP 503)");
+        paired(200, R"({"code":"unauthenticated"})", "Check agy login");
+        paired(200, R"({"code":"deadline_exceeded"})", "Antigravity request timed out");
+        paired(200, privateBody, "Antigravity RPC failed");
+    }
+    writeFileAtomic(usage, R"({"status":"ERROR","error":{"code":"unauthenticated","message":"secret-cookie"}})");
+    require(fetch(privateBody, "{}", 429).error == "Antigravity error (HTTP 429)",
+            "a failed fallback login cannot obscure the primary HTTP rejection");
+    writeFileAtomic(usage, R"({"status":"SUCCESS","command":{"name":"usage","data":{"email":"linked@example.test",
+        "userTier":{"name":"Google AI Plus"},
+        "groups":[{"name":"Gemini Models","buckets":[{"window":"5h","remaining_fraction":0.75}]}]}}})");
+    const auto recovered = fetch(privateBody, "{}", 503);
+    require(recovered.error.empty() && recovered.email == "linked@example.test" && recovered.tier == "Plus" &&
+                recovered.windows.size() == 1 && recovered.windows.front().usedPercent == 25,
+            "a usable CLI reading wins after a daemon failure");
+    fs::remove(fs::path(mock));
 }
 
 AddAccountResult addDefault(const AccountSpec& account, const std::wstring& home) {
@@ -598,7 +641,18 @@ void providerParserTests() {
     const auto named = provider::parseDaemon({}, Json::parse(R"json({"userStatus":{
         "planStatus":{"planInfo":{"planName":"Pro"}},"userTier":{"name":"Google AI Ultra (5x)"}}})json"));
     require(named.tier == "Ultra 5×", "daemon subscription tier name uses ACP formatting");
+    require(quotaEmail("ask-team+ops=west@example.test") == "ask-team+ops=west@example.test" &&
+                quotaEmail("next@example.test=alias").empty() &&
+                sameAccountEmail("NEXT=alias@example.test", "next=alias@example.test") &&
+                !sameAccountEmail("next=alias@example.test", "next@example.test"),
+            "address aliases preserve identity distinctions independently of display labels");
+    for (const auto text : {"TierAuThOrIzAtIoN: FIXTURE_ONLY", "TiersK-FIXTURE_ONLY",
+                            "PlanEyJheader.payload.FIXTURE_ONLY", "TierAIzaFIXTURE_ONLY"})
+        require(quotaLabel(text).empty() && quotaEmail(std::string(text) + "@example.test").empty(),
+                "embedded secret prefixes need no preceding separator");
     for (const auto text : {"Authorization: Bearer secret", "Bearer secret", "Cookie: session=secret",
+                            "Spare bEaReR FIXTURE_ONLY", "Plan BASIC FIXTURE_ONLY", "Spare sk-proj-FIXTURE_ONLY",
+                            "Plan eyJhbGciOiJub25lIn0.eyJzdWIiOiJ4In0.FIXTURE_ONLY", "Name ghp_FIXTURE_ONLY",
                             "<html>secret</html>", R"({"refresh_token":"secret"})"}) {
         auto status = Json::parse(R"({"userStatus":{"userTier":{}}})");
         auto user = status["userStatus"];
@@ -611,6 +665,24 @@ void providerParserTests() {
         require(rejected.tier.empty() && rejected.email.empty() && rejected.error == "No quota windows returned",
                 "untrusted daemon fields cannot smuggle raw error content into labels");
     }
+    auto filtered = provider::parseUsage(ProviderKind::Antigravity, Json::parse(R"({
+        "status":"SUCCESS","command":{"name":"usage","data":{"email":"next=alias@example.test","groups":[
+        {"name":"Spare Bearer FIXTURE_ONLY","buckets":[{"window":"5h","remaining_fraction":0.5}]},
+        {"name":"Gemini Models","buckets":[{"window":"5h BASIC FIXTURE_ONLY","remaining_fraction":0.1},
+                                          {"window":"weekly","remaining_fraction":0.75}]}
+        ]}}})"));
+    require(filtered.windows.size() == 1 && filtered.windows.front().name == "Gemini Week" &&
+                filtered.email == "next=alias@example.test",
+            "canonical CLI periods and independent email validation");
+    filtered.fetchedEpoch = 1700000000;
+    AppConfig safe;
+    safe.rows = {{{ProviderKind::Antigravity, {}}, filtered}, {{ProviderKind::Antigravity, {}}, {}}};
+    const auto tray = formatTraySummary(safe.rows);
+    const auto cache = serializeCacheJson(safe);
+    require(tray.find(L"Antigravity (next=alias) · Gemini Wk 75%") != tray.npos &&
+                tray.find(L"FIXTURE_ONLY") == tray.npos && cache.find("FIXTURE_ONLY") == cache.npos &&
+                cache.find("next=alias@example.test") != cache.npos,
+            "no secret markers in the final tray or cache, retain valid alias");
     auto hist = Json::parse(
         R"({"version":2,"samples":[{"t":9000000,"org":"test","u":{"sd":65}},{"t":8000000,"org":"test","u":{"sd":42}}]})");
     auto desktop = provider::historySample(hist, 9001);

@@ -100,6 +100,10 @@ void StatusWindow::show(HWND owner, HWND target, UINT targetDpi, bool light, boo
     dpi = targetDpi;
     const auto scale = static_cast<float>(dpi) / 96.0f;
     layout = buildStatusLayout(text, light, (work.right - work.left) / scale, (work.bottom - work.top) / scale);
+    if (layout.items.empty()) {
+        hide();
+        return;
+    }
     const SIZE size{pixels(layout.width, dpi), pixels(layout.height, dpi)};
     const auto origin = placeStatusOrigin(edges(bounds), edges(work), size.cx, size.cy, pixels(8, dpi), compact);
     applyFramelessChrome(window, light);

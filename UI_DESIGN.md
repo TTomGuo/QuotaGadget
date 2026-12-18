@@ -263,7 +263,7 @@ Both long cards and Settings use `min(content height, max(94, view.maxHeight))`.
 For a regular menu row at the **440-DIP cap**, the text columns share `440 - 30 - 14 - 14 = 382`.
 Round the measured label and detail widths up. Reserve at least 1 for each. The detail can use at most `382 - min(label, 191)`.
 The label then takes the smaller of its measured width and the space left. Two long strings get 191 each. A short expiry keeps its full width and gives the label the remainder.
-A wrapped status line uses `max(18, ceil(measured height) + 2)`. An empty line separates failed accounts by 6. Stop before the first line that cannot fit in full with bottom padding.
+A wrapped status line uses `max(18, ceil(measured height) + 2)`. An empty line separates failed accounts by 6. Keep each failed account together, including the reason and last-success line. If the work area is too short, reserve space for **+N more failed** and **Select Refresh to retry**. Count every omitted account, including any displaced by the footer. Other messages stop at the last complete line.
 
 ## Quota and feedback semantics
 
@@ -292,7 +292,7 @@ A missing sample epoch is stale for a populated row. Age 900 seconds is fresh an
 
 - Show the provider's local explanation in each affected Normal or flyout account. Use two lines when the text needs them and the measured height fits within 30. Longer copy uses native end trimming. Keep the full reason in the details.
 - The sync label and its dot share a pointing hand and **Show sync details** hint. Hover or focus on **Sync failed** or **Stale** uses the header buttons' fill, 5-unit radius and pressed alpha. A healthy header keeps its original appearance.
-- Click the label for details. A failure banner lists only affected accounts, each with provider, available email, reason and last successful local time or **No successful sync yet**. Show **Select Refresh to retry** once at the end. A stale banner keeps the last-success times and retry hint.
+- Click the label for details. A failure banner lists only affected accounts, each with provider, available email, reason and last successful local time or **No successful sync yet**. Include the available account label even when the first sync fails. Show **Select Refresh to retry** once at the end. A stale banner keeps the last-success times and retry hint.
 - Click a failed or stale Compact account for its details. Open the docked flyout to read the captions. The tray lists failed accounts first and puts each reason ahead of its cached values. Keep complete tokens within 127 Windows UTF-16 units or the Mac host's 1,024-wide-character budget.
 
 ## Interaction and accessibility

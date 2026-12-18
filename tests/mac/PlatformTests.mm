@@ -92,8 +92,9 @@ void childProcesses(const Fixture& fixture) {
     script("printf '%s|%s|%s' \"$QG_INPUT\" \"$PWD\" \"$PATH\"\n");
     auto env =
         runHiddenProcess(cli, ProcessMode::Usage, fixture.root, {{L"QG_INPUT", L"value with space"}}, L"", {});
-    require(env && env->starts_with("value with space|" + wideToUtf8(fixture.root) + "|") &&
-                env->find("/opt/homebrew/bin") != env->npos && env->find("/.volta/bin") != env->npos,
+    require(env && env.output.starts_with("value with space|" + wideToUtf8(fixture.root) + "|") &&
+                env.output.find("/opt/homebrew/bin") != std::string::npos &&
+                env.output.find("/.volta/bin") != std::string::npos,
             "child executable path, cwd and Finder environment");
     script(R"(read -r first
 [ "$first" = 'hello' ] || exit 1
@@ -108,7 +109,16 @@ printf '%s\n' '{"id":2,"result":{"answer":42}}'
                            }};
     auto answer =
         runHiddenProcess(cli, ProcessMode::Usage, fixture.root, {}, L"", {}, steadyMillis() + 5000, &rpc);
-    require(answer && Json::parse(*answer)["answer"].number() == 42, "exchange RPC lines and skip notifications");
+    require(answer && Json::parse(answer.output)["answer"].number() == 42,
+            "exchange RPC lines and skip notifications");
+    script("read -r first\necho bad-json\n");
+    require(
+        runHiddenProcess(cli, ProcessMode::Usage, fixture.root, {}, L"", {}, steadyMillis() + 5000, &rpc).status ==
+            ProcessStatus::InvalidData,
+        "a clean exit with no complete RPC result is malformed");
+    script("echo secret-output\nexit 7\n");
+    const auto crashed = runHiddenProcess(cli, ProcessMode::Usage, fixture.root, {}, L"", {});
+    require(crashed.status == ProcessStatus::Failed && crashed.output.empty(), "discard failed process output");
 
     script("(/bin/sleep 1; echo escaped > child-finished) &\necho yes > ready\nwait\n");
     CancelSource cancel;
@@ -121,10 +131,12 @@ printf '%s\n' '{"id":2,"result":{"answer":42}}'
     while (!fileExists(ready) && steadyMillis() < until)
         CancelToken{}.wait(10);
     cancel.requestStop();
-    require(fileExists(ready) && !result.get() && cancel.token().wait(1000), "interrupt running process");
+    require(fileExists(ready) && result.get().status == ProcessStatus::Cancelled && cancel.token().wait(1000),
+            "interrupt running process");
     script("exec /bin/sleep 3\n");
     const auto start = steadyMillis();
-    require(!runHiddenProcess(cli, ProcessMode::Usage, fixture.root, {}, L"", {}, start + 100) &&
+    require(runHiddenProcess(cli, ProcessMode::Usage, fixture.root, {}, L"", {}, start + 100).status ==
+                    ProcessStatus::Timeout &&
                 steadyMillis() - start < 2000,
             "enforce subprocess deadline");
     CancelToken{}.wait(1050);

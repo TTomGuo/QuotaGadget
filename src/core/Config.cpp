@@ -49,8 +49,8 @@ Json timestamp(int64_t epoch) {
     return epoch ? Json::str(formatIsoTimestamp(epoch)) : Json{};
 }
 
-Json nullableText(const std::string& value) {
-    return value.empty() ? Json{} : Json::str(value);
+Json nullableText(std::string_view value) {
+    return value.empty() ? Json{} : Json::str(std::string(value));
 }
 
 std::optional<double> coordinate(const Json& value) {
@@ -148,14 +148,15 @@ void applyCacheJson(std::string_view text, AppConfig& config) {
             // Build a detached snapshot. A bad window must not leave half of this entry installed.
             AccountQuota quota;
             quota.fetchedEpoch = parseIsoTimestamp(entry["FetchedAt"].stringView());
-            quota.tier = entry["Tier"].text();
-            quota.email = entry["Email"].text();
+            quota.tier = quotaLabel(entry["Tier"].stringView());
+            quota.email = quotaEmail(entry["Email"].stringView());
             const auto windows = entry["Windows"].items();
             quota.windows.reserve(windows.size());
             for (const auto& record : windows) {
                 QuotaWindow window{record["Name"].stringView(), record["UsedPercent"].number(-1),
                                    parseIsoTimestamp(record["ResetsAt"].stringView())};
                 if (window.name.empty() || window.usedPercent < 0 || window.usedPercent > 100) bad();
+                if (quotaLabel(window.name).empty()) continue;
                 quota.windows.push_back(std::move(window));
             }
             const auto& resets = entry["Resets"];
@@ -186,15 +187,17 @@ std::string serializeCacheJson(const AppConfig& config) {
         account.set("ProfileDir", Json::str(wideToUtf8(row.account.profileDir)));
         entry.set("Account", std::move(account));
         for (auto& window : quota.windows) {
+            if (quotaLabel(window.name).empty()) continue;
             Json record = Json::object(3);
             record.setString("Name", window.name);
             record.setNumber("UsedPercent", window.usedPercent);
             record.set("ResetsAt", timestamp(window.resetEpoch));
             windows.push(std::move(record));
         }
+        if (windows.items().empty()) continue;
         entry.set("Windows", std::move(windows));
-        entry.set("Tier", nullableText(quota.tier));
-        entry.set("Email", nullableText(quota.email));
+        entry.set("Tier", nullableText(quotaLabel(quota.tier)));
+        entry.set("Email", nullableText(quotaEmail(quota.email)));
         entry.set("FetchedAt", timestamp(quota.fetchedEpoch));
         Json resets;
         if (quota.savedResets >= 0) {

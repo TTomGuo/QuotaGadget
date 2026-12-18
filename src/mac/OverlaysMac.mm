@@ -103,6 +103,10 @@ NSPoint menuOrigin(NSPoint anchor, NSRect work, const Layout& menu, NSWindow* co
         statusPanel = panel(content, NO);
     }
     statusLayout = buildStatusLayout(message, model->view.light, NSWidth(work), NSHeight(work));
+    if (statusLayout.items.empty()) {
+        [self hideStatus];
+        return;
+    }
     statusPanel.appearance = cardPanel.appearance;
     const auto size = CGSizeMake(statusLayout.width, statusLayout.height);
     const auto origin = macStatusOrigin(cardPanel.frame, work, size, model->config.isCompact());

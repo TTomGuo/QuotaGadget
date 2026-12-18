@@ -62,7 +62,48 @@ fs::path leafPath(std::wstring_view text) {
     return path.filename();
 }
 
+bool safeMetadata(std::string_view text, bool email) {
+    char folded[320];
+    if (text.empty() || text.size() > std::size(folded)) return false;
+    for (size_t i = 0; i < text.size(); ++i) {
+        const char c = text[i];
+        if (static_cast<unsigned char>(c) < 32 || c == 127) return false;
+        folded[i] = c >= 'A' && c <= 'Z' ? static_cast<char>(c + ('a' - 'A')) : c;
+    }
+    const std::string_view lower(folded, text.size());
+    for (const auto marker : {"bearer ", "basic ", "authorization:", "access_token=", "refresh_token=",
+                              "id_token=", "api_key=", "api-key=", "cookie=", "session=", "sk-proj-", "sk-ant-",
+                              "sk-svcacct-", "ghp_", "github_pat_", "ya29.", "xoxb-", "xoxp-"})
+        if (lower.find(marker) != lower.npos) return false;
+    // Scan the entire label. In an address, short fragments inside a word are common (ask-team@…).
+    for (const auto prefix : {"sk-", "eyj", "aiza"}) {
+        for (auto i = lower.find(prefix); i != lower.npos; i = lower.find(prefix, i + 1)) {
+            if (!email || !i) return false;
+            const auto previous = lower[i - 1];
+            if (!(previous >= 'a' && previous <= 'z') && !(previous >= '0' && previous <= '9')) return false;
+            // Preserve only short word fragments in mailbox aliases, never a joined key or JWT.
+            const auto tail = lower.substr(i);
+            const auto word = tail.substr(0, tail.find_first_of("+@="));
+            if (word.size() >= 20 || word.find_first_of("._") != word.npos) return false;
+        }
+    }
+    return true;
+}
+
 } // namespace
+
+std::string_view quotaEmail(std::string_view text) {
+    const auto at = text.find('@');
+    if (at == 0 || at == text.npos || at + 1 == text.size() || text.find('@', at + 1) != text.npos ||
+        text.find_first_of(" ()<>,;:\\\"[]") != text.npos || text.find('=', at + 1) != text.npos ||
+        !safeMetadata(text, true))
+        return {};
+    return text;
+}
+
+std::string_view quotaLabel(std::string_view text) {
+    return text.find_first_of("<>{}[]\":=") == text.npos && safeMetadata(text, false) ? text : std::string_view{};
+}
 
 bool equalAsciiFolded(std::wstring_view left, std::wstring_view right) {
     const auto fold = [](wchar_t ch) { return ch >= L'A' && ch <= L'Z' ? ch + (L'a' - L'A') : ch; };

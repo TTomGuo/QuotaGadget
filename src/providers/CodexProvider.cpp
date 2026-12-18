@@ -1,9 +1,8 @@
 // providers — Resolve Codex identity, quota and saved resets through HTTPS or the local CLI.
 // Workers hold the Codex gate for import probes, login, quota requests and reset redemption.
-// Duplicate checks and email lookups after a failed fetch read the profile outside that gate.
+// Duplicate checks can read the display claims without the gate.
 
 #include "ProviderCommon.h"
-#include "platform/Process.h"
 #include <algorithm>
 #include <exception>
 
@@ -98,15 +97,14 @@ void provider::readCodexIdentity(const Json& auth, AccountQuota& quota) {
 namespace {
 using namespace provider;
 
-std::optional<std::string> codexRpc(const std::wstring& cli, const std::wstring& profile, CancelToken stop,
-                                    const wchar_t* arguments, decltype(RpcHandshake::next) next,
-                                    uint64_t deadline = steadyMillis() + 20000) {
+ProcessResult codexRpc(const std::wstring& cli, const std::wstring& profile, CancelToken stop,
+                       const wchar_t* arguments, decltype(RpcHandshake::next) next) {
     const RpcHandshake handshake{R"({"id":1,"method":"initialize","params":{"clientInfo":)"
                                  R"({"name":"quota-gadget","title":null,"version":"1.0"},"capabilities":null}})",
                                  std::move(next)};
     return runHiddenProcess(cli, ProcessMode::Usage, profile,
                             {{L"CODEX_HOME", profile}, {L"OPENAI_API_KEY", L""}, {L"CODEX_API_KEY", L""}},
-                            arguments, stop, deadline, &handshake);
+                            arguments, stop, steadyMillis() + 20000, &handshake);
 }
 
 HttpReply codexUsageRequest(const Json& auth, CancelToken stop, OAuthRequest send, bool details) {
@@ -229,12 +227,17 @@ AccountQuota provider::fetchOAuth(const AccountSpec& account, const std::wstring
     return failed("Invalid profile");
 }
 
-std::string provider::localCodexEmail(const AccountSpec& account, const std::wstring& home) {
+void provider::readLocalCodexLabels(const AccountSpec& account, const std::wstring& home,
+                                    AccountQuota& quota) try {
     const auto path = checkedCodexPath(account, ownedProfilePath(home, account.profileDir));
-    if (path.empty() || !fileExists(path)) return {};
-    AccountQuota quota;
-    readCodexIdentity(readJsonFile(path), quota);
-    return quota.email;
+    if (path.empty() || !fileExists(path)) return;
+    AccountQuota identity;
+    readCodexIdentity(readJsonFile(path), identity);
+    quota.email = std::move(identity.email);
+    quota.tier = std::move(identity.tier);
+} catch (const std::exception&) {
+
+    // Optional display claims must not replace the fetch diagnosis.
 }
 
 std::optional<AccountQuota> provider::fetchCodexCli(const AccountSpec& account, const std::wstring& home,
@@ -247,17 +250,14 @@ std::optional<AccountQuota> provider::fetchCodexCli(const AccountSpec& account, 
     if (!visibleAscii(expectedAccount)) return {};
 
     const auto cli = findProviderCli(ProviderKind::Codex);
-    if (cli.empty()) return failed("codex CLI not found");
-    const auto deadline = steadyMillis() + 20000;
-    const auto result = codexRpc(
-        cli, account.profileDir, stop, L"app-server --listen stdio://",
-        [](const Json&, const std::wstring&) -> std::optional<std::string> {
-            return "{\"method\":\"initialized\"}\n{\"id\":2,\"method\":\"account/rateLimits/read\"}";
-        },
-        deadline);
+    const auto result =
+        codexRpc(cli, account.profileDir, stop, L"app-server --listen stdio://",
+                 [](const Json&, const std::wstring&) -> std::optional<std::string> {
+                     return "{\"method\":\"initialized\"}\n{\"id\":2,\"method\":\"account/rateLimits/read\"}";
+                 });
     if (stop.stop_requested()) return {};
-    if (!result) return failed(steadyMillis() >= deadline ? "codex CLI timed out" : "Check codex CLI login");
-    const auto json = Json::parse(*result);
+    if (!result) return failed(cliError(ProviderKind::Codex, result.status));
+    const auto json = Json::parse(result.output);
     const auto reportedAccount = json["accountId"].stringView();
     if (!reportedAccount.empty() && reportedAccount != expectedAccount) return failed("Check codex CLI login");
 
@@ -312,7 +312,7 @@ std::string consumeCodexReset(const AccountSpec& account, const std::wstring& ho
                                      });
         if (accountChanged) return changed;
         if (result) {
-            const auto reply = Json::parse(*result);
+            const auto reply = Json::parse(result.output);
             const auto outcome = reply["outcome"].stringView();
             if (outcome == "reset" || outcome == "alreadyRedeemed") return {};
             if (outcome == "nothingToReset") return "Quota is already at 100%.";
@@ -326,11 +326,11 @@ std::string consumeCodexReset(const AccountSpec& account, const std::wstring& ho
 
 bool provider::signInCodex(const std::wstring& cli, const std::wstring& profile, CancelToken stop) {
 #ifdef __APPLE__
-    return runHiddenProcess(cli, ProcessMode::Login, profile, {{L"CODEX_HOME", profile}},
-                            L"-c cli_auth_credentials_store=file login", stop)
+    constexpr auto args = L"-c cli_auth_credentials_store=file login";
 #else
-    return runHiddenProcess(cli, ProcessMode::Login, profile, {{L"CODEX_HOME", profile}}, L"login", stop)
+    constexpr auto args = L"login";
 #endif
-        .has_value();
+    return runHiddenProcess(cli, ProcessMode::Login, profile, {{L"CODEX_HOME", profile}}, args, stop).status ==
+           ProcessStatus::Success;
 }
 } // namespace qg

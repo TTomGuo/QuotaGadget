@@ -2,7 +2,6 @@
 // Workers hold the provider gate across live probes and tier cache access. Pure decoders need no lock.
 
 #include "ProviderCommon.h"
-#include "platform/Process.h"
 #include <algorithm>
 #include <array>
 #include <exception>
@@ -32,11 +31,11 @@ void addFraction(AccountQuota& quota, std::string_view name, const Json& bucket,
 void groups(AccountQuota& quota, const Json& data, bool desktop) {
     for (const auto& group : data.items()) {
         auto pool = group[desktop ? "displayName" : "name"].stringView();
-        if (pool == "Gemini Models")
+        if (pool == "Gemini Models" || pool == "Gemini")
             pool = "Gemini";
-        else if (pool == "Claude and GPT models")
+        else if (pool == "Claude and GPT models" || pool == "Claude" || pool == "Claude/GPT")
             pool = "Claude";
-        else if (desktop || !plainText(pool))
+        else
             pool = {};
         for (const auto& bucket : group["buckets"].items()) {
             struct Bucket {
@@ -55,15 +54,22 @@ void groups(AccountQuota& quota, const Json& data, bool desktop) {
                 }
             }
             const auto period = bucket["window"].stringView();
-            if (!pool.empty() &&
-                (period == "5h" || period == "weekly" || (!desktop && !period.empty() && plainText(period)))) {
-                std::string qualified(pool);
-                qualified += ' ';
-                qualified += period == "weekly" ? "Week" : period;
-                addFraction(quota, qualified, bucket, desktop);
-            }
+            if (pool.empty() || period.find(' ') != period.npos) continue;
+            const bool weekly = period == "weekly" || quotaPeriod(period) == QuotaPeriod::Weekly;
+            if (weekly || period == "5h")
+                addFraction(quota, std::string(pool) + (weekly ? " Week" : " 5h"), bucket, desktop);
         }
     }
+}
+
+std::string tierName(std::string_view name) {
+    constexpr std::string_view prefix = "Google AI ";
+    if (name.starts_with(prefix)) name.remove_prefix(prefix.size());
+    if (name == "Ultra (5x)") return "Ultra 5×";
+    if (name == "Ultra (20x)") return "Ultra 20×";
+    if (name == "Google AI") return {};
+    if (const auto known = normalizePlan(name); !known.empty()) return std::string(known);
+    return std::string(quotaLabel(name));
 }
 
 std::string formatTier(const Json& tier) {
@@ -72,13 +78,7 @@ std::string formatTier(const Json& tier) {
         auto name = normalizePlan(id.substr(3, id.size() - 8));
         if (!name.empty()) return std::string(name);
     }
-    auto name = tier["name"].text();
-    constexpr std::string_view prefix = "Google AI ";
-    if (name.starts_with(prefix)) name.erase(0, prefix.size());
-    if (!plainText(name) || name == "Google AI") return {};
-    if (name == "Ultra (5x)") return "Ultra 5×";
-    if (name == "Ultra (20x)") return "Ultra 20×";
-    return name;
+    return tierName(tier["name"].stringView());
 }
 
 struct HubFile {
@@ -118,16 +118,23 @@ std::array<HubFile, 10> hubs() {
     return matches;
 }
 
+std::string_view errorCode(const Json& data) {
+    return data["error"].kind == Json::Object ? data["error"]["code"].stringView() : data["code"].stringView();
+}
+
+bool loginRequired(std::string_view code) {
+    return code == "unauthenticated" || code == "permission_denied";
+}
+
 // Keep the most actionable observation across both methods, ports and candidate hubs.
 struct RpcFailure {
-    enum Cause { None, Unreachable, Timeout, Invalid, Empty, Rpc, Http, Login } cause{};
+    enum Cause { None, Empty, Invalid, Unreachable, Timeout, Rpc, Http, Login } cause{};
 
     unsigned long status{};
 
     void observe(const HttpReply& reply) {
-        const auto code = reply.data["error"].kind == Json::Object ? reply.data["error"]["code"].stringView()
-                                                                   : reply.data["code"].stringView();
-        if (reply.status == 401 || reply.status == 403 || code == "unauthenticated" || code == "permission_denied")
+        const auto code = errorCode(reply.data);
+        if (reply.status == 401 || reply.status == 403 || loginRequired(code))
             cause = Login;
         else if (reply.status && (reply.status < 200 || reply.status >= 300)) {
             if (cause < Http) {
@@ -187,12 +194,20 @@ Json liveHub(const std::wstring& path, RpcFailure& failure) {
 } // namespace
 
 void provider::parseAntigravityUsage(AccountQuota& quota, const Json& json) {
-    if (json["status"].stringView() != "SUCCESS" || json["command"]["name"].stringView() != "usage") {
-        quota.error = json["status"].stringView() == "ERROR" ? "Check agy login" : "Unexpected response format";
+    const bool usage = json["command"]["name"].stringView() == "usage";
+    const auto& data = json["command"]["data"];
+    if (usage) {
+        quota.email = address(data["email"]);
+        quota.tier = formatTier(data["userTier"]);
+    }
+    if (json["status"].stringView() == "ERROR") {
+        quota.error = loginRequired(errorCode(json)) ? "Check agy login" : "agy CLI failed";
         return;
     }
-    const auto& data = json["command"]["data"];
-    quota.email = address(data["email"]);
+    if (!usage || json["status"].stringView() != "SUCCESS" || data["groups"].kind != Json::Array) {
+        quota.error = "agy CLI returned invalid data";
+        return;
+    }
     groups(quota, data["groups"], false);
 }
 
@@ -203,10 +218,7 @@ AccountQuota provider::parseDaemon(const Json& summary, const Json& data) {
     const auto& status = data["userStatus"];
     quota.email = address(status["email"]);
     quota.tier = formatTier(status["userTier"]);
-    if (quota.tier.empty()) {
-        auto plan = status["planStatus"]["planInfo"]["planName"].text();
-        if (plainText(plan)) quota.tier = std::move(plan);
-    }
+    if (quota.tier.empty()) quota.tier = tierName(status["planStatus"]["planInfo"]["planName"].stringView());
     if (quota.windows.empty()) {
         for (const auto& model : status["cascadeModelConfigData"]["clientModelConfigs"].items()) {
             if (!enabled(model)) continue;
@@ -344,12 +356,11 @@ bool provider::authenticateAntigravity(const std::wstring& cli, const std::wstri
     createDirectories(home);
     return runHiddenProcess(cli, ProcessMode::Login, home, {}, acpArgs, stop, steadyMillis() + 600000,
                             &authHandshake)
-        .has_value();
+               .status == ProcessStatus::Success;
 }
 
-std::string provider::agyCommand(const std::wstring& cli, bool tier, CancelToken stop) {
-    if (!tier)
-        return runHiddenProcess(cli, ProcessMode::Usage, temporaryDirectory(), {}, usageArgs, stop).value_or("");
+ProcessResult provider::agyCommand(const std::wstring& cli, bool tier, CancelToken stop) {
+    if (!tier) return runHiddenProcess(cli, ProcessMode::Usage, temporaryDirectory(), {}, usageArgs, stop);
     auto dir = joinPath(temporaryDirectory(), joinText({L"QuotaGadget-", randomPathId()}));
     if (!createNewDirectory(dir)) return {};
 
@@ -360,10 +371,9 @@ std::string provider::agyCommand(const std::wstring& cli, bool tier, CancelToken
     } cleanup{dir};
 
     return runHiddenProcess(
-               cli, ProcessMode::Usage, dir,
-               {{homeVariable, dir}, {L"ANTIGRAVITY_GEMINI_DIR", L""}, {L"ANTIGRAVITY_APP_DATA_DIR", L""}},
-               tierArgs, stop, steadyMillis() + 15000, &tierHandshake)
-        .value_or("");
+        cli, ProcessMode::Usage, dir,
+        {{homeVariable, dir}, {L"ANTIGRAVITY_GEMINI_DIR", L""}, {L"ANTIGRAVITY_APP_DATA_DIR", L""}}, tierArgs,
+        stop, steadyMillis() + 15000, &tierHandshake);
 }
 
 AccountQuota provider::fetchAntigravity(bool manual, CancelToken stop, int64_t (*epoch)()) {
@@ -374,15 +384,22 @@ AccountQuota provider::fetchAntigravity(bool manual, CancelToken stop, int64_t (
     if (cli.empty()) return failed(failure.message());
     const auto usage = agyCommand(cli, false, stop);
     if (stop.stop_requested()) return failed("Refresh cancelled");
-    if (usage.empty()) return failed(failure.cause ? failure.message() : "Check agy login");
     AccountQuota quota;
-    try {
-        quota = provider::parseUsage(ProviderKind::Antigravity, Json::parse(usage));
-    } catch (const std::exception&) {
-        return failed(failure.cause ? failure.message() : "Unexpected response format");
+    if (!usage) {
+        quota.error = cliError(ProviderKind::Antigravity, usage.status);
+    } else {
+        try {
+            quota = provider::parseUsage(ProviderKind::Antigravity, Json::parse(usage.output));
+        } catch (const std::exception&) {
+            quota.error = cliError(ProviderKind::Antigravity, ProcessStatus::InvalidData);
+        }
+    }
+    if (quota.windows.empty()) {
+        // Rank only after parsing. Retain display claims even when the primary reason wins.
+        if (failure.cause >= RpcFailure::Unreachable) quota.error = failure.message();
+        return quota;
     }
     const auto& email = quota.email;
-    if (!quota.error.empty()) return quota;
     // A tier belongs to a specific account. An anonymous or changed identity invalidates the previous label.
     if (email.empty() || email != tierCache.email) {
         tierCache.email = email;
@@ -390,21 +407,21 @@ AccountQuota provider::fetchAntigravity(bool manual, CancelToken stop, int64_t (
         tierCache.next = 0;
     }
     if (!manual && epoch() < tierCache.next) {
-        quota.tier = tierCache.tier;
+        if (!tierCache.tier.empty()) quota.tier = tierCache.tier;
         return quota;
     }
     std::optional<std::string> tier;
     try {
         const auto reply = agyCommand(cli, true, stop);
-        if (!reply.empty()) {
-            const auto session = Json::parse(reply);
+        if (reply) {
+            const auto session = Json::parse(reply.output);
             if (session.kind == Json::Object) tier = provider::displayTier(session);
         }
     } catch (const std::exception&) {
     }
     tierCache.next = tier ? epoch() + 21600 : 0;
     if (tier) tierCache.tier = std::move(*tier);
-    quota.tier = tierCache.tier;
+    if (!tierCache.tier.empty()) quota.tier = tierCache.tier;
     return quota;
 }
 

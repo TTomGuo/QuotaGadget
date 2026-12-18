@@ -25,26 +25,32 @@ AccountQuota provider::failed(std::string reason) {
 }
 
 namespace provider {
+std::string cliError(ProviderKind provider, ProcessStatus status) {
+    const std::string cli = provider == ProviderKind::Codex ? "codex CLI" : "agy CLI";
+    switch (status) {
+    case ProcessStatus::Success:
+        return {};
+    case ProcessStatus::Cancelled:
+        return "Refresh cancelled";
+    case ProcessStatus::NotFound:
+        return cli + " not found";
+    case ProcessStatus::Timeout:
+        return cli + " timed out";
+    case ProcessStatus::InvalidData:
+        return cli + " returned invalid data";
+    case ProcessStatus::Failed:
+        return cli + " failed";
+    }
+    return {};
+}
+
 bool visibleAscii(std::string_view text) {
     return !text.empty() && text.size() <= 65536 &&
            std::ranges::all_of(text, [](unsigned char byte) { return byte >= '!' && byte <= '~'; });
 }
 
-bool plainText(std::string_view text) {
-    // Display fields can outlive the response in cache.json. Exclude embedded headers, cookie
-    // assignments, markup and serialized objects even when they arrive in a valid JSON string.
-    return text.size() <= 320 && text.find_first_of("<>{}[]\":=") == text.npos &&
-           !std::ranges::equal(text.substr(0, 7), std::string_view("bearer "), {}, lowerAscii) &&
-           std::ranges::none_of(text, [](unsigned char byte) { return byte < 32 || byte == 127; });
-}
-
 std::string address(const Json& json) {
-    auto text = json.stringView();
-    auto at = text.find('@');
-    if (!plainText(text) || at == 0 || at == text.npos || at + 1 == text.size() ||
-        text.find('@', at + 1) != text.npos || text.find(' ') != text.npos)
-        return {};
-    return std::string(text);
+    return std::string(quotaEmail(json.stringView()));
 }
 
 int64_t integer(const Json& json, int64_t max) {
@@ -220,7 +226,9 @@ std::string localEmail(const AccountSpec& account, const std::wstring& home) {
             // oauthAccount supplies an email label only. Never retrieve a Claude token or open Keychain.
             return provider::address(provider::readJsonFile(path)["oauthAccount"]["emailAddress"]);
         }
-        return provider::localCodexEmail(account, home);
+        AccountQuota labels;
+        provider::readLocalCodexLabels(account, home, labels);
+        return std::move(labels.email);
     } catch (const std::exception&) {
         return {};
     }
@@ -256,7 +264,9 @@ bool canImport(const AccountSpec& account, CancelToken stop) {
         if (provider::hasAntigravityDesktop()) return true;
         const auto cli = provider::findProviderCli(account.provider);
         if (cli.empty()) return false;
-        const auto usage = Json::parse(provider::agyCommand(cli, false, stop));
+        const auto response = provider::agyCommand(cli, false, stop);
+        if (!response) return false;
+        const auto usage = Json::parse(response.output);
         return usage["status"].stringView() == "SUCCESS" && usage["command"]["name"].stringView() == "usage";
     } catch (const std::exception&) {
         return false;
@@ -278,6 +288,8 @@ AccountQuota fetchQuota(const AccountSpec& account, const std::wstring& home, bo
             quota = provider::fetchAntigravity(manual, stop);
         } else {
             quota = provider::fetchOAuth(account, home, stop, httpsRequest, provider::fetchCodexCli);
+            if (!quota.error.empty() && !stop.stop_requested())
+                provider::readLocalCodexLabels(account, home, quota);
         }
         if (stop.stop_requested()) return failed("Refresh cancelled");
         if (!quota.fetchedEpoch && quota.error.empty()) quota.fetchedEpoch = nowEpochSeconds();
@@ -287,9 +299,6 @@ AccountQuota fetchQuota(const AccountSpec& account, const std::wstring& home, bo
                        : account.provider == ProviderKind::Antigravity ? "Unexpected response format"
                                                                        : "Invalid profile");
     }
-    if (account.provider == ProviderKind::Codex && !quota.error.empty() && quota.email.empty() &&
-        !stop.stop_requested())
-        quota.email = localEmail(account, home);
     return quota;
 }
 

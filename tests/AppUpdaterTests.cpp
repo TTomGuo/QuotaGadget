@@ -106,8 +106,10 @@ RawHttpReply releaseFixture(std::wstring_view url, const std::wstring& headers, 
 
 #ifdef __APPLE__
 std::optional<std::string> macFixtureTool(const FileFixture& fixture, const wchar_t* tool, const wchar_t* args) {
-    return runHiddenProcess(tool, ProcessMode::Usage, fixture.root.wstring(), {}, args, {},
-                            steadyMillis() + 30000);
+    auto result =
+        runHiddenProcess(tool, ProcessMode::Usage, fixture.root.wstring(), {}, args, {}, steadyMillis() + 30000);
+    if (!result) return {};
+    return std::move(result.output);
 }
 
 constexpr auto bundleMarker = "Contents/Resources/fixture.txt";

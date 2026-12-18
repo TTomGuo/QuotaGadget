@@ -128,10 +128,12 @@ bool nonblocking(int fd) {
 
 } // namespace
 
-std::optional<std::string> runHiddenProcess(const std::wstring& cli, ProcessMode mode, const std::wstring& cwd,
-                                            Environment env, const wchar_t* arguments, CancelToken stop,
-                                            uint64_t deadline, const RpcHandshake* rpc) {
-    if (cli.empty() || stop.stop_requested() || (deadline && steadyMillis() >= deadline)) return {};
+ProcessResult runHiddenProcess(const std::wstring& cli, ProcessMode mode, const std::wstring& cwd, Environment env,
+                               const wchar_t* arguments, CancelToken stop, uint64_t deadline,
+                               const RpcHandshake* rpc) {
+    if (stop.stop_requested()) return {ProcessStatus::Cancelled};
+    if (cli.empty()) return {ProcessStatus::NotFound};
+    if (deadline && steadyMillis() >= deadline) return {ProcessStatus::Timeout};
     if (!deadline) deadline = steadyMillis() + (mode == ProcessMode::Usage ? 90000 : 600000);
     std::vector<std::string> args{wideToUtf8(cli)};
     // Callers pass fixed, whitespace-separated switches. The executable path and cwd are always separate.
@@ -161,7 +163,9 @@ std::optional<std::string> runHiddenProcess(const std::wstring& cli, ProcessMode
     if (!cwd.empty() && posix_spawn_file_actions_addchdir_np(&spawn.actions, wideToUtf8(cwd).c_str())) return {};
     Child child;
     pid_t pid;
-    if (posix_spawn(&pid, args.front().c_str(), &spawn.actions, &spawn.attrs, argv.data(), envp.data())) return {};
+    const int error =
+        posix_spawn(&pid, args.front().c_str(), &spawn.actions, &spawn.attrs, argv.data(), envp.data());
+    if (error) return {error == ENOENT ? ProcessStatus::NotFound : ProcessStatus::Failed};
     child.pid = pid;
     input.closeEnd(0);
     output.closeEnd(1);
@@ -180,7 +184,7 @@ std::optional<std::string> runHiddenProcess(const std::wstring& cli, ProcessMode
     int status{};
     while (!stop.stop_requested()) {
         const auto now = steadyMillis();
-        if (now >= deadline) return {};
+        if (now >= deadline) return {ProcessStatus::Timeout};
         pollfd fds[]{{output.end[0], POLLIN, 0},
                      {outgoing.empty() ? -1 : input.end[1], POLLOUT, 0},
                      {stop.event(), POLLIN, 0}};
@@ -189,7 +193,7 @@ std::optional<std::string> runHiddenProcess(const std::wstring& cli, ProcessMode
             if (errno == EINTR) continue;
             return {};
         }
-        if (stop.stop_requested()) return {};
+        if (stop.stop_requested()) return {ProcessStatus::Cancelled};
         if (fds[1].revents) {
             const auto n = write(input.end[1], outgoing.data(), outgoing.size());
             if (n > 0)
@@ -203,8 +207,8 @@ std::optional<std::string> runHiddenProcess(const std::wstring& cli, ProcessMode
             if (n < 0 && errno != EAGAIN && errno != EINTR) return {};
             if (n == 0) output.closeEnd(0);
             if (n > 0) {
-                if (!response.consume({chunk, static_cast<size_t>(n)}, cwd, queue)) return {};
-                if (response.result) return std::move(response.result);
+                if (!response.consume({chunk, static_cast<size_t>(n)}, cwd, queue)) return {response.failure};
+                if (response.result) return {ProcessStatus::Success, std::move(*response.result)};
                 continue; // Drain pending output, even if the child already exited.
             }
         }
@@ -214,15 +218,15 @@ std::optional<std::string> runHiddenProcess(const std::wstring& cli, ProcessMode
             child.reaped = finished == pid;
         }
         if (!child.reaped) continue;
-        if (rpc || !WIFEXITED(status) || WEXITSTATUS(status) != 0) return {};
+        if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) return {};
         // A descendant may have written its last bytes between poll and waitpid.
         if (output.end[0] >= 0) {
             pollfd ready{output.end[0], POLLIN, 0};
             if (poll(&ready, 1, 0) > 0 && (ready.revents & POLLIN)) continue;
         }
-        return std::move(response.bytes);
+        return response.finish(true);
     }
-    return {};
+    return {ProcessStatus::Cancelled};
 }
 
 bool liveProcess(int64_t pid) {

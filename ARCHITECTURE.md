@@ -81,7 +81,7 @@ stateDiagram-v2
 ```
 
 - Match by `AccountSpec` (provider and profile), independent of row index. A pending automatic fetch can acquire one `repeatManual` follow-up. Another request against a manual fetch adds no work.
-- An ordinary failure records a local reason on the previous snapshot. Its windows remain visible and `canUseSavedReset` stays false until a successful refresh clears the error. If both emails are known and differ, replace the snapshot even when the new one has no windows. This prevents old readings following a changed identity.
+- An ordinary failure records a local reason on the previous snapshot. Its windows remain visible and `canUseSavedReset` stays false until a successful refresh clears the error. A row without readings can keep a validated email and tier from a failed fetch. Leave anonymous cached windows anonymous. If both emails are known and differ, replace the snapshot and evict the old readings from cache.
 - A successful result with windows and no sample timestamp takes the completion time. The cache writer skips undated or empty snapshots. `WorkerEffects::fetch` borrows the completed task, so the host must consume it before that result leaves scope.
 - `View::now` is a Unix-seconds snapshot. Zero disables aging of positive timestamps and filtering of future resets. A missing fetch time is stale even with no clock. The elapsed-age test is strictly greater than 900 seconds.
 - Use `steadyMillis()` for process deadlines and reorder animation. A wall-clock adjustment can affect age labels and scheduled checks without changing drag interpolation.
@@ -100,12 +100,14 @@ The UI can inspect the stable tag and immutable fetch identity while the worker 
 | Test-only threads | [ProviderTestsWin.cpp](tests/ProviderTestsWin.cpp) uses `std::jthread` for login cancellation. The opt-in [Windows input test](tests/Tests.cpp) gives its tray and foreground peer separate threads. Production jobs use the native mechanisms above. |
 
 One non-recursive mutex per `ProviderKind` serializes import probes, login and quota requests across accounts. `providerGate` retries a busy mutex after a cancellable 25 ms wait. Codex reset redemption takes the same gate. Distinct providers can progress concurrently.
-`localEmail` acquires no gate. Codex duplicate checks and the email fallback after a failed fetch read identity outside the gate. These reads supply display and matching hints only.
+`localEmail` acquires no gate for duplicate checks. After a failed fetch, Codex reads the profile's display claims under the provider gate. Neither path grants reset authority.
 
 Cancellation is cooperative, so a result may arrive after a stop request. At handoff the host treats a stopped sign-in as cancelled even if the worker reported success.
 If a worker throws, both hosts keep its current payload for completion. Discovery can return accounts found before the exception.
 
 The [process contract](src/platform/Process.h) defaults to 90 seconds for usage and 600 seconds for login. A supplied monotonic deadline overrides those defaults. Codex app-server RPC uses 20 seconds. Both hosts discard ordinary login output and cap ordinary usage output at 4 MiB in total. RPC applies the 4 MiB cap to each line including its newline, independent of pipe read boundaries. It keeps the incomplete line between reads and scans only the new bytes for delimiters. One matching initialization reply permits exactly one follow-up request.
+
+`ProcessResult` distinguishes a missing executable, timeout, cancellation, process failure and invalid data. Only success carries output. A clean exit before a complete RPC exchange indicates invalid data. Only explicit authentication evidence warrants login guidance.
 
 ## Native presentation
 
@@ -170,9 +172,10 @@ Each file has its own commit point. A settings write can succeed even if a subse
 | [Claude](src/providers/ClaudeProvider.cpp) | Read `plan-usage-history.json` from Claude Desktop data directories. Versions 1 and 2 require a newest sample with an organization and usable quota fields. Sample timestamps are milliseconds. Reject skew over 60 seconds into the future or data over two hours old. [ProviderCommon.cpp](src/providers/ProviderCommon.cpp) may read `oauthAccount.emailAddress` in `.claude.json` for display. No Claude CLI, OAuth request, token lookup or Keychain access. |
 | [Antigravity](src/providers/AntigravityProvider.cpp) | Inspect local `hub_*.json` records, validate process, port and CSRF data, then query the loopback daemon at `127.0.0.1`. A recognized reply is authoritative even with no windows. Otherwise use `agy` if available. The CLI tier cache is keyed by email, lasts up to six hours and can be bypassed by a manual refresh. |
 
-- Codex can exchange once on an owned profile's first 401. Exchange errors identify token refresh. A final 401, 403 or 429 skips the CLI. A failed CLI probe preserves a specific usage error. If an owned profile has only an account ID, the CLI can report its own missing executable, timeout or login problem.
+- Codex can exchange once on an owned profile's first 401. Exchange errors identify token refresh. A final 401, 403 or 429 skips the CLI. A failed CLI probe preserves a specific usage error. If an owned profile has only an account ID, report the CLI outcome.
 - Claude distinguishes absent or old history, unreadable data and missing quota fields. An explicitly empty organization suggests checking the Desktop login. No network call is needed to make that distinction.
-- Antigravity tracks the best evidence across both RPC methods, ports and live hubs. Report authentication, HTTP or RPC failures before a generic port error. A missing daemon and CLI prompt the user to open Desktop.
+- Antigravity tracks the best evidence across both RPC methods, ports and live hubs. A usable CLI reading wins. When the CLI returns an error or no usable windows, retain its validated identity and prefer a specific daemon failure. A missing daemon and CLI prompt the user to open Desktop.
+- Antigravity maps known pool and period combinations to local names. Provider parsing, cache reads and writes, and account labels share field-specific checks. Email aliases retain `+` and `=` in the local part. Reject embedded credential markers, including mixed-case authorization schemes.
 
 A **saved reset** needs separate authorization. `selectResetRow` snapshots account, email and live ID. Both selection and confirmation recheck eligibility, active expiries and in-flight work.
 Under the Codex gate, `consumeCodexReset` checks a nonempty matching on-disk account ID before CLI launch and again during the handshake. One request carries a fresh idempotency key. A confirmed reset or already-redeemed response triggers a manual refresh. An ambiguous outcome asks the user to refresh instead of spending a second credit.

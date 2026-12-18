@@ -73,6 +73,11 @@ struct AccountRow {
 
 bool equalAsciiFolded(std::wstring_view left, std::wstring_view right);
 
+// Borrow a safe account field, or an empty view. Email aliases can contain '+' and '='.
+// Provider replies and legacy cache records share these boundaries.
+std::string_view quotaEmail(std::string_view);
+std::string_view quotaLabel(std::string_view);
+
 // The ordinal is the sort rank within each pool. Other preserves the provider label for unknown periods.
 enum class QuotaPeriod { FiveHour, Weekly, Other };
 QuotaPeriod quotaPeriod(std::string_view name);

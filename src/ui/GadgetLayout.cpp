@@ -49,6 +49,7 @@ std::wstring ageLabel(uint64_t age) {
 }
 
 std::wstring quotaWindowLabel(std::string_view name) {
+    if (quotaLabel(name).empty()) return L"Quota";
     const auto pool = quotaPool(name);
     const auto period = quotaPeriod(name);
     if (period == QuotaPeriod::Other) {
@@ -98,7 +99,7 @@ struct Freshness {
     }
 
     std::wstring label(const View& view) const {
-        if (failed) return L"Sync failed";
+        if (failed) return syncFailureTitle;
         if (stale) return *oldest ? L"Stale · " + ageLabel(elapsedSeconds(view.now, *oldest)) : L"Stale";
         if (view.refreshing) return L"Refreshing…";
         if (loading) return L"Loading…";
@@ -285,16 +286,16 @@ struct GadgetBuilder : Builder {
         name.rect.w = std::ceil(measure(name).width);
         const float emailX = name.rect.x + name.rect.w + kColumnGap;
         float emailRight = right;
-        if (!quota.tier.empty()) {
-            auto& tier = text({0, y, 0, kAccountHeaderHeight}, utf8ToWide(quota.tier), kAccountSize, Ink::Primary,
-                              true, Align::Right);
+        if (const auto plan = quotaLabel(quota.tier); !plan.empty()) {
+            auto& tier = text({0, y, 0, kAccountHeaderHeight}, utf8ToWide(plan), kAccountSize, Ink::Primary, true,
+                              Align::Right);
             tier.rgb = providerControl(provider).tier(view.light);
             tier.rect.w = std::min(tierLimit, std::ceil(measure(tier).width));
             tier.rect.x = right - tier.rect.w;
             emailRight = tier.rect.x - kColumnGap;
         }
-        text({emailX, y, emailRight - emailX, kAccountHeaderHeight}, utf8ToWide(quota.email), kAccountSize,
-             Ink::SecondaryText);
+        text({emailX, y, emailRight - emailX, kAccountHeaderHeight}, utf8ToWide(quotaEmail(quota.email)),
+             kAccountSize, Ink::SecondaryText);
         y += kAccountHeaderHeight + kBlockGap;
         const auto active = activeSavedResets(row, view.now);
         poolBody(row, y, limits.primary, active.count);
@@ -555,16 +556,17 @@ std::wstring freshnessDetail(std::span<const AccountRow> rows, const View& view)
     for (const auto& row : rows) {
         const auto& quota = row.quota;
         const auto name = providerLabel(row.account.provider).name;
+        const auto email = quotaEmail(quota.email);
         if (status.failed) {
             if (!syncFailed(quota)) continue;
             result += first ? L"\n" : L"\n\n";
             first = false;
             result += utf8ToWide(name);
-            if (!quota.email.empty()) result += L" · " + utf8ToWide(quota.email);
+            if (!email.empty()) result += L" · " + utf8ToWide(email);
             result += L"\n" + failureReason(quota) + L"\n";
         } else {
             result += L"\n";
-            if (rows.size() > 1) result += utf8ToWide(quota.email.empty() ? name : quota.email) + L" · ";
+            if (rows.size() > 1) result += utf8ToWide(email.empty() ? name : email) + L" · ";
         }
         wchar_t stamp[40]{};
         const auto local = localTime(quota.fetchedEpoch);
@@ -574,7 +576,10 @@ std::wstring freshnessDetail(std::span<const AccountRow> rows, const View& view)
         else
             result += L"No successful sync yet";
     }
-    if (status.failed || status.stale) result += L"\nSelect Refresh to retry";
+    if (status.failed || status.stale) {
+        result += L'\n';
+        result += syncRetryHint;
+    }
     return result;
 }
 
@@ -588,11 +593,11 @@ std::wstring compactSyncDetail(const AppConfig& config, const View& view, Hit hi
 
 std::string_view shortAccountLabel(const std::vector<AccountRow>& rows, size_t index) {
     const auto& row = rows.at(index);
-    const std::string_view email = row.quota.email;
+    const auto email = quotaEmail(row.quota.email);
     if (email.empty()) return providerLabel(row.account.provider).name;
     const auto prefix = email.substr(0, email.find('@'));
     for (const auto& other : rows) {
-        const std::string_view otherEmail = other.quota.email;
+        const auto otherEmail = quotaEmail(other.quota.email);
         const auto otherPrefix = otherEmail.substr(0, otherEmail.find('@'));
         if (&other != &row &&
             std::ranges::equal(prefix, otherPrefix, {}, provider::lowerAscii, provider::lowerAscii) &&
@@ -627,7 +632,7 @@ std::wstring formatTraySummary(const std::vector<AccountRow>& rows, size_t maxCh
         std::wstring token;
         if (rowsLeft != rows.size()) token += L'\n';
         token += utf8ToWide(providerLabel(row.account.provider).name);
-        if (!row.quota.email.empty() && std::ranges::any_of(rows, [&](const AccountRow& other) {
+        if (!quotaEmail(row.quota.email).empty() && std::ranges::any_of(rows, [&](const AccountRow& other) {
                 return &other != &row && other.account.provider == row.account.provider;
             })) {
             token += L" (";
@@ -744,8 +749,8 @@ MenuItems buildWidgetContextMenu(DisplayStyle style, const AccountRow* row, bool
 MenuItems buildResetConfirmation(const AccountRow& row, int64_t now) {
     const auto& quota = row.quota;
     std::wstring account = L"Codex";
-    for (const auto* part : {&quota.tier, &quota.email})
-        if (!part->empty()) account += L" · " + utf8ToWide(*part);
+    for (const auto part : {quotaLabel(quota.tier), quotaEmail(quota.email)})
+        if (!part.empty()) account += L" · " + utf8ToWide(part);
     const auto active = activeSavedResets(row, now);
     const auto expiry = active.expiryText(now);
     auto summary = expiry.empty() ? L"Reset quota to 100%? (" + std::to_wstring(active.count) + L" saved)"

@@ -18,6 +18,16 @@ using Environment = std::initializer_list<std::pair<std::wstring_view, std::wstr
 // Ordinary usage captures up to 4 MiB in total. RPC caps each line including LF. Login discards stdout.
 enum class ProcessMode { Usage, Login };
 
+enum class ProcessStatus { Success, NotFound, Timeout, Cancelled, Failed, InvalidData };
+
+// Only success carries stdout. A successful login has an empty payload.
+struct ProcessResult {
+    ProcessStatus status{ProcessStatus::Failed};
+    std::string output{};
+
+    explicit operator bool() const { return status == ProcessStatus::Success; }
+};
+
 // One initialization reply (ID 1) authorizes one follow-up (ID 2). initial and the callable captures
 // must survive the synchronous run. A missing next request aborts the protocol.
 struct RpcHandshake {
@@ -33,6 +43,14 @@ struct ProcessOutput {
     std::string bytes{};
     int expected = 1;
     std::optional<std::string> result{};
+    ProcessStatus failure{ProcessStatus::InvalidData};
+
+    // A clean exit without the matching RPC answer is an incomplete protocol response.
+    ProcessResult finish(bool success) {
+        if (!success) return {};
+        if (rpc) return {ProcessStatus::InvalidData};
+        return {ProcessStatus::Success, std::move(bytes)};
+    }
 
     // False aborts the exchange. True with no result means more input is needed.
     template <class Send> bool consume(std::string_view chunk, const std::wstring& cwd, Send send) {
@@ -69,14 +87,20 @@ struct ProcessOutput {
             bytes.clear();
             if (reply["method"].kind != Json::Null || reply["id"].number(-1) != expected) continue;
             const auto& answer = reply["result"];
-            if (reply["error"].kind != Json::Null || answer.kind != Json::Object) return false;
+            if (reply["error"].kind != Json::Null) {
+                failure = ProcessStatus::Failed;
+                return false;
+            }
+            if (answer.kind != Json::Object) return false;
             if (expected == 2) {
                 result = answer.dump();
                 return true;
             }
             auto request = rpc->next(answer, cwd);
-            if (!request || request->size() >= RpcHandshake::lineCapacity || !send(std::move(*request)))
+            if (!request || request->size() >= RpcHandshake::lineCapacity || !send(std::move(*request))) {
+                failure = ProcessStatus::Failed;
                 return false;
+            }
             expected = 2;
         }
         return true;
@@ -84,11 +108,10 @@ struct ProcessOutput {
 };
 
 // Arguments are fixed CLI switches. Keep paths in cli, cwd or env. A zero deadline selects 90 seconds
-// for usage or 600 for login. Otherwise pass an absolute steadyMillis() value. Failure, timeout and
-// cancellation return nullopt. A successful login returns an engaged, empty string.
-std::optional<std::string> runHiddenProcess(const std::wstring& cli, ProcessMode mode, const std::wstring& cwd,
-                                            Environment env, const wchar_t* arguments, CancelToken stop,
-                                            uint64_t deadline = 0, const RpcHandshake* rpc = nullptr);
+// for usage or 600 for login. Otherwise pass an absolute steadyMillis() value.
+ProcessResult runHiddenProcess(const std::wstring& cli, ProcessMode mode, const std::wstring& cwd, Environment env,
+                               const wchar_t* arguments, CancelToken stop, uint64_t deadline = 0,
+                               const RpcHandshake* rpc = nullptr);
 
 // A liveness hint for daemon discovery. A PID alone does not establish process identity.
 bool liveProcess(int64_t pid);

@@ -337,21 +337,64 @@ Layout buildStatusLayout(std::wstring_view text, bool light, float maxWidth, flo
     result.width =
         std::min({maxWidth, widthCap, std::max(minWidth, std::ceil(widest) + measureSlack + inset * 2)});
     const auto width = std::max(minLineWidth, result.width - inset * 2);
-    float y = padding;
-    size_t count = 0;
-    for (auto& item : result.items) {
+    const auto place = [&](Item& item, float y) {
         item.wrap = item.rect.w > width;
         const auto height = item.text.empty() ? paragraphGap
                             : item.wrap
                                 ? std::max(lineHeight, std::ceil(measure(item, width).height) + measureSlack)
                                 : lineHeight;
-        if (y + height + padding > maxHeight) break;
         item.rect = {inset, y, width, height};
-        y += height;
+        return y + height;
+    };
+    float y = padding;
+    size_t count = 0;
+    for (auto& item : result.items) {
+        const auto bottom = place(item, y);
+        if (bottom + padding > maxHeight) break;
+        y = bottom;
         ++count;
     }
-    result.items.resize(count);
-    result.height = y + padding;
+    if (count < result.items.size() && result.items.size() > 2 && result.items.front().text == syncFailureTitle &&
+        result.items.back().text == syncRetryHint) {
+        auto retry = std::move(result.items.back());
+        retry.rect.w = measure(retry).width;
+        const auto retryHeight = place(retry, 0);
+        auto summary = retry;
+        size_t end = result.items.size() - 1;
+        size_t omitted = 0;
+        // Walk back to paragraph boundaries, including any entry displaced by the footer.
+        while (end > 1) {
+            ++omitted;
+            do {
+                --end;
+            } while (end > 1 && !result.items[end].text.empty());
+            if (end > count && end > 1) continue;
+            const auto& last = result.items[end - 1].rect;
+            summary.text = L"+" + std::to_wstring(omitted) + L" more failed";
+            summary.rect.w = measure(summary).width;
+            const float bottom = place(summary, last.y + last.h);
+            if (bottom + retryHeight + padding <= maxHeight) break;
+        }
+        if (summary.rect.y + summary.rect.h + retryHeight + padding > maxHeight) {
+            // On very short work areas prioritize the count and retry action over the title.
+            end = 0;
+            summary.rect.y = padding;
+        }
+        result.items.resize(end);
+        y = summary.rect.y;
+        if (y + summary.rect.h + retryHeight + padding <= maxHeight) {
+            y += summary.rect.h;
+            result.items.push_back(std::move(summary));
+        }
+        if (y + retryHeight + padding <= maxHeight) {
+            retry.rect.y = y;
+            y += retryHeight;
+            result.items.push_back(std::move(retry));
+        }
+    } else {
+        result.items.resize(count);
+    }
+    result.height = std::min(maxHeight, y + padding);
     return result;
 }
 

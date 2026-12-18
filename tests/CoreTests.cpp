@@ -170,8 +170,15 @@ void rpcFraming() {
             "a growing RPC line keeps the exact result across short and full pipe reads");
     output = {ProcessMode::Usage, &rpc};
     sent = 0;
-    require(!consume("{\"id\":1,\"error\":{},\"result\":{}}\n") && !sent && !output.result,
+    require(!consume("{\"id\":1,\"error\":{},\"result\":{}}\n") && !sent && !output.result &&
+                output.failure == ProcessStatus::Failed,
             "a matching RPC error cannot authorize a follow-up");
+    output = {ProcessMode::Usage, &rpc};
+    require(consume("malformed\n") && output.finish(true).status == ProcessStatus::InvalidData &&
+                output.finish(false).status == ProcessStatus::Failed,
+            "incomplete RPC on a clean exit differs from a process failure");
+    require(!consume("{\"id\":1,\"result\":[]}\n") && output.failure == ProcessStatus::InvalidData && !sent,
+            "a malformed RPC result never authorizes a follow-up");
 
     for (auto length : {RpcHandshake::lineCapacity - 1, RpcHandshake::lineCapacity}) {
         rpc.next = [length](const Json&, const std::wstring&) { return std::string(length, 'x'); };
@@ -494,6 +501,27 @@ void cacheCompatibility() {
     settings.rows[0].quota = {};
     loadCacheFile(path, settings);
     require(settings.rows[0].quota.email == "demo@example.com", "read camel-case cache account");
+    auto& metadata = settings.rows[0].quota;
+    metadata.email = "next=alias+work@example.test";
+    metadata.tier = "Plan Basic FIXTURE_ONLY";
+    metadata.windows.emplace_back("Spare Bearer FIXTURE_ONLY 5h", 20, 0);
+    saveCacheFile(path, settings);
+    const auto sanitized = readFileBytes(path);
+    require(sanitized.find("FIXTURE_ONLY") == sanitized.npos &&
+                sanitized.find("next=alias+work@example.test") != sanitized.npos &&
+                formatTraySummary(settings.rows).find(L"FIXTURE_ONLY") == std::wstring::npos,
+            "cache and tray independently reject unsafe labels without removing aliases");
+    auto poisoned = Json::parse(sanitized);
+    auto& record = poisoned.items()[0];
+    record.setString("Tier", "Spare bEaReR FIXTURE_ONLY");
+    record.set("Windows", Json::parse(R"([{"Name":"Gemini Week","UsedPercent":40},
+                                       {"Name":"Spare Basic FIXTURE_ONLY 5h","UsedPercent":50}])"));
+    metadata = {};
+    applyCacheJson(poisoned.dump(), settings);
+    require(metadata.email == "next=alias+work@example.test" && metadata.tier.empty() &&
+                metadata.windows.size() == 1 && metadata.windows.front().name == "Gemini Week" &&
+                formatTraySummary(settings.rows).find(L"FIXTURE_ONLY") == std::wstring::npos,
+            "unsafe legacy metadata never enters the visible snapshot");
     settings.rows.clear();
     saveCacheFile(path, settings);
     require(Json::parse(readFileBytes(path)).items().empty(), "evict deleted accounts");

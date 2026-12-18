@@ -8,7 +8,8 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- Sync failures now distinguish sign-in, connectivity, timeout, rate limit, service and local data problems. A failed Codex CLI fallback preserves the original request error.
+- Sync failures now distinguish sign-in, connectivity, timeout, rate limit, service and local data problems. Failed Codex and Antigravity CLI fallbacks preserve specific request errors. A missing, stalled or malformed CLI reply gets its own explanation.
+- First-sync failures keep available account labels, including email aliases with `=` or `+`. The cache and display filter embedded credential markers. Short banners show complete accounts, a count of remaining failures and the retry hint.
 - Increased contrast for toolbar icons, stale warnings and pressed remove and Quit controls. At 100% scaling the account grips, opacity knob, nested Claude icon, loading ellipsis, reset badge and confirmation checkmark are easier to see.
 - Windows and macOS now use the same Claude and Antigravity tints on the status strip and highlighted account rows.
 
