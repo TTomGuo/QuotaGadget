@@ -29,7 +29,8 @@ struct AppConfig {
     std::string theme = "auto";
     // Last loaded or successfully committed document. Loaded rows retain their original records.
     std::shared_ptr<const Json> original;
-    AppConfig(Json source = Json::object());
+    AppConfig();
+    explicit AppConfig(Json source);
     AppConfig(AppConfig&&) noexcept;
     AppConfig& operator=(AppConfig&&) noexcept;
     ~AppConfig();

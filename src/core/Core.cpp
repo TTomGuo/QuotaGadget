@@ -5,7 +5,6 @@
 #include <algorithm>
 #include <charconv>
 #include <chrono>
-#include <cstdio>
 #include <stdexcept>
 
 #ifdef _WINDOWS_
@@ -140,11 +139,18 @@ std::string formatIsoTimestamp(int64_t epoch) {
     const auto midnight = floor<days>(instant);
     const year_month_day date{midnight};
     const hh_mm_ss time{instant - midnight};
-    char result[sizeof("0000-00-00T00:00:00Z")];
-    std::snprintf(result, sizeof(result), "%04d-%02u-%02uT%02d:%02d:%02dZ", static_cast<int>(date.year()),
-                  static_cast<unsigned>(date.month()), static_cast<unsigned>(date.day()),
-                  static_cast<int>(time.hours().count()), static_cast<int>(time.minutes().count()),
-                  static_cast<int>(time.seconds().count()));
+    // The checked calendar range guarantees four year digits and two at most for each other field.
+    std::string result = "0000-00-00T00:00:00Z";
+    std::to_chars(result.data(), result.data() + 4, static_cast<int>(date.year()));
+    const auto pair = [&](size_t at, unsigned value) {
+        result[at] = static_cast<char>('0' + value / 10);
+        result[at + 1] = static_cast<char>('0' + value % 10);
+    };
+    pair(5, static_cast<unsigned>(date.month()));
+    pair(8, static_cast<unsigned>(date.day()));
+    pair(11, static_cast<unsigned>(time.hours().count()));
+    pair(14, static_cast<unsigned>(time.minutes().count()));
+    pair(17, static_cast<unsigned>(time.seconds().count()));
     return result;
 }
 

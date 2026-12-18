@@ -34,13 +34,15 @@ struct Json {
     static Json str(std::string);
     static Json num(double);
     static Json boolean(bool);
-    static Json array();
-    static Json object();
+    static Json array(size_t capacity = 0);
+    static Json object(size_t capacity = 0);
 
     // The last duplicate key wins. A missing key or non-object returns an immutable null sentinel.
     const Json& operator[](std::string_view) const;
     // Object only. Take ownership of the child and replace the last matching key in place, or append it.
     Json& set(std::string_view, Json);
+    // Equivalent to copy followed by set, without cloning the subtree about to be replaced.
+    Json replacing(std::string_view key, Json replacement) const;
     void setString(std::string_view key, std::string_view value);
     void setNumber(std::string_view key, double value);
     void setFlag(std::string_view key, bool value);

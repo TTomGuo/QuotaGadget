@@ -145,6 +145,21 @@ void jsonRoundTrip() {
     require(parsed.dump() == members && parsed["a"].flag() && parsed.contains("b") &&
                 parsed["c"].items().size() == 1 && parsed["c"].items()[0]["d"].text() == "text",
             "retain member names, duplicates and lookup order");
+    for (const auto key : {"a", "b", "c", "missing"}) {
+        auto reference = parsed;
+        reference.set(key, parsed["c"]);
+        require(parsed.replacing(key, parsed["c"]).dump() == reference.dump() && parsed.dump() == members,
+                "replacing preserves order and earlier duplicate keys without mutating its source");
+    }
+    rejects([&] { parsed["c"].replacing("a", {}); }, "cannot replace an object member on an array");
+    for (const auto& [value, spelling] : {std::pair{0., "0"},
+                                          {-0., "-0"},
+                                          {-1., "-1"},
+                                          {1.25, "1.25"},
+                                          {1e16, "10000000000000000"},
+                                          {std::nextafter(1e17, 0.), "99999999999999984"},
+                                          {-1e17, "-1e+17"}})
+        require(Json::num(value).dump() == spelling, "fixed and exponential numeric wire spelling");
 }
 
 void invalidJson() {

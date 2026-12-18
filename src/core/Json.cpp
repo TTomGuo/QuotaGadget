@@ -49,16 +49,22 @@ const NumericLocale numericLocale;
 void quote(std::string& out, std::string_view value) {
     constexpr char hex[] = "0123456789abcdef";
     out += '"';
-    for (unsigned char ch : value) {
+    size_t start = 0;
+    for (size_t i = 0; i < value.size(); ++i) {
+        const auto ch = static_cast<unsigned char>(value[i]);
+        if (ch >= 32 && ch != '"' && ch != '\\') continue;
+        out += value.substr(start, i - start);
         if (ch < 32) {
             out += "\\u00";
             out += hex[ch >> 4];
             out += hex[ch & 15];
         } else {
-            if (ch == '"' || ch == '\\') out += '\\';
+            out += '\\';
             out += static_cast<char>(ch);
         }
+        start = i + 1;
     }
+    out += value.substr(start);
     out += '"';
 }
 } // namespace
@@ -113,6 +119,12 @@ Json Json::num(double n) {
     Json node(Number);
     char digits[64];
 #if defined(__APPLE__) || defined(_WIN32)
+    // %.17g uses fixed notation for integers with at most 17 digits. Keep the sign of negative zero.
+    if (std::abs(n) < 1e17 && n == std::trunc(n) && (n != 0 || !std::signbit(n))) {
+        auto end = std::to_chars(digits, digits + sizeof(digits), static_cast<int64_t>(n)).ptr;
+        node.value.assign(digits, end);
+        return node;
+    }
     // The C locale and 17 significant digits round-trip every finite binary64 value.
     if (!numericLocale.value) invalid();
 #ifdef __APPLE__
@@ -136,12 +148,16 @@ Json Json::boolean(bool enabled) {
     return node;
 }
 
-Json Json::array() {
-    return Json(Array);
+Json Json::array(size_t capacity) {
+    Json result(Array);
+    result.children.reserve(capacity);
+    return result;
 }
 
-Json Json::object() {
-    return Json(Object);
+Json Json::object(size_t capacity) {
+    Json result(Object);
+    result.children.reserve(capacity);
+    return result;
 }
 
 const Json* Json::find(std::string_view key) const {
@@ -168,6 +184,21 @@ Json& Json::set(std::string_view key, Json node) {
     }
     node.name = key;
     return children.emplace_back(std::move(node));
+}
+
+Json Json::replacing(std::string_view key, Json replacement) const {
+    if (kind != Object) invalid();
+    const auto* previous = find(key);
+    auto result = object(children.size() + (previous == nullptr));
+    replacement.name = key;
+    for (const auto& child : children) {
+        if (&child == previous)
+            result.children.push_back(std::move(replacement));
+        else
+            result.children.push_back(child);
+    }
+    if (!previous) result.children.push_back(std::move(replacement));
+    return result;
 }
 
 void Json::setString(std::string_view key, std::string_view text) {
@@ -260,14 +291,14 @@ class JsonReader {
         return code;
     }
 
-    std::string string() {
+    void string(std::string& out) {
         if (!take('"')) invalid();
-        std::string out;
         for (;;) {
             // Raw UTF-8 must satisfy the same scalar rules as escaped surrogate pairs.
             const auto start = pos;
-            while (peek() != '"' && peek() != '\\') {
+            for (;;) {
                 const auto ch = static_cast<unsigned char>(peek());
+                if (ch == '"' || ch == '\\') break;
                 if (ch < 32) invalid();
                 if (ch < 128)
                     ++pos;
@@ -275,7 +306,7 @@ class JsonReader {
                     readUtf8Scalar(input, pos);
             }
             out.append(input.substr(start, pos - start));
-            if (take('"')) return out;
+            if (take('"')) return;
             ++pos;
             char escape = peek();
             if (!escape) invalid();
@@ -321,7 +352,7 @@ class JsonReader {
                 auto& child = result.children.emplace_back();
                 if (object) {
                     space();
-                    child.name = string();
+                    string(child.name);
                     space();
                     if (!take(':')) invalid();
                 }
@@ -333,7 +364,7 @@ class JsonReader {
         }
         if (peek() == '"') {
             result.kind = Json::String;
-            result.value = string();
+            string(result.value);
             return;
         }
         static constexpr std::string_view literals[]{"null", "false", "true"};

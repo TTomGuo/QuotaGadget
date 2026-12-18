@@ -59,6 +59,8 @@ std::optional<double> coordinate(const Json& value) {
 }
 } // namespace
 
+AppConfig::AppConfig() : AppConfig(Json::object()) {}
+
 AppConfig::AppConfig(Json source) : original(std::make_shared<const Json>(std::move(source))) {}
 
 AppConfig::AppConfig(AppConfig&&) noexcept = default;
@@ -111,14 +113,14 @@ AppConfig parseConfigJson(std::string_view text) {
 }
 
 Json serializeConfigJson(const AppConfig& config) {
-    Json root = *config.original, accounts = Json::array();
+    Json accounts = Json::array(config.rows.size());
     for (const AccountRow& row : config.rows) {
-        Json item = row.settings ? *row.settings : Json::object();
+        Json item = row.settings ? *row.settings : Json::object(2);
         item.setString("provider", providerLabel(row.account.provider).key);
-        item.setString("profileDir", wideToUtf8(row.account.profileDir));
+        item.set("profileDir", Json::str(wideToUtf8(row.account.profileDir)));
         accounts.push(std::move(item));
     }
-    root.set("accounts", std::move(accounts));
+    auto root = config.original->replacing("accounts", std::move(accounts));
     root.set("left", config.left ? Json::num(*config.left) : Json{});
     root.set("top", config.top ? Json::num(*config.top) : Json{});
     if (config.taskbarOffset || root["taskbarOffset"].kind != Json::Null)
@@ -148,7 +150,9 @@ void applyCacheJson(std::string_view text, AppConfig& config) {
             quota.fetchedEpoch = parseIsoTimestamp(entry["FetchedAt"].stringView());
             quota.tier = entry["Tier"].text();
             quota.email = entry["Email"].text();
-            for (auto& record : entry["Windows"].items()) {
+            const auto windows = entry["Windows"].items();
+            quota.windows.reserve(windows.size());
+            for (const auto& record : windows) {
                 QuotaWindow window{record["Name"].stringView(), record["UsedPercent"].number(-1),
                                    parseIsoTimestamp(record["ResetsAt"].stringView())};
                 if (window.name.empty() || window.usedPercent < 0 || window.usedPercent > 100) bad();
@@ -172,17 +176,17 @@ void applyCacheJson(std::string_view text, AppConfig& config) {
 }
 
 std::string serializeCacheJson(const AppConfig& config) {
-    Json entries = Json::array();
+    Json entries = Json::array(config.rows.size());
     for (const auto& row : config.rows) {
         const auto& quota = row.quota;
         if (!quota.fetchedEpoch || quota.windows.empty()) continue;
-        Json entry = Json::object(), account = Json::object(), windows = Json::array();
+        Json entry = Json::object(6), account = Json::object(2), windows = Json::array(quota.windows.size());
         // Existing readers require numeric provider IDs and PascalCase cache keys.
         account.setNumber("Provider", static_cast<int>(row.account.provider));
-        account.setString("ProfileDir", wideToUtf8(row.account.profileDir));
+        account.set("ProfileDir", Json::str(wideToUtf8(row.account.profileDir)));
         entry.set("Account", std::move(account));
         for (auto& window : quota.windows) {
-            Json record = Json::object();
+            Json record = Json::object(3);
             record.setString("Name", window.name);
             record.setNumber("UsedPercent", window.usedPercent);
             record.set("ResetsAt", timestamp(window.resetEpoch));
@@ -191,11 +195,11 @@ std::string serializeCacheJson(const AppConfig& config) {
         entry.set("Windows", std::move(windows));
         entry.set("Tier", nullableText(quota.tier));
         entry.set("Email", nullableText(quota.email));
-        entry.setString("FetchedAt", formatIsoTimestamp(quota.fetchedEpoch));
+        entry.set("FetchedAt", timestamp(quota.fetchedEpoch));
         Json resets;
         if (quota.savedResets >= 0) {
-            resets = Json::object();
-            Json dates = Json::array();
+            resets = Json::object(2);
+            Json dates = Json::array(quota.resetExpiries.size());
             for (auto expiry : quota.resetExpiries)
                 dates.push(Json::str(formatIsoTimestamp(expiry)));
             resets.setNumber("Count", quota.savedResets);
