@@ -702,6 +702,12 @@ void renderedMacArcs(bool light) {
     checkProviderContrast(light, renderSurface);
 }
 #endif
+#ifdef __APPLE__
+constexpr float twoDigitQuotaWidth = 21, threeDigitQuotaWidth = 28, macCardExtra = 8, macSampleStripExtra = 3;
+#else
+constexpr float twoDigitQuotaWidth = 20, threeDigitQuotaWidth = 27, macCardExtra = 0, macSampleStripExtra = 0;
+#endif
+
 template <class Measure> void requireLayoutTextFit(Measure measure) {
     AppConfig config;
     View view;
@@ -757,8 +763,8 @@ template <class Measure> void requireLayoutTextFit(Measure measure) {
     const auto& normalValue = textItem(normal, L"100%");
     const auto& timer = textItem(normal, L"6d23h");
     require(normalValue.rect.x == 74 && normalValue.rect.w == 34 && normalValue.align == Align::Right &&
-                timer.mono && timer.align == Align::Right && timer.rect.x == 128 && timer.rect.w == 64 &&
-                textItem(normal, L"9+").mono,
+                timer.mono && timer.align == Align::Right && timer.rect.x == 128 + macCardExtra &&
+                timer.rect.w == 64 && textItem(normal, L"9+").mono,
             "normal percentage, countdown and badge fit their columns");
 
     config.style = DisplayStyle::Compact;
@@ -772,7 +778,8 @@ template <class Measure> void requireLayoutTextFit(Measure measure) {
     const auto& rect = value.rect;
     require(textItem(compact, L"9+").mono && pill != compact.items.end() && nextRing != compact.items.end() &&
                 rect.x > pill->rect.x && rect.x + rect.w < pill->rect.x + pill->rect.w && rect.h == 30 &&
-                rect.w == 27 && value.align == Align::Left && nextRing->rect.x - (rect.x + rect.w) == 8,
+                rect.w == threeDigitQuotaWidth && value.align == Align::Left &&
+                nextRing->rect.x - (rect.x + rect.w) == 8,
             "compact 100% fits its hover pill and clears the next ring");
 
     config.style = DisplayStyle::Normal;
@@ -845,9 +852,9 @@ void freshnessTests() {
         const auto normal = makeLayout(config, view);
         const auto& live = textItem(normal, L"Updated now");
         require(live.rect.x == 12 && live.ink == Ink::SecondaryText && !live.rgb &&
-                    normal.regions[1].rect == Rect{130, 4, 20, 20} &&
-                    normal.regions[2].rect == Rect{152, 4, 20, 20} &&
-                    normal.regions[3].rect == Rect{174, 4, 20, 20},
+                    normal.regions[1].rect == Rect{130 + macCardExtra, 4, 20, 20} &&
+                    normal.regions[2].rect == Rect{152 + macCardExtra, 4, 20, 20} &&
+                    normal.regions[3].rect == Rect{174 + macCardExtra, 4, 20, 20},
                 "plain freshness label and right-aligned toolbar");
         const auto warning = [&](const Layout& layout, std::wstring_view value) {
             const auto& label = textItem(layout, value);
@@ -870,9 +877,11 @@ void freshnessTests() {
         const auto busy = makeLayout(config, view);
         textItem(busy, L"Refreshing…");
         require(stableControls(busy), "busy label stays inside the toolbar");
-        require(std::ranges::any_of(
-                    busy.items,
-                    [](const Item& i) { return i.mark == Mark::Refresh && i.angle == 72 && i.rect.x == 130; }),
+        require(std::ranges::any_of(busy.items,
+                                    [](const Item& i) {
+                                        return i.mark == Mark::Refresh && i.angle == 72 &&
+                                               i.rect.x == 130 + macCardExtra;
+                                    }),
                 "the Refresh button spins during sync");
         view.refreshing = false;
         auto& quota = config.rows.back().quota;
@@ -959,7 +968,7 @@ void compactLimitTests() {
     touchpad.scrollBy(-156.f, true, 104.f);
     require(touchpad.scroll == 0, "scroll clamps at the first account");
     const auto normal = makeLayout(config, view);
-    require(normal.width == 204 && normal.height == 311 && normal.cornerRadius == 14 &&
+    require(normal.width == 204 + macCardExtra && normal.height == 311 && normal.cornerRadius == 14 &&
                 std::ranges::count(normal.items, Mark::Hairline, &Item::mark) == 4,
             "flat glass sections");
     for (const auto& item : normal.items) {
@@ -974,7 +983,7 @@ void compactLimitTests() {
         if (item.text == L"5h" || item.text == L"Wk")
             require(item.mono && item.rect.x == 55 && item.rect.w == 18, "quota labels align across all pools");
         if (item.align == Align::Right && !item.text.ends_with(L'%'))
-            require(item.rect.x + item.rect.w == 192, "tier and countdown share the right rail");
+            require(item.rect.x + item.rect.w == 192 + macCardExtra, "tier and countdown share the right rail");
     }
     require(std::ranges::count_if(normal.items,
                                   [](const Item& i) { return i.mark == Mark::Arc && i.rect.w == 32; }) == 3 &&
@@ -1003,17 +1012,18 @@ void compactLimitTests() {
     }
     config.style = DisplayStyle::Compact;
     const auto compact = makeLayout(config, view);
-    require(compact.width == 210 && compact.height == 30 && compact.cornerRadius == 15 &&
-                compact.hit(177, 15).action == Action::Refresh &&
-                compact.hit(197, 15).action == Action::ModeTaskbar &&
-                !compact.togglesOnDoubleClick(177, 15, Face::Gadget),
+    require(compact.width == 210 + macSampleStripExtra && compact.height == 30 && compact.cornerRadius == 15 &&
+                compact.hit(177 + macSampleStripExtra, 15).action == Action::Refresh &&
+                compact.hit(197 + macSampleStripExtra, 15).action == Action::ModeTaskbar &&
+                !compact.togglesOnDoubleClick(177 + macSampleStripExtra, 15, Face::Gadget),
             "three compact slots plus two fixed controls");
     config.setDisplayStyle(DisplayStyle::Taskbar);
     const auto rest = makeTaskbarLayout(config, view);
     view.hovered = true;
     const auto expanded = makeTaskbarLayout(config, view);
-    require(rest.width == 158 && expanded.width == 208 && rest.height == 30 &&
-                expanded.viewport == rest.viewport && expanded.hit(195, 15).action == Action::ModeNormal,
+    require(rest.width == 158 + macSampleStripExtra && expanded.width == 208 + macSampleStripExtra &&
+                rest.height == 30 && expanded.viewport == rest.viewport &&
+                expanded.hit(195 + macSampleStripExtra, 15).action == Action::ModeNormal,
             "hover adds Float and Refresh without reflow");
     for (auto strip : {&compact, &expanded}) {
         const auto& last = textItem(*strip, L"74%").rect;
@@ -1026,7 +1036,8 @@ void compactLimitTests() {
                 "inline controls have balanced gaps");
     }
     const auto menu = makeMenuBarLayout(config, view);
-    require(menu.width == 148 && menu.height == 22 && !menu.glass && makeMenuBarLayout({}, view).width == 0,
+    require(menu.width == 148 + macSampleStripExtra && menu.height == 22 && !menu.glass &&
+                makeMenuBarLayout({}, view).width == 0,
             "macOS sizes each account to its limiting value");
     {
         AppConfig mixed;
@@ -1044,7 +1055,8 @@ void compactLimitTests() {
                 "two one-digit accounts fit exactly");
         narrow.focus = {Action::Detail, 2, {}};
         const auto focused = makeTaskbarLayout(mixed, narrow);
-        require(focused.scroll == 92 && focused.hit(10, 15).index == 2 && textItem(focused, L"100%").rect.w == 27,
+        require(focused.scroll == 92 && focused.hit(10, 15).index == 2 &&
+                    textItem(focused, L"100%").rect.w == threeDigitQuotaWidth,
                 "keyboard focus reveals the entire wider slot");
     }
     config.rows.back().quota.windows = {{"Gemini Week", 100, 0}};
@@ -1090,9 +1102,9 @@ void geminiCompactTests() {
             const float y = (strip->height - diameter) / 2;
             require(claudeAccount.rect.x == codex.rect.x + codex.rect.w + 8 + diameter + 4 &&
                         value.rect.x == x + diameter + 4 && value.align == Align::Left &&
-                        value.rect.w == (label == L"100%"   ? 27
+                        value.rect.w == (label == L"100%"   ? threeDigitQuotaWidth
                                          : label.size() < 3 ? 14
-                                                            : 20),
+                                                            : twoDigitQuotaWidth),
                     "the displayed primary determines strip spacing and digit width");
             require(
                 std::ranges::count(strip->items, Mark::Antigravity, &Item::mark) == 1 &&
@@ -1101,6 +1113,9 @@ void geminiCompactTests() {
                         (label == L"!" ? 2 : 3),
                 "only primary quotas have percentages and arcs");
             if (label != L"!") {
+#ifdef __APPLE__
+                require(macTextWidth(value) <= value.rect.w, "Core Text fits every percentage without truncation");
+#endif
                 const auto gradient = quotaGradient(view.light, fraction);
                 const auto expected = view.light ? colors::scaleRgbSevenEighths(gradient) : gradient;
                 require(value.rgb == expected && value.mono && value.size == 11 && value.bold &&

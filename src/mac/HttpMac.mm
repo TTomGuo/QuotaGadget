@@ -11,6 +11,7 @@
 @property(nonatomic) size_t cap;
 @property(nonatomic) qg::HttpFailure failure;
 @property(nonatomic) NSInteger status;
+@property(nonatomic) BOOL beganRequest;
 @property(nonatomic, strong) NSMutableData* bytes;
 @property(nonatomic, strong) dispatch_semaphore_t done;
 @end
@@ -73,11 +74,26 @@
         [self.bytes appendData:data];
 }
 
+- (void)URLSession:(NSURLSession*)session
+                          task:(NSURLSessionTask*)task
+    didFinishCollectingMetrics:(NSURLSessionTaskMetrics*)metrics {
+    for (NSURLSessionTaskTransactionMetrics* transaction in metrics.transactionMetrics) {
+        if (transaction.requestStartDate) {
+            self.beganRequest = YES;
+            break;
+        }
+    }
+}
+
 - (void)URLSession:(NSURLSession*)session task:(NSURLSessionTask*)task didCompleteWithError:(NSError*)error {
-    if (error && self.failure == qg::HttpFailure::None)
-        self.failure = [error.domain isEqualToString:NSURLErrorDomain] && error.code == NSURLErrorTimedOut
-                           ? qg::HttpFailure::Timeout
-                           : qg::HttpFailure::Network;
+    if (error && self.failure == qg::HttpFailure::None) {
+        const auto timedOut = [error.domain isEqualToString:NSURLErrorDomain] && error.code == NSURLErrorTimedOut;
+        // CFNetwork can report a silent loopback port as timed out while opening the connection.
+        // Only a request that reached the send phase can have stalled waiting for the daemon.
+        const auto awaitingResponse = self.beganRequest || task.countOfBytesSent > 0 || self.status > 0;
+        self.failure =
+            timedOut && (!self.loopback || awaitingResponse) ? qg::HttpFailure::Timeout : qg::HttpFailure::Network;
+    }
     dispatch_semaphore_signal(self.done);
 }
 

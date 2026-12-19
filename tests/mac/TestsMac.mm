@@ -522,7 +522,7 @@ void checkMenuBarFlyout(bool alwaysOnTop) {
     const auto dock = [&] {
         [app activate:{Action::ModeTaskbar, -1, {}}];
         require(loadConfigFile(fixture.path).isDocked() && !panel.visible && !button.image.isTemplate &&
-                    NSEqualSizes(button.image.size, NSMakeSize(52, 22)),
+                    NSEqualSizes(button.image.size, NSMakeSize(53, 22)),
                 "docking replaces the status symbol with quota");
         NSImage* strip = button.image;
         [app updateStatusItem];
@@ -542,11 +542,11 @@ void checkMenuBarFlyout(bool alwaysOnTop) {
         button.appearance = original;
         quota.fetchedEpoch = nowEpochSeconds() - 901;
         [app updateStatusItem];
-        require(NSEqualSizes(button.image.size, NSMakeSize(58, 22)),
+        require(NSEqualSizes(button.image.size, NSMakeSize(59, 22)),
                 "stale strip reserves six points for the status dot");
         quota.fetchedEpoch = nowEpochSeconds();
         [app updateStatusItem];
-        require(NSEqualSizes(button.image.size, NSMakeSize(52, 22)), "fresh quota removes the status dot");
+        require(NSEqualSizes(button.image.size, NSMakeSize(53, 22)), "fresh quota removes the status dot");
         strip = button.image;
         auto& used = quota.windows.front().usedPercent;
         const auto previous = used;

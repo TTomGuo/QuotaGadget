@@ -407,7 +407,13 @@ struct GadgetBuilder : Builder {
     }
 
     static float valueWidth(const QuotaWindow* limit) {
-        constexpr float oneDigit = 14, twoDigits = 20, threeDigits = 27;
+        constexpr float oneDigit = 14;
+#ifdef __APPLE__
+        // Core Text's 11-point monospaced glyphs advance about 6.8 points each, including '%'.
+        constexpr float twoDigits = 21, threeDigits = 28;
+#else
+        constexpr float twoDigits = 20, threeDigits = 27;
+#endif
         const int left = limit ? remainingPercent(*limit) : 0;
         return left == 100 ? threeDigits : left >= 10 ? twoDigits : oneDigit;
     }

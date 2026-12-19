@@ -323,7 +323,12 @@ struct Layout {
 // Select Settings, the Windows taskbar strip, Compact or the Normal card from the host snapshot.
 Layout makeLayout(const AppConfig&, const View&);
 
+// Keep native 9.5-point account identities readable beside the provider and tier.
+#ifdef __APPLE__
+inline constexpr float normalCardWidth = 212;
+#else
 inline constexpr float normalCardWidth = 204;
+#endif
 inline constexpr float compactPitch = 52; // Wheel distance per account, independent of digit count.
 // Produce the status-item content in logical points. AppKit owns the menu bar background.
 Layout makeMenuBarLayout(const AppConfig&, const View&);

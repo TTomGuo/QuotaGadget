@@ -485,10 +485,12 @@ void pinnedHeaderTests() {
         view.scroll = idle.maxScroll;
         view.setPointer({Action::Refresh, -1, {}}, {Action::Refresh, -1, {}});
         const auto end = makeLayout(config, view);
-        require(end.width == 204 && end.viewport.y == 29 && end.maxScroll > 0 &&
-                    end.hit(22, 16).action == Action::Freshness && end.hit(146, 15).action == Action::Refresh &&
-                    end.hit(171, 15).action == (flyout ? Action::ModeNormal : Action::ModeCompact) &&
-                    end.hit(184, 15).action == Action::Settings,
+        require(end.width == normalCardWidth && end.viewport.y == 29 && end.maxScroll > 0 &&
+                    end.hit(22, 16).action == Action::Freshness &&
+                    end.hit(normalCardWidth - 58, 15).action == Action::Refresh &&
+                    end.hit(normalCardWidth - 33, 15).action ==
+                        (flyout ? Action::ModeNormal : Action::ModeCompact) &&
+                    end.hit(normalCardWidth - 20, 15).action == Action::Settings,
                 "header controls remain pinned through overflow");
         require(std::ranges::equal(idle.regions.begin(), idle.regions.begin() + 4, end.regions.begin(),
                                    end.regions.begin() + 4) &&

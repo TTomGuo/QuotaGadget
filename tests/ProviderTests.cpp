@@ -317,8 +317,13 @@ void daemonFetch(const std::wstring& root) {
             "reserve a non-listening loopback port");
     hub.setNumber("httpPort", ntohs(addr.sin_port));
     writeFileAtomic(joinPath(root, hubPath), hub.dump());
-    require(fetchQuota(account, root, false, {}).error == "Antigravity server unreachable",
-            "active daemon on an unreachable port");
+    const auto unreachableQuota = fetchQuota(account, root, false, {});
+    if (unreachableQuota.error != "Antigravity server unreachable") {
+        const auto transport = loopbackRequest(ntohs(addr.sin_port), false, L"/fixture", L"", "", {});
+        throw std::runtime_error("active daemon on an unreachable port: " + unreachableQuota.error +
+                                 " (transport failure " + std::to_string(static_cast<int>(transport.failure)) +
+                                 ", HTTP " + std::to_string(transport.status) + ")");
+    }
 
     // Run both real transports in one fetch. A parsed CLI reply can still be a failed fallback.
     hub.setNumber("httpPort", port);
