@@ -877,9 +877,11 @@ void freshnessTests() {
         const auto busy = makeLayout(config, view);
         textItem(busy, L"Refreshing…");
         require(stableControls(busy), "busy label stays inside the toolbar");
-        require(std::ranges::any_of(
-                    busy.items,
-                    [](const Item& i) { return i.mark == Mark::Refresh && i.angle == 72 && i.rect.x == 130; }),
+        require(std::ranges::any_of(busy.items,
+                                    [](const Item& i) {
+                                        return i.mark == Mark::Refresh && i.angle == 72 &&
+                                               i.rect.x == 130 + macCardExtra;
+                                    }),
                 "the Refresh button spins during sync");
         view.refreshing = false;
         auto& quota = config.rows.back().quota;
