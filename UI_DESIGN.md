@@ -191,9 +191,11 @@ Settings abbreviates an email to its local part unless another distinct address 
 
 [GadgetLayout.cpp](src/ui/GadgetLayout.cpp) uses one continuous panel. Normal and the flyout share the same measurements. The center header button changes from Compact to Float.
 
+The table uses Windows coordinates. On macOS the extra 8 pt leave more room for the account identity in Core Text. The header controls, identity right edge and timer move 8 pt to the right. The sync hit rectangle, saved reset row and failure caption gain 8 pt in width.
+
 | Element | Geometry |
 | --- | --- |
-| Panel | Width **204**, radius 14. The three-account scene is **204 × 311**. With no accounts the panel is 204 × 71, including the 42-high prompt. |
+| Panel | Width **204 DIP** on Windows and **212 pt** on macOS, radius 14. The three-account scene is 311 high. With no accounts the panel is 71 high, including the 42-high prompt. |
 | Header | Height 28, full-width hairline at y 28, content starts at y 29. Sync label starts at x 12, or x 22 after a 5-wide warning dot and gap 5. Its hit rectangle is `8, 4, 114, 20`. |
 | Header controls | Refresh, Compact or Float, Settings at x 130, 152, 174 and y 4. Each is 20 × 20 with radius 5 and gap 2. The trailing 10-wide guard at button height absorbs near misses. |
 | Account block | Top and bottom padding 9, name line 15, gap 6, primary metrics 32. Base height **71**. Full-width 1-DIP separator bands between blocks. The Detail region is inset 4 on all sides. |
@@ -209,18 +211,25 @@ A docked card follows the resting strip or menu bar button with a 6-unit gap. Wi
 
 ### Compact, Windows taskbar and macOS menu bar
 
-The value field is **14** for one digit or missing data, **20** for two digits and **27** for 100%.
-Each Compact or taskbar slot includes 4 on each side, a 20 ring, gap 4 and the value field. Widths are 46, 52 or 59.
-The sample readings 66%, 38% and 74% occupy 156 in total.
+The percentage field includes the percent sign. Each Compact or taskbar slot adds 4 on each side, a 20 ring and a gap of 4.
+
+| Reading | Windows field | macOS Core Text field | Windows Compact or taskbar slot | macOS Compact slot |
+| --- | --- | --- | --- | --- |
+| One digit or missing data | 14 DIP | 14 pt | 46 DIP | 46 pt |
+| Two digits | 20 DIP | 21 pt | 52 DIP | 53 pt |
+| 100% | 27 DIP | 28 pt | 59 DIP | 60 pt |
+
+The sample readings 66%, 38% and 74% occupy 156 DIP in Windows slots and 159 pt in macOS Compact slots.
 
 | Surface | Formula and sample | Details |
 | --- | --- | --- |
-| Compact | `2 + slots + 52` → **210 × 30** | Radius 15. Start the first ring at x 6 and y 5. Refresh and dock controls remain visible. |
+| Compact | `2 + slots + 52` → **210 × 30 DIP** on Windows and **213 × 30 pt** on macOS | Radius 15. Start the first ring at x 6 and y 5. Refresh and dock controls remain visible. |
 | Taskbar at rest | `slots + 2` → **158 × 30** | First ring x 4. Reserve room for expansion when choosing visible slots and clamping placement. |
 | Taskbar on hover or keyboard focus | `slots + 52` → **208 × 30** | Positions of the three accounts stay fixed. Show Refresh and Float. An active slot has a 2-DIP vertical inset, height 26 and radius 12. |
-| Menu Bar | `6 + Σ(16 + 4 + value width + 8) - 8 + 6` → **148 × 22 pt** | Ring y 3, diameter 16, stroke 2, icon 8. No per-row controls or reset badge. With no rows the host selects a template gauge. |
-| Failure or stale dot | Add 6 when controls are absent → **164 × 30** or **154 × 22** | Diameter 5 with a 1-DIP halo. With controls visible, draw it at Refresh x + 13 and y 4. Otherwise begin 3 before the old right edge, vertically centered. |
+| Menu Bar | `6 + Σ(16 + 4 + value width + 8) - 8 + 6` → **151 × 22 pt** | Ring y 3, diameter 16, stroke 2, icon 8. No per-row controls or reset badge. With no rows the host selects a template gauge. |
+| Failure or stale dot | Add 6 when controls are absent → **164 × 30 DIP** on the taskbar or **157 × 22 pt** in the menu bar | Diameter 5 with a 1-DIP halo. With controls visible, draw it at Refresh x + 13 and y 4. Otherwise begin 3 before the old right edge, vertically centered. |
 
+- For one two-digit reading, the macOS status-item image is 53 pt wide without the status dot and 59 pt wide with it.
 - Compact and taskbar rings have stroke 2.2 and icon 10. A visible reset badge lifts the Compact or taskbar icon by 1. The nested Claude dot occupies the top-right of the Gemini ring, independent of the strip status dot.
 - The 52-wide control area has a 2-DIP inset, a 1 × 14 divider at y 8, a 5-DIP gap, two 18 × 18 buttons at y 6 with gap 2, then 6 trailing. The empty account viewport is 78 wide.
 - The Compact and taskbar viewport snaps to account boundaries. A 52-DIP wheel step is independent of the current slot width. The layout uses slot midpoints, keeps the focused slot in view and paints only complete slots after the first visible one.

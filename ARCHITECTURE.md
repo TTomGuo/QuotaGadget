@@ -166,6 +166,8 @@ Each file has its own commit point. A settings write can succeed even if a subse
 
 [HttpReply](src/platform/Http.h) carries a numeric HTTP status, parsed data and a typed failure. [WinHTTP](src/platform/Http.cpp) and [NSURLSession](src/mac/HttpMac.mm) separate timeouts, other network errors, cancellation and invalid responses. They discard non-2xx bodies. A malformed or oversized success yields no usable document. Build display errors from local text and numeric statuses only. Keep credentials, headers, response bodies, CLI output and exception text out of feedback and cache records.
 
+On macOS, a loopback `NSURLErrorTimedOut` while opening the connection counts as `HttpFailure::Network`. The delegate records `HttpFailure::Timeout` if transaction metrics show a request start, the task sent bytes or an HTTP status arrived. Expiry of the separate 4-second loopback budget still returns `HttpFailure::Timeout`.
+
 | Adapter | Authority and fallback |
 | --- | --- |
 | [Codex](src/providers/CodexProvider.cpp) | Read `auth.json` from the default `.codex` home or a validated owned profile. Query usage and reset details over HTTPS at `chatgpt.com`. Only an owned profile can exchange an expired credential at `auth.openai.com` and rewrite it. Reread the original bytes after exchange to respect an intervening login. Only owned profiles can use the CLI quota fallback for unavailable usage or transport. A final authentication rejection or rate limit ends that fetch. |
